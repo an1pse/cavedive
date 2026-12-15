@@ -98,6 +98,39 @@ static const char *ui_fragment_source =
 "   if (crt && int(gl_FragCoord.y) % 3 == 0) frag_color.rgb *= SCANLINE;\n"
 "}\n";
 
+// One triangle that covers the screen, without vertex data.
+static const char *post_vertex_source =
+"#version 410 core\n"
+"void main() {\n"
+"   gl_Position = vec4(gl_VertexID == 1 ? 3.0f : -1.0f, gl_VertexID == 2 ? 3.0f : -1.0f, 0.0f, 1.0f);\n"
+"}\n";
+
+static const char *post_fragment_source =
+"#version 410 core\n"
+"out vec4 frag_color;\n"
+
+"uniform sampler2D scene;\n"
+"uniform float darkness;\n" // 0-1; every step below changes nothing at 0
+
+"const vec3 LUMA = vec3(0.2126f, 0.7152f, 0.0722f);\n"
+"const float GREY = 0.75f;\n"
+"const float DIM = 0.55f;\n"
+"const vec3 COLD = vec3(0.85f, 0.95f, 1.15f);\n"
+// Where the vignette starts and is black, as distance from the centre: 0 there, 1 in the corners.
+"const vec2 VIGNETTE_WEAK = vec2(0.55f, 1.0f);\n"
+"const vec2 VIGNETTE_FULL = vec2(0.18f, 0.72f);\n"
+
+"void main() {\n"
+"   vec3 rgb = texelFetch(scene, ivec2(gl_FragCoord.xy), 0).rgb;\n"
+"   rgb = mix(rgb, vec3(dot(rgb, LUMA)), GREY * darkness);\n"
+"   rgb *= mix(1.0f, DIM, darkness);\n"
+"   rgb *= mix(vec3(1.0f), COLD, darkness);\n"
+"   float distance = length(gl_FragCoord.xy / vec2(textureSize(scene, 0)) - 0.5f) * sqrt(2.0f);\n"
+"   vec2 edges = mix(VIGNETTE_WEAK, VIGNETTE_FULL, darkness);\n"
+"   rgb *= 1.0f - darkness * smoothstep(edges.x, edges.y, distance);\n"
+"   frag_color = vec4(rgb, 1.0f);\n"
+"}\n";
+
 static GLuint shader_stage_compile(GLenum stage, const char *source) {
     GLuint shader = glCreateShader(stage);
     glShaderSource(shader, 1, &source, NULL);
@@ -166,5 +199,15 @@ extern GLuint ui_shader_create(void) {
     GLint atlas = glGetUniformLocation(shader, "atlas");
     assert(atlas > -1);
     glUniform1i(atlas, 0);
+    return shader;
+}
+
+extern GLuint post_shader_create(void) {
+    GLuint shader = shader_program_compile(post_vertex_source, post_fragment_source);
+
+    glUseProgram(shader);
+    GLint scene = glGetUniformLocation(shader, "scene");
+    assert(scene > -1);
+    glUniform1i(scene, 0);
     return shader;
 }

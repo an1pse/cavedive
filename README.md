@@ -48,7 +48,7 @@ The bottom left of the screen shows your lamp's fuel and how much you carry.
 
 ### Staying out of the dark
 - Your lamp burns fuel, two minutes' worth at first. Close to the machine, or well inside the light of a lamp you placed, it burns none. Using the machine refills it.
-- Without fuel your lamp goes out and the DARK meter starts to drain. It lasts 30 seconds, and refills in the light of the machine or a placed lamp.
+- Without fuel your lamp goes out and the DARK meter starts to drain. As it falls, the view turns grey, cold and dark from the edges inward. It lasts 30 seconds, and refills in the light of the machine or a placed lamp.
 - When the meter is empty, you lose: you wake up at the machine with a full lamp, and the machine keeps a quarter of your credits. Your stake, gear and lamps are safe.
 - What you carried stays in a cache where you fell. Dig the cache to get it back.
 

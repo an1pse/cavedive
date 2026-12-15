@@ -4,7 +4,7 @@
 #include <string.h>
 #include "gfx.h"
 
-#define MAX_FRAME_TIME 0.1f // longest frame the game believes, so a hitch can't burn fuel or finish a dig
+#define MAX_FRAME_TIME 0.1f // longest frame the game believes, so a hitch costs at most this much fuel and digging
 
 // Debug aids:
 //   CAVEDIVE_SHOT=out.ppm              save the back buffer after 30 frames and exit
@@ -114,6 +114,9 @@ int main(void) {
     voxel_shader_create(&shader_interface);
     shader_interface.atlas = atlas_load();
     ui_init(shader_interface.atlas);
+    int px_w, px_h;
+    window_pixel_size(&px_w, &px_h);
+    post_init(px_w, px_h);
 
     printf("Building Chunks...\n");
     world_generate(WORLD_SEED);
@@ -179,8 +182,9 @@ int main(void) {
         carry_lamp(); // after a loss may have moved the player
         light_texture_sync();
 
+        post_begin();
         draw(&shader_interface, game.game_time);
-        int px_w, px_h;
+        post_end(game.fuel <= 0 ? 1 - game.dark : 0);
         window_pixel_size(&px_w, &px_h);
         if (menu.open == MENU_NONE) hud_draw(&game, px_w, px_h);
         else screen_draw(&menu, &game, px_w, px_h);

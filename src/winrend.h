@@ -84,6 +84,7 @@ extern void close_window(void);
 
 extern void voxel_shader_create(shader_interface *shader_interface);
 extern GLuint ui_shader_create(void);
+extern GLuint post_shader_create(void);
 
 extern void draw(shader_interface *shader_interface, float game_time);
 extern void on_mouse_button(Uint8 button);

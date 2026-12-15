@@ -14,6 +14,12 @@ extern void light_texture_init(void); // uploads everything; later calls reuse t
 extern void light_texture_sync(void); // uploads what changed since the last upload
 extern GLuint light_texture(void);
 
+// The world is drawn offscreen between post_begin and post_end, then shown with the darkness effect.
+extern void post_init(int px_w, int px_h);
+extern void post_resize(int px_w, int px_h); // a size of zero is fine
+extern void post_begin(void);
+extern void post_end(float darkness); // 0 shows the world unchanged, 1 is the strongest
+
 // 2D drawing in one batch: ui_begin, then rects and text in back-to-front order, then ui_end.
 // Units are screen pixels from the top left, rounded to whole ones. Colours are 0-1, alpha not premultiplied.
 extern void ui_init(GLuint atlas_texture);

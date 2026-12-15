@@ -1,5 +1,5 @@
 #include <stdio.h>
-#include "winrend.h"
+#include "gfx.h"
 
 static SDL_Window *window;
 static SDL_GLContext context;
@@ -68,6 +68,7 @@ extern void event_poll(void) {
                 break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 viewport_update();
+                post_resize(pixel_width, pixel_height);
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
                 on_mouse_button(event.button.button);

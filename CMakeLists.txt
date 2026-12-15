@@ -33,6 +33,7 @@ add_executable(cavedive WIN32 MACOSX_BUNDLE
     src/vx_render.c
     src/atlas.c
     src/light_gl.c
+    src/post.c
     src/ui.c
     src/hud.c
     src/screen.c
