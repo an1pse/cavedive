@@ -7,19 +7,53 @@ static bool is_edge(int x, int y, int z) {
     return x == 0 || z == 0 || y == 0 || x == WORLD_BLOCKS-1 || z == WORLD_BLOCKS-1 || y == CHUNK_SIZE-1;
 }
 
+static bool touches_air(int x, int y, int z) {
+    return world_get_block(x + 1, y, z) == AIR || world_get_block(x - 1, y, z) == AIR
+        || world_get_block(x, y + 1, z) == AIR || world_get_block(x, y - 1, z) == AIR
+        || world_get_block(x, y, z + 1) == AIR || world_get_block(x, y, z - 1) == AIR;
+}
+
+static int outside(int v, int lo, int hi) { return v < lo ? lo - v : v > hi ? v - hi : 0; }
+
+// Agate the starting shovel can dig, visible from open air, by distance from the room's walls.
+// The first upgrade costs 40 units, so enough of it has to be close by.
+static void check_starting_agate(void) {
+    int near32 = 0, near64 = 0;
+    for (int z = 250 - 64; z <= 262 + 64; ++z) for (int y = 1; y < CHUNK_SIZE-1; ++y) for (int x = 250 - 64; x <= 262 + 64; ++x) {
+        if (world_get_block(x, y, z) != AGATE || gen_tier_at(x, y, z) != 0 || !touches_air(x, y, z)) continue;
+        int dx = outside(x, 250, 262), dy = outside(y, 45, 49), dz = outside(z, 250, 262);
+        int d2 = dx*dx + dy*dy + dz*dz;
+        near32 += d2 <= 32*32;
+        near64 += d2 <= 64*64;
+    }
+    printf("exposed soft-tier agate: %d within 32 blocks, %d within 64\n", near32, near64);
+    CHECK(near32 >= 20);
+    CHECK(near64 >= 60);
+}
+
 static void check_blocks(void) {
+    long rock[3] = {0}, agate[3] = {0};
     long air = 0, inner = 0, agate_top = 0, agate_bottom = 0, bad_edge = 0, bad_rock = 0, machine = 0;
     for (int z = 0; z < WORLD_BLOCKS; ++z) for (int y = 0; y < CHUNK_SIZE; ++y) for (int x = 0; x < WORLD_BLOCKS; ++x) {
         block_type b = world_get_block(x, y, z);
         if (is_edge(x, y, z)) { bad_edge += b != BOUNDARY; continue; }
         ++inner;
         if (b == AIR) ++air;
-        else if (b == AGATE) { if (y >= 43) ++agate_top; if (y < 21) ++agate_bottom; }
+        else if (b == AGATE) { ++agate[gen_tier_at(x, y, z)]; if (y >= 43) ++agate_top; if (y < 21) ++agate_bottom; }
         else if (block_is_machine(b)) ++machine;
-        else bad_rock += b != SOFT + gen_tier_at(x, y, z);
+        else {
+            int tier = gen_tier_at(x, y, z);
+            ++rock[tier];
+            bad_rock += b != SOFT + tier;
+        }
     }
     double f = (double)air / inner;
     printf("air %.4f, agate y>=43: %ld, y<21: %ld\n", f, agate_top, agate_bottom);
+    double share[3];
+    for (int i = 0; i < 3; ++i) share[i] = (double)agate[i] / (agate[i] + rock[i]);
+    printf("agate share of rock: soft %.4f, stone %.4f, hard %.4f\n", share[0], share[1], share[2]);
+    CHECK(share[1] > 1.5 * share[0]); CHECK(share[2] > 1.5 * share[1]); // a richer find in harder rock
+    CHECK(share[2] < 0.03);
     CHECK_INT(bad_edge, 0);
     CHECK_INT(bad_rock, 0);                          // the fill agrees with gen_tier_at
     CHECK_INT(machine, 27);
@@ -127,6 +161,7 @@ int main(void) {
     world_generate(WORLD_SEED);
     CHECK_INT(wrld.seed, WORLD_SEED);
     check_blocks();
+    check_starting_agate();
     check_tiers();
     check_room();
     check_tunnels(20);

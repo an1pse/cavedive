@@ -15,8 +15,8 @@
 #define WORM_BAND     0.13f
 
 // Agate balls per chunk and their largest radius, by tier. The smallest radius is 1.
-static const int   agate_clusters[3]   = { 2, 5, 9 };
-static const float agate_max_radius[3] = { 1.5f, 2.0f, 2.5f };
+static const int   agate_clusters[3]   = { 20, 26, 36 };
+static const float agate_max_radius[3] = { 2.0f, 2.5f, 3.0f };
 
 // The machine room's air, inclusive. Its floor is the layer below.
 static const int room_min[3] = { 250, 45, 250 };
