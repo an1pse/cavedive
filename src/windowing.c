@@ -1,11 +1,11 @@
+#include <stdio.h>
 #include "winrend.h"
-#include "vixx.h"
 
 static SDL_Window *window;
 static SDL_GLContext context;
 static int window_exit = 0;
 
-extern int window_setup() {
+extern int window_setup(void) {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         SDL_Log("Couldn't initialize SDL: %s\n", SDL_GetError());
         return 1;
@@ -40,7 +40,7 @@ extern int window_setup() {
     return 0;
 }
 
-extern void event_poll() {
+extern void event_poll(void) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         switch (event.type) {
@@ -51,16 +51,13 @@ extern void event_poll() {
                 camera.mouse_x += event.motion.xrel;
                 camera.mouse_y += event.motion.yrel;
                 break;
-            case SDL_EVENT_MOUSE_BUTTON_DOWN:
-                edit_chunk(&wrld.chunks[current_chunk], event.button);
-                break;
             default:
                 break;
         }
     }
 }
 
-extern int window_should_close() {
+extern int window_should_close(void) {
     return window_exit;
 }
 
@@ -70,11 +67,11 @@ extern void timer_update(timer *timer) {
     timer->last_frame = timer->current_frame;
 }
 
-extern void window_swap() {
+extern void window_swap(void) {
     SDL_GL_SwapWindow(window);
 }
 
-extern void close_window() {
+extern void close_window(void) {
     SDL_GL_DestroyContext(context);
     SDL_DestroyWindow(window);
     SDL_Quit();

@@ -1,13 +1,11 @@
 #define STB_PERLIN_IMPLEMENTATION
-#include "winrend.h"
+#include "stb_perlin.h"
 #include "vixx.h"
-
-#define IDC_VALUES 0, 0, 0
 
 vx_world wrld = {0};
 
 #define VOXEL_SCALE 0.5
-const float vertices[] = {
+static const float vertices[] = {
     -VOXEL_SCALE, -VOXEL_SCALE, -VOXEL_SCALE,  0.0f,  0.0f, -1.0f,
      VOXEL_SCALE,  VOXEL_SCALE, -VOXEL_SCALE,  0.0f,  0.0f, -1.0f,
      VOXEL_SCALE, -VOXEL_SCALE, -VOXEL_SCALE,  0.0f,  0.0f, -1.0f,
@@ -74,25 +72,7 @@ static void make_bounding_box(vx_chunk *chunk) {
     chunk->bounding_box.max = glms_vec3_add(chunk->chunk_pos, (vec3s){ CHUNK_SIZE, CHUNK_SIZE, CHUNK_SIZE });
 }
 
-static void make_voxel_bounding_spheres(vx_chunk *chunk, int sq_dim) {
-    for (int k = 0; k < sq_dim; ++k) {
-        for (int j = 0; j < sq_dim; ++j) {
-            for (int i = 0; i < sq_dim; ++i) {
-                if (chunk->mesh_data[i + sq_dim * (j + sq_dim * k)] == SOLID) {
-                    vec4s sphere_pos = (vec4s){ i, j, k, VOXEL_SCALE/2.0f };
-                    vec4s sphere_chunk_pos_rel = glms_vec4_add(sphere_pos, glms_vec4(chunk->chunk_pos, 0.0f));
-                    vx_sphere sphere = (vx_sphere){
-                        .sphere = sphere_chunk_pos_rel,
-                        .location = (size_t)(i + sq_dim * (j + sq_dim * k)),
-                    };
-                    da_append(&chunk->spheres, sphere);
-                }
-            }
-        }
-    }
-}
-
-extern bool surrounded(block_type *grid, int x, int y, int z, int size) {
+static bool surrounded(block_type *grid, int x, int y, int z, int size) {
     const int offsets[6][3] = {
         {1, 0, 0}, {-1, 0, 0},
         {0, 1, 0}, {0, -1, 0},
@@ -118,7 +98,7 @@ extern bool surrounded(block_type *grid, int x, int y, int z, int size) {
     return false;
 }
 
-extern void naive_mesh(vx_chunk *chunk, int sq_dim) {
+static void naive_mesh(vx_chunk *chunk, int sq_dim) {
     for (int k = 0; k < sq_dim; ++k) {
         for (int j = 0; j < sq_dim; ++j) {
             for (int i = 0; i < sq_dim ; ++i) {
@@ -139,7 +119,7 @@ extern void naive_mesh(vx_chunk *chunk, int sq_dim) {
     }
 }
 
-extern void vx_world_clanker_chunker() {
+extern void vx_world_clanker_chunker(void) {
     wrld.chunks = malloc(GRID_AREA * sizeof(vx_chunk));
 
     float world_x = 0.0f;
@@ -154,7 +134,6 @@ extern void vx_world_clanker_chunker() {
         memcpy(&wrld.chunks[i].chunk_pos, &grid_scaled, sizeof(vec3s));
         naive_mesh(&wrld.chunks[i], CHUNK_SIZE);
         make_bounding_box(&wrld.chunks[i]);
-        make_voxel_bounding_spheres(&wrld.chunks[i], CHUNK_SIZE);
 
         if (world_x <= WORLD_SIZE ) {
             world_x += 1.0f;

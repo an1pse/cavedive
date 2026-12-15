@@ -1,4 +1,5 @@
-#include "winrend.h"
+#include <stdio.h>
+#include <stdlib.h>
 #include "vixx.h"
 
 const uint32_t max_fps = 60;
@@ -31,8 +32,8 @@ int main(void) {
 
     shader_interface shader_interface = {0};
     camera_init();
-    shader_program_create(&shader_interface);
-    xh_prep_crosshair();
+    voxel_shader_create(&shader_interface);
+    crosshair_init();
     
     printf("Building Chunks...\n");
     vx_world_clanker_chunker();

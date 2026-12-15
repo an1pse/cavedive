@@ -1,20 +1,22 @@
 cmake_minimum_required(VERSION 3.16)
-project(cavedive)
+project(cavedive C)
 
+set(CMAKE_C_STANDARD 11)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 
 add_subdirectory(vendored/SDL EXCLUDE_FROM_ALL)
 
-if(WIN32)
-    add_executable(cavedive WIN32 src/main.c src/camera.c src/shaders.c src/windowing.c src/vx_meshing.c src/vx_render.c src/chunk_editor.c include/glad/src/gl.c)
-elseif(APPLE)
-    add_executable(cavedive MACOSX_BUNDLE src/main.c src/camera.c src/shaders.c src/windowing.c src/vx_meshing.c src/vx_render.c src/chunk_editor.c include/glad/src/gl.c)
-else()
-    message(FATAL_ERROR "Untested Platform")
-endif()
+add_library(glad STATIC include/glad/src/gl.c)
+target_include_directories(glad SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include/glad/include")
 
-target_include_directories(cavedive PRIVATE 
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/glad/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/")
-target_link_libraries(cavedive PRIVATE SDL3::SDL3)
+add_executable(cavedive WIN32 MACOSX_BUNDLE
+    src/main.c
+    src/camera.c
+    src/shaders.c
+    src/windowing.c
+    src/vx_meshing.c
+    src/vx_render.c)
+target_include_directories(cavedive SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/")
+target_compile_options(cavedive PRIVATE -Wall -Wextra -Wno-missing-braces)
+target_link_libraries(cavedive PRIVATE glad SDL3::SDL3)

@@ -28,11 +28,11 @@ The produced executable are produced in the build folder.
 ### Controls
 - W: Move Forward.
 - A: Move Left.
-- S: Move Right.
-- D: Move Backward.
+- S: Move Backward.
+- D: Move Right.
+- Space/Left Ctrl: Move Up/Down.
 
 - Mouse Movement: Look Around.
-- Left Click/Right Click: Remove Blocks.
 
 ### Notes
-- Removing blocks are still in the works, do not expect for it to work properly.
+- Block editing was removed during cleanup and will return with voxel raycasting.
