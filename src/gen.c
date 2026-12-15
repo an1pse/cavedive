@@ -231,7 +231,8 @@ extern void world_generate(uint32_t seed) {
     carve_tunnels(&rng);
 }
 
-// Feet position in the machine room. The default camera yaw faces the machine from here.
+// Feet position in the machine room, with the eye just inside claimed light and the machine within reach.
+// The default camera yaw faces the machine from here.
 extern vec3s world_spawn_point(void) {
-    return (vec3s){ 256.0f, 44.501f, 259.0f };
+    return (vec3s){ 256.0f, 44.501f, 256.0f };
 }

@@ -94,11 +94,20 @@ static void check_room(void) {
     }
 
     vec3s s = world_spawn_point();
-    CHECK_NEAR(s.x, 256, 1e-4); CHECK_NEAR(s.y, 44.501f, 1e-4); CHECK_NEAR(s.z, 259, 1e-4);
+    CHECK_NEAR(s.x, 256, 1e-4); CHECK_NEAR(s.y, 44.501f, 1e-4); CHECK_NEAR(s.z, 256, 1e-4);
     player_spawn(s);
     player_physics(0.1f);
     CHECK(player.on_ground);
     CHECK_NEAR(player.position.y, 44.501f, 1e-3);
+}
+
+// The player starts, and comes back after a loss, in the machine's safe light.
+static void check_spawn_claimed(void) {
+    light_init();
+    light_rebuild_all();
+    player_spawn(world_spawn_point());
+    vec3s eye = camera.position;
+    CHECK(light_claimed((int)floorf(eye.x + 0.5f), (int)floorf(eye.y + 0.5f), (int)floorf(eye.z + 0.5f)) >= CLAIM_LEVEL);
 }
 
 // Cells the player can stand in, reached on foot from the spawn: one block up (a jump)
@@ -116,8 +125,8 @@ static int walk_beyond(int axis, int dir) {
     static const int side[4][2] = { {1, 0}, {-1, 0}, {0, 1}, {0, -1} };
     int head = 0, tail = 0, farthest = 0;
     memset(walked, 0, sizeof walked);
-    walked[256][45][259] = 1;
-    queue[tail][0] = 256; queue[tail][1] = 45; queue[tail++][2] = 259;
+    walked[256][45][256] = 1;
+    queue[tail][0] = 256; queue[tail][1] = 45; queue[tail++][2] = 256;
     while (head < tail) {
         int *c = queue[head++];
         for (int i = 0; i < 4; ++i) for (int dy = -1; dy <= 1; ++dy) {
@@ -164,6 +173,7 @@ int main(void) {
     check_starting_agate();
     check_tiers();
     check_room();
+    check_spawn_claimed();
     check_tunnels(20);
 
     // Regenerating restores every block and keeps the chunks' GL names.

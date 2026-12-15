@@ -55,7 +55,7 @@ The bottom left of the screen shows your lamp's fuel and how much you carry.
 ### Debugging
 - `CAVEDIVE_SHOT=out.ppm` renders 30 frames, saves the last one as a PPM image and exits.
 - `CAVEDIVE_CAMERA="x,y,z,yaw,pitch"` overrides the spawn camera.
-- `CAVEDIVE_DARK=<0..1>` starts a `CAVEDIVE_SHOT` capture with no fuel and the dark meter at that value.
+- `CAVEDIVE_DARK=<0..1>` starts a `CAVEDIVE_SHOT` capture with no fuel and the dark meter at that value. At the start position the meter refills, so add a `CAVEDIVE_CAMERA` away from the machine, such as `"256,46.12,259,-90,0"`.
 - `CAVEDIVE_MENU=machine|pause` starts a `CAVEDIVE_SHOT` capture with that screen open.
 - `CAVEDIVE_DEBUG=1` turns on the debug controls: F toggles flying (Space goes up, Left Ctrl goes down), and middle click places a stone block.
 
