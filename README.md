@@ -20,10 +20,10 @@ Make sure you have CMake installed in your system.
 ```console
 $> cmake -S . -B build
 $> cmake --build build
-$> cd build/
 ```
 
-The produced executable are produced in the build folder.
+The build defaults to RelWithDebInfo. The app is produced at `build/RelWithDebInfo/cavedive.app`; run it with
+`./build/RelWithDebInfo/cavedive.app/Contents/MacOS/cavedive`.
 
 ### Controls
 - W: Move Forward.
