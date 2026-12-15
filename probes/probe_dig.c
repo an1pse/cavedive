@@ -216,6 +216,40 @@ static void test_caches(game_state *g) {
     check_caches_match_blocks();
 }
 
+// What the crosshair says, and that it agrees with what dig_step then does.
+static void check_crosshair(game_state g, voxel_hit h, crosshair_kind want) {
+    CHECK_INT(dig_crosshair(&g, &h, true), want);
+    CHECK_INT(dig_crosshair(&g, &h, false), CROSSHAIR_IDLE);
+    dig_state d = {0};
+    CHECK_INT(dig_step(&d, &g, &h, true, 0.001f), want == CROSSHAIR_DIGGING ? DIG_PROGRESS : DIG_NONE);
+}
+
+static void test_crosshair(void) {
+    const voxel_hit rock = hit_at(70, 60, 10, 0, 1, 0), deep = hit_at(70, 30, 10, 0, 1, 0);
+    game_state g; game_new(&g);
+    check_crosshair(g, (voxel_hit){0}, CROSSHAIR_IDLE);
+
+    world_set_block(70, 60, 10, SOFT); check_crosshair(g, rock, CROSSHAIR_DIGGING);
+    world_set_block(70, 60, 10, STONE); check_crosshair(g, rock, CROSSHAIR_BLOCKED);
+    g.tool_tier = 1; check_crosshair(g, rock, CROSSHAIR_DIGGING);
+    world_set_block(70, 60, 10, HARD); check_crosshair(g, rock, CROSSHAIR_BLOCKED);
+    g.tool_tier = 2; check_crosshair(g, rock, CROSSHAIR_DIGGING);
+    for (block_type b = BOUNDARY; b < BLOCK_COUNT; ++b) {
+        if (b != BOUNDARY && !block_is_machine(b)) continue;
+        world_set_block(70, 60, 10, b); check_crosshair(g, rock, CROSSHAIR_BLOCKED);
+    }
+
+    // Agate needs the tool of the rock around it. A full pack stops agate and caches, and nothing else.
+    g.tool_tier = 0;
+    world_set_block(70, 30, 10, AGATE); check_crosshair(g, deep, CROSSHAIR_BLOCKED);
+    static const block_type kinds[] = { AGATE, CACHE, SOFT, LAMP };
+    for (int i = 0; i < 4; ++i) {
+        world_set_block(70, 60, 10, kinds[i]);
+        g.carried = game_capacity(&g) - 1; check_crosshair(g, rock, CROSSHAIR_DIGGING);
+        g.carried = game_capacity(&g); check_crosshair(g, rock, i < 2 ? CROSSHAIR_BLOCKED : CROSSHAIR_DIGGING);
+    }
+}
+
 static void test_debug_flag(void) {
     unsetenv("CAVEDIVE_DEBUG"); player_toggle_flying(); CHECK(!player.flying);
     setenv("CAVEDIVE_DEBUG", "0", 1); player_toggle_flying(); CHECK(!player.flying);
@@ -232,6 +266,7 @@ int main(void) {
     test_lamps(&g);
     test_refused_placements(&g);
     test_caches(&g);
+    test_crosshair();
     test_debug_flag();
     PROBE_END();
 }

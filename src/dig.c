@@ -75,6 +75,11 @@ extern dig_result dig_step(dig_state *d, game_state *g, const voxel_hit *hit, bo
     return DIG_BROKE;
 }
 
+extern crosshair_kind dig_crosshair(const game_state *g, const voxel_hit *hit, bool held) {
+    if (!held || !hit->hit) return CROSSHAIR_IDLE;
+    return can_dig(g, hit->block[0], hit->block[1], hit->block[2]) ? CROSSHAIR_DIGGING : CROSSHAIR_BLOCKED;
+}
+
 extern bool place_block(const voxel_hit *hit, block_type b) {
     const int *n = hit->normal;
     if (!hit->hit || (!n[0] && !n[1] && !n[2])) return false;

@@ -265,7 +265,7 @@ int main(void) {
         draw(&shader_interface, game.game_time);
         post_end(game.fuel <= 0 ? 1 - game.dark : 0);
         window_pixel_size(&px_w, &px_h);
-        if (menu.open == MENU_NONE) hud_draw(&game, px_w, px_h);
+        if (menu.open == MENU_NONE) hud_draw(&game, edit_crosshair(), px_w, px_h);
         else screen_draw(&menu, &game, px_w, px_h);
         if (shot_path && ++frame == 30) {
             write_screenshot(shot_path);

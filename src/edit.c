@@ -3,6 +3,7 @@
 #define REACH 6.0f
 
 static dig_state digging;
+static crosshair_kind crosshair;
 
 extern void chunk_rebuild_around(int x, int z) {
     vx_chunk *affected[3];
@@ -19,6 +20,11 @@ static voxel_hit aim(void) {
 
 extern void edit_cancel_dig(void) {
     digging = (dig_state){0};
+    crosshair = CROSSHAIR_IDLE;
+}
+
+extern crosshair_state edit_crosshair(void) {
+    return (crosshair_state){ .kind = crosshair, .progress = digging.progress };
 }
 
 extern bool edit_aims_at_machine(void) {
@@ -31,6 +37,7 @@ extern void edit_update(float dt) {
     if (menu.open != MENU_NONE) return;
     bool held = SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK;
     voxel_hit hit = aim();
+    crosshair = dig_crosshair(&game, &hit, held);
     if (dig_step(&digging, &game, &hit, held, dt) == DIG_BROKE)
         chunk_rebuild_around(hit.block[0], hit.block[2]);
 }

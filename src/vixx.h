@@ -123,6 +123,14 @@ typedef struct {
 
 typedef enum { DIG_NONE, DIG_PROGRESS, DIG_BROKE } dig_result;
 
+// What the crosshair shows. It says something only while the dig button is held on a block.
+typedef enum { CROSSHAIR_IDLE, CROSSHAIR_DIGGING, CROSSHAIR_BLOCKED } crosshair_kind;
+
+typedef struct {
+    crosshair_kind kind;
+    float progress; // 0..1, while digging
+} crosshair_state;
+
 typedef struct { int pos[3]; int units; } mineral_cache;
 
 typedef struct {
@@ -203,6 +211,7 @@ extern float dig_hardness(int x, int y, int z); // seconds at tool speed 1; nega
 extern int dig_required_tier(int x, int y, int z);
 // The functions below change blocks and light. The caller re-meshes the chunks around the change.
 extern dig_result dig_step(dig_state *d, game_state *g, const voxel_hit *hit, bool held, float dt);
+extern crosshair_kind dig_crosshair(const game_state *g, const voxel_hit *hit, bool held); // ask before dig_step, which may remove the block
 extern bool place_block(const voxel_hit *hit, block_type b); // only into air inside the world, clear of the player
 extern bool place_lamp(game_state *g, const voxel_hit *hit);
 extern bool cache_drop(int x, int y, int z, int units, int out[3]); // into the nearest air cell, returned in out
@@ -223,6 +232,7 @@ extern int menu_lines(const menu_state *m, const game_state *g, char lines[][MEN
 
 extern void edit_update(float dt);
 extern void edit_cancel_dig(void);
+extern crosshair_state edit_crosshair(void); // as of the last edit_update
 extern bool edit_aims_at_machine(void); // a machine block is under the crosshair, within reach
 
 extern bool debug_enabled(void); // CAVEDIVE_DEBUG=1
