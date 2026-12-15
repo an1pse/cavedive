@@ -46,6 +46,12 @@ The window is resizable; use the green button or Ctrl+Cmd+F for fullscreen. The 
 
 The bottom left of the screen shows your lamp's fuel and how much you carry.
 
+### Staying out of the dark
+- Your lamp burns fuel, two minutes' worth at first. Close to the machine, or well inside the light of a lamp you placed, it burns none. Using the machine refills it.
+- Without fuel your lamp goes out and the DARK meter starts to drain. It lasts 30 seconds, and refills in the light of the machine or a placed lamp.
+- When the meter is empty, you lose: you wake up at the machine with a full lamp, and the machine keeps a quarter of your credits. Your stake, gear and lamps are safe.
+- What you carried stays in a cache where you fell. Dig the cache to get it back.
+
 ### Debugging
 - `CAVEDIVE_SHOT=out.ppm` renders 30 frames, saves the last one as a PPM image and exits.
 - `CAVEDIVE_CAMERA="x,y,z,yaw,pitch"` overrides the spawn camera.

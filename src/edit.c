@@ -4,7 +4,7 @@
 
 static dig_state digging;
 
-static void chunk_rebuild_around(int x, int z) {
+extern void chunk_rebuild_around(int x, int z) {
     vx_chunk *affected[3];
     size_t n = world_affected_chunks(x, z, affected);
     for (size_t i = 0; i < n; ++i) {

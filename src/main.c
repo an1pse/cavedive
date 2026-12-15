@@ -4,7 +4,7 @@
 #include <string.h>
 #include "gfx.h"
 
-#define CARRIED_LAMP_LEVEL 8
+#define MAX_FRAME_TIME 0.1f // longest frame the game believes, so a hitch can't burn fuel or finish a dig
 
 // Debug aids:
 //   CAVEDIVE_SHOT=out.ppm              save the back buffer after 30 frames and exit
@@ -29,11 +29,37 @@ static void write_screenshot(const char *path) {
     free(pixels);
 }
 
-// The carried lamp shines from the block the eye is in.
+static ivec3s block_at(vec3s p) {
+    return (ivec3s){ (int)floorf(p.x + 0.5f), (int)floorf(p.y + 0.5f), (int)floorf(p.z + 0.5f) };
+}
+
+// The carried lamp shines from the block the eye is in, while there is fuel.
 static void carry_lamp(void) {
-    vec3s eye = camera.position;
-    light_set_player((int)floorf(eye.x + 0.5f), (int)floorf(eye.y + 0.5f), (int)floorf(eye.z + 0.5f),
-            CARRIED_LAMP_LEVEL);
+    ivec3s eye = block_at(camera.position);
+    light_set_player(eye.x, eye.y, eye.z, game.fuel > 0 ? game_lamp_level(&game) : 0);
+}
+
+// Puts the player at the spawn point, facing the machine.
+static void respawn(void) {
+    camera_init();
+    player_spawn(world_spawn_point());
+}
+
+// The machine takes its fee, the carried mineral stays in a cache at the feet, and the player starts again.
+static void lose(void) {
+    ivec3s fell = block_at(player.position);
+    int cache[3], units = game_apply_loss(&game);
+    if (cache_drop(fell.x, fell.y, fell.z, units, cache)) chunk_rebuild_around(cache[0], cache[2]);
+    else game.carried = units; // no room for a cache: the player keeps the mineral
+    edit_cancel_dig();
+    respawn();
+}
+
+// Burns fuel, then the dark meter, unless the eye is in claimed light.
+static void survival_update(float dt) {
+    ivec3s eye = block_at(camera.position);
+    survival_step(&game, light_claimed(eye.x, eye.y, eye.z) >= CLAIM_LEVEL, dt);
+    if (survival_lost(&game)) lose();
 }
 
 static void drop_mouse_motion(void) {
@@ -55,8 +81,7 @@ static void menu_act(menu_action action) {
         return; // the screen stays up for the last frame
     case ACT_NEW_GAME:
         game_new(&game);
-        camera_init();
-        player_spawn(world_spawn_point());
+        respawn();
         break;
     case ACT_CLOSE:
         break;
@@ -116,8 +141,7 @@ int main(void) {
     light_init();
     light_rebuild_all();
     light_texture_init();
-    camera_init();
-    player_spawn(world_spawn_point());
+    respawn();
 
     const char *camera_override = getenv("CAVEDIVE_CAMERA");
     if (camera_override) {
@@ -141,15 +165,18 @@ int main(void) {
     while (!window_should_close()) {
         event_poll();
         timer_update(&timer);
-        if (shot_path) timer.delta_time = 1.0f / 60.0f; // captures must not depend on frame timing
-
-        game.game_time += timer.delta_time;
+        // Captures must not depend on frame timing.
+        float dt = shot_path ? 1.0f / 60.0f : fminf(timer.delta_time, MAX_FRAME_TIME);
 
         if (menu.open != MENU_NONE) drop_mouse_motion();
         camera_point();
-        player_update(timer.delta_time);
-        edit_update(timer.delta_time);
-        carry_lamp();
+        player_update(dt);
+        edit_update(dt);
+        if (menu.open == MENU_NONE) {
+            game.game_time += dt;
+            survival_update(dt);
+        }
+        carry_lamp(); // after a loss may have moved the player
         light_texture_sync();
 
         draw(&shader_interface, game.game_time);
