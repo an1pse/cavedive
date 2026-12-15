@@ -22,8 +22,8 @@ $> cmake -S . -B build
 $> cmake --build build
 ```
 
-The build defaults to RelWithDebInfo. The app is produced at `build/RelWithDebInfo/cavedive.app`; run it with
-`./build/RelWithDebInfo/cavedive.app/Contents/MacOS/cavedive`.
+The build defaults to RelWithDebInfo. Run the app with `open build/cavedive.app`, or with
+`./build/cavedive.app/Contents/MacOS/cavedive` to see its log in the terminal.
 
 ### Controls
 - W: Move Forward.
