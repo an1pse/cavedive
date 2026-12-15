@@ -99,7 +99,7 @@ typedef enum { LIGHT_FIXED, LIGHT_GREEN, LIGHT_PLAYER, LIGHT_CHANNELS } light_ch
 #define MACHINE_LEVEL 11
 #define CLAIM_LEVEL 8 // light_claimed at or above this is safe territory
 
-// How many tiers each upgrade has. Their numbers are in game.c, and their names in menu.c.
+// How many tiers each upgrade has. The numbers are in game.c, and the names of tools and lamps in menu.c.
 #define TOOL_TIERS 3
 #define LAMP_TIERS 4
 #define PACK_TIERS 4
