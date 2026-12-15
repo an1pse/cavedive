@@ -1,9 +1,6 @@
 #include <string.h>
 #include "vixx.h"
 
-#define BLOCK_HALF 0.5f
-#define LAMP_HALF  0.15f
-#define CACHE_HALF 0.25f
 #define ALL_FACES  0x3f
 
 // Keeps interpolated UVs off the tile's edge, where rounding could pick a texel of the next tile.
@@ -34,7 +31,7 @@ typedef float face_vertices[6][VERTEX_FLOATS];
 
 static void make_face(block_type b, int face, face_vertices out) {
     const int *n = cube_faces[face].normal, *r = cube_faces[face].right, *u = cube_faces[face].up;
-    const float half = b == LAMP ? LAMP_HALF : b == CACHE ? CACHE_HALF : BLOCK_HALF;
+    const float half = block_half(b);
     const float span = ATLAS_TILE_SIZE - 2 * UV_INSET;
     const vec2s tile = atlas_tile_origin(face_tile(b, face));
 

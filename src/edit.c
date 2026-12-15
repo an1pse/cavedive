@@ -22,7 +22,7 @@ extern void edit_cancel_dig(void) {
 }
 
 extern bool edit_aims_at_machine(void) {
-    voxel_hit hit = aim();
+    voxel_hit hit = world_raycast_solid(camera.position, camera.front, REACH);
     return hit.hit && block_is_machine(world_get_block(hit.block[0], hit.block[1], hit.block[2]));
 }
 

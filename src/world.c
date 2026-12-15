@@ -75,9 +75,30 @@ extern size_t world_affected_chunks(int x, int z, vx_chunk *out[3]) {
     return n;
 }
 
+// Whether the ray meets the small cube in the cell it is in, at most max_dist away. `o` is relative to the cube's
+// centre. The normal is the face it enters, or zero if it starts inside.
+static bool ray_meets_cube(const float o[3], const float d[3], float half, float max_dist, int normal[3]) {
+    float enter = -INFINITY, leave = INFINITY;
+    int axis = 0;
+    for (int i = 0; i < 3; ++i) {
+        if (d[i] == 0.0f) {
+            if (fabsf(o[i]) > half) return false;
+            continue;
+        }
+        float side = d[i] > 0.0f ? half : -half;
+        float t_in = (-side - o[i]) / d[i], t_out = (side - o[i]) / d[i];
+        if (t_in > enter) { enter = t_in; axis = i; }
+        if (t_out < leave) leave = t_out;
+    }
+    if (enter > leave || leave < 0.0f || enter > max_dist) return false;
+    for (int i = 0; i < 3; ++i) normal[i] = 0;
+    if (enter >= 0.0f) normal[axis] = d[axis] > 0.0f ? -1 : 1;
+    return true;
+}
+
 // Amanatides & Woo grid traversal. Blocks are centred on integer coordinates,
 // so the ray is shifted by half a block to put cell boundaries on integers.
-extern voxel_hit world_raycast(vec3s origin, vec3s dir, float max_dist) {
+static voxel_hit raycast(vec3s origin, vec3s dir, float max_dist, bool solid_only) {
     voxel_hit result = {0};
     float o[3] = { origin.x + 0.5f, origin.y + 0.5f, origin.z + 0.5f };
     float d[3] = { dir.x, dir.y, dir.z };
@@ -97,7 +118,13 @@ extern voxel_hit world_raycast(vec3s origin, vec3s dir, float max_dist) {
 
     float t = 0.0f;
     while (t <= max_dist) {
-        if (world_get_block(cell[0], cell[1], cell[2]) != AIR) {
+        block_type b = world_get_block(cell[0], cell[1], cell[2]);
+        bool hit = block_solid(b);
+        if (!hit && b != AIR && !solid_only) {
+            const float from_centre[3] = { origin.x - cell[0], origin.y - cell[1], origin.z - cell[2] };
+            hit = ray_meets_cube(from_centre, d, block_half(b), max_dist, result.normal);
+        }
+        if (hit) {
             result.hit = true;
             for (int i = 0; i < 3; ++i) result.block[i] = cell[i];
             return result;
@@ -110,4 +137,12 @@ extern voxel_hit world_raycast(vec3s origin, vec3s dir, float max_dist) {
         result.normal[axis] = -step[axis];
     }
     return (voxel_hit){0};
+}
+
+extern voxel_hit world_raycast(vec3s origin, vec3s dir, float max_dist) {
+    return raycast(origin, dir, max_dist, false);
+}
+
+extern voxel_hit world_raycast_solid(vec3s origin, vec3s dir, float max_dist) {
+    return raycast(origin, dir, max_dist, true);
 }

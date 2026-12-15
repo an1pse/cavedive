@@ -35,6 +35,11 @@ static inline bool block_solid(block_type b) {
     return b != AIR && b != LAMP && b != CACHE;
 }
 
+// Half the width of the cube a block is drawn as, centred in its cell. Aiming hits the same cube.
+static inline float block_half(block_type b) {
+    return b == LAMP ? 0.15f : b == CACHE ? 0.25f : 0.5f;
+}
+
 #define BLOCK_INDEX(x, y, z) ((x) + CHUNK_SIZE * ((y) + CHUNK_SIZE * (z)))
 
 typedef struct {
@@ -76,7 +81,7 @@ typedef struct {
 typedef struct {
     bool hit;
     int block[3];  // world coordinates of the block the ray hit, not always a solid one
-    int normal[3]; // face the ray entered through; zero if the ray started inside the block
+    int normal[3]; // face the ray entered through; zero if the ray started inside its cube
 } voxel_hit;
 
 typedef struct {
@@ -159,7 +164,8 @@ extern block_type world_get_block(int x, int y, int z);
 extern bool world_solid_at(int x, int y, int z); // everything outside the world is solid
 extern bool world_write_block(int x, int y, int z, block_type block); // generation and save loading, never a player edit
 extern bool world_set_block(int x, int y, int z, block_type block); // a player edit, kept in world_edits
-extern voxel_hit world_raycast(vec3s origin, vec3s dir, float max_dist);
+extern voxel_hit world_raycast(vec3s origin, vec3s dir, float max_dist); // lamps and caches only where they're drawn
+extern voxel_hit world_raycast_solid(vec3s origin, vec3s dir, float max_dist); // sees through lamps and caches
 extern size_t world_affected_chunks(int x, int z, vx_chunk *out[3]);
 
 extern void light_init(void); // dark grids, no player source; follow with light_rebuild_all
