@@ -80,8 +80,22 @@ typedef enum { LIGHT_FIXED, LIGHT_GREEN, LIGHT_PLAYER, LIGHT_CHANNELS } light_ch
 #define MACHINE_LEVEL 11
 #define CLAIM_LEVEL 8 // light_claimed at or above this is safe territory
 
+typedef struct {
+    int credits, stake; // stake: percent of the machine owned, 0..100
+    int tool_tier, lamp_tier, pack_tier;
+    int lamps; // placeable lamps in stock
+    int carried;
+    float fuel; // seconds of lamp left
+    float dark; // 1 full .. 0 lost
+    bool machine_owned;
+    float game_time;
+} game_state;
+
+typedef enum { ECON_TOOL, ECON_LAMP_TIER, ECON_PACK, ECON_LAMP, ECON_STAKE } econ_kind;
+
 extern vx_world wrld;
 extern player_state player;
+extern game_state game;
 
 extern void world_generate(uint32_t seed);
 extern vec3s world_spawn_point(void);
@@ -108,6 +122,24 @@ extern bool light_take_dirty(int lo[3], int hi[3]); // inclusive box of changes 
 
 extern void chunk_mesh(vx_chunk *chunk);
 extern void chunk_upload(vx_chunk *chunk);
+
+extern void game_new(game_state *g); // fuel full, dark full, everything else zero
+extern int econ_rate(int stake); // credits per carried unit
+extern int econ_stake_cost(int stake); // price of the next percent
+extern bool econ_sell(game_state *g);
+extern bool econ_buy_stake(game_state *g);
+extern bool econ_buy_tool(game_state *g);
+extern bool econ_buy_lamp_tier(game_state *g);
+extern bool econ_buy_pack(game_state *g);
+extern bool econ_buy_lamp(game_state *g);
+extern int econ_next_cost(int kind, const game_state *g); // -1 when maxed
+extern int game_capacity(const game_state *g);
+extern float game_fuel_max(const game_state *g);
+extern int game_lamp_level(const game_state *g);
+extern float game_tool_speed(const game_state *g);
+extern void survival_step(game_state *g, bool claimed, float dt);
+extern bool survival_lost(const game_state *g);
+extern int game_apply_loss(game_state *g); // returns the carried units dropped
 
 extern void player_spawn(vec3s feet);
 extern void player_place_eye(vec3s eye);

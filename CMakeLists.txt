@@ -17,6 +17,7 @@ set(CAVEDIVE_CORE
     src/world.c
     src/gen.c
     src/light.c
+    src/game.c
     src/vx_meshing.c
     src/player.c
     src/camera.c)
@@ -61,3 +62,4 @@ cavedive_probe(blocks)
 cavedive_probe(gen)
 cavedive_probe(mesh)
 cavedive_probe(light)
+cavedive_probe(game)
