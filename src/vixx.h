@@ -75,7 +75,7 @@ typedef struct {
 
 typedef struct {
     bool hit;
-    int block[3];  // world coordinates of the first solid block along the ray
+    int block[3];  // world coordinates of the block the ray hit, not always a solid one
     int normal[3]; // face the ray entered through; zero if the ray started inside the block
 } voxel_hit;
 
@@ -93,6 +93,11 @@ typedef enum { LIGHT_FIXED, LIGHT_GREEN, LIGHT_PLAYER, LIGHT_CHANNELS } light_ch
 #define LAMP_LEVEL 14
 #define MACHINE_LEVEL 11
 #define CLAIM_LEVEL 8 // light_claimed at or above this is safe territory
+
+// How many tiers each upgrade has. Their numbers are in game.c, and their names in menu.c.
+#define TOOL_TIERS 3
+#define LAMP_TIERS 4
+#define PACK_TIERS 4
 
 typedef struct {
     int credits, stake; // stake: percent of the machine owned, 0..100
@@ -167,8 +172,6 @@ extern bool light_take_dirty(int lo[3], int hi[3]); // inclusive box of changes 
 
 extern void chunk_mesh(vx_chunk *chunk);
 extern void chunk_mesh_release(vx_chunk *chunk); // empties chunk->mesh and keeps its buffer for the next chunk_mesh
-extern void chunk_upload(vx_chunk *chunk);
-extern void chunk_rebuild_around(int x, int z); // re-mesh and upload every chunk a block change there affects
 
 extern void game_new(game_state *g); // fuel full, dark full, everything else zero
 extern int econ_rate_hundredths(int stake); // what a carried unit sells for, in hundredths of a credit
@@ -180,7 +183,7 @@ extern bool econ_buy_tool(game_state *g);
 extern bool econ_buy_lamp_tier(game_state *g);
 extern bool econ_buy_pack(game_state *g);
 extern bool econ_buy_lamp(game_state *g);
-extern int econ_next_cost(int kind, const game_state *g); // -1 when maxed
+extern int econ_next_cost(econ_kind kind, const game_state *g); // -1 when maxed
 extern bool game_valid(const game_state *g); // a state that play can reach; loading accepts no other
 extern int game_capacity(const game_state *g);
 extern float game_fuel_max(const game_state *g);
@@ -203,7 +206,8 @@ extern int cache_take(int x, int y, int z, int max_units); // units taken; an em
 extern bool save_write(const char *path, vec3s feet, float yaw, float pitch);
 // Replaces the world, its edits and light, `game` and `caches`; light_init must have run. False changes nothing.
 extern bool save_read(const char *path, vec3s *feet, float *yaw, float *pitch);
-extern bool save_valid(const char *path); // whether save_read would accept the file
+// Whether save_read would accept the file. Only probe_save needs it: a real load rebuilds the world, which is slow.
+extern bool save_valid(const char *path);
 
 extern void menu_open(menu_state *m, menu_kind k, game_state *g); // the machine also refills the fuel
 // Buys and sells by itself. The rest is returned for the caller to do, closing the menu included.

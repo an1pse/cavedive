@@ -1,9 +1,6 @@
 #include "vixx.h"
 
 // Tunable numbers. Tier tables are indexed by tier; cost tables by the tier being bought (tier 1 is entry 0).
-#define TOOL_TIERS 3
-#define LAMP_TIERS 4
-#define PACK_TIERS 4
 static const int TOOL_COST[TOOL_TIERS - 1] = { 400, 1500 };
 static const int LAMP_COST[LAMP_TIERS - 1] = { 250, 800, 2000 };
 static const int PACK_COST[PACK_TIERS - 1] = { 200, 700, 1800 };
@@ -53,7 +50,7 @@ int econ_sale_total(const game_state *g) { return g->carried * econ_rate_hundred
 
 int econ_stake_cost(int stake) { return STAKE_COST_BASE + STAKE_COST_STEP * stake; }
 
-int econ_next_cost(int kind, const game_state *g) {
+int econ_next_cost(econ_kind kind, const game_state *g) {
     switch (kind) {
     case ECON_TOOL: return g->tool_tier < TOOL_TIERS - 1 ? TOOL_COST[g->tool_tier] : -1;
     case ECON_LAMP_TIER: return g->lamp_tier < LAMP_TIERS - 1 ? LAMP_COST[g->lamp_tier] : -1;
@@ -65,7 +62,7 @@ int econ_next_cost(int kind, const game_state *g) {
 }
 
 // Takes the price of `kind` if it is available and affordable.
-static bool pay(game_state *g, int kind) {
+static bool pay(game_state *g, econ_kind kind) {
     int cost = econ_next_cost(kind, g);
     if (cost < 0 || g->credits < cost) return false;
     g->credits -= cost;

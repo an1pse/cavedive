@@ -1,5 +1,5 @@
 # cavedive
-Simple Voxel Engine written in C/OpenGL
+A first-person mining game in a dark voxel cave, written in C and OpenGL. Dig up agate, sell it to the machine, and spend the credits on better gear or on a stake in the machine itself, until you own it. Your lamp burns fuel, so get back to the light before it runs out.
 
 <div align="center">
     <img src="assets/cdgif.gif" />

@@ -7,9 +7,10 @@
 enum { SELL, TOOL, LAMP_TIER, PACK, BUY_LAMP, STAKE, CLOSE, MACHINE_ITEMS };
 enum { RESUME, SAVE_QUIT, NEW_GAME, PAUSE_ITEMS };
 
-// One name per tier of game.c's tables.
 static const char *const TOOL_NAME[] = { "SHOVEL", "DRILL", "HEAVY DRILL" };
 static const char *const LAMP_NAME[] = { "DIM", "BASIC", "GOOD", "BRIGHT" };
+_Static_assert(sizeof TOOL_NAME / sizeof *TOOL_NAME == TOOL_TIERS, "one name per tool tier");
+_Static_assert(sizeof LAMP_NAME / sizeof *LAMP_NAME == LAMP_TIERS, "one name per lamp tier");
 
 static const char RULE[] = "-----------------------------------------------";
 static const char DOTS[] = "...............................................";
