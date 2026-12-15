@@ -24,7 +24,7 @@ extern void on_mouse_button(Uint8 button) {
         if (!hit.normal[0] && !hit.normal[1] && !hit.normal[2]) return;
         for (int i = 0; i < 3; ++i) target[i] += hit.normal[i];
         if (player_overlaps_block(target[0], target[1], target[2])) return;
-        value = SOLID;
+        value = STONE;
     } else {
         return;
     }

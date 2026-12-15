@@ -12,16 +12,38 @@ add_subdirectory(vendored/SDL EXCLUDE_FROM_ALL)
 add_library(glad STATIC include/glad/src/gl.c)
 target_include_directories(glad SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include/glad/include")
 
-add_executable(cavedive WIN32 MACOSX_BUNDLE
-    src/main.c
-    src/camera.c
-    src/shaders.c
-    src/windowing.c
+# GL-free sources shared by the game and the headless probes.
+set(CAVEDIVE_CORE
     src/world.c
     src/vx_meshing.c
-    src/edit.c
     src/player.c
+    src/camera.c)
+
+add_executable(cavedive WIN32 MACOSX_BUNDLE
+    src/main.c
+    src/shaders.c
+    src/windowing.c
+    ${CAVEDIVE_CORE}
+    src/edit.c
     src/vx_render.c)
 target_include_directories(cavedive SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/")
 target_compile_options(cavedive PRIVATE -Wall -Wextra -Wno-missing-braces)
 target_link_libraries(cavedive PRIVATE glad SDL3::SDL3)
+
+enable_testing()
+
+# cavedive_probe(<name>) builds probes/probe_<name>.c as probe_<name> and registers it with CTest.
+# Probes link no SDL or glad: probes/stubs.c supplies the input calls.
+function(cavedive_probe name)
+    add_executable(probe_${name} probes/probe_${name}.c probes/stubs.c ${CAVEDIVE_CORE})
+    target_include_directories(probe_${name} PRIVATE src probes)
+    target_include_directories(probe_${name} SYSTEM PRIVATE
+        include
+        include/glad/include
+        vendored/SDL/include)
+    target_compile_options(probe_${name} PRIVATE -Wall -Wextra -Wno-missing-braces)
+    target_link_libraries(probe_${name} PRIVATE m)
+    add_test(NAME ${name} COMMAND probe_${name})
+endfunction()
+
+cavedive_probe(blocks)

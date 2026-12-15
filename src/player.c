@@ -18,7 +18,7 @@ player_state player = {0};
 // The world floor and its four side walls are solid; the sky is open.
 static bool solid_for_player(int x, int y, int z) {
     if (x < 0 || y < 0 || z < 0 || x >= WORLD_BLOCKS || z >= WORLD_BLOCKS) return true;
-    return world_get_block(x, y, z) != AIR;
+    return block_solid(world_get_block(x, y, z));
 }
 
 // Block indices whose unit cube overlaps the open interval (lo, hi).

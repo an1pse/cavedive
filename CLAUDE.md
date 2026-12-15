@@ -17,15 +17,15 @@ Dependencies are all in-tree: SDL 3.4.14 source in `vendored/SDL` (built by `add
 
 ## Verifying changes
 
-There is no test suite. `tests/` is gitignored. Two tools stand in for one:
+There is no full test suite (`tests/` is gitignored), but headless probes run under CTest, and captures cover rendering:
 
 - **Frame captures.** `CAVEDIVE_SHOT=out.ppm` renders 30 frames at a fixed 1/60 s frame time, writes the back buffer and exits. `CAVEDIVE_CAMERA="x,y,z,yaw,pitch"` places a flying player with its eye at that point. Captures are byte-deterministic, so `cmp` before and after a change is a regression check. Use these instead of screenshots: macOS screen capture misses the game window.
-- **Headless probes.** `world.c` and `vx_meshing.c` have no GL calls, so a scratch C file can link them and test world, raycast and meshing logic without a window:
+- **Headless probes.** `probes/probe_<name>.c` files test world, raycast, meshing and physics without a window. CMake builds each as `probe_<name>` (same warning flags as the game, no SDL or glad linked) and CTest runs them:
   ```console
-  cc -std=c11 -O2 -Isrc -isystem include -isystem include/glad/include -isystem vendored/SDL/include \
-     probe.c src/world.c src/vx_meshing.c -lm
+  cmake --build build && ctest --test-dir build --output-on-failure
   ```
-  `player.c` also needs `src/camera.c` plus a stub `const bool *SDL_GetKeyboardState(int *n)`. To test the physics, call `player_physics(dt)` directly.
+  `probes/probe.h` has `CHECK`, `CHECK_INT`, `CHECK_NEAR` and `PROBE_END`; `probes/stubs.c` stubs the SDL input calls. A new probe is a new `probes/probe_<name>.c` plus a `cavedive_probe(<name>)` line in `CMakeLists.txt`. Probes compile `CAVEDIVE_CORE`, the GL-free source list that the game also compiles; a new GL-free source goes there. `world_fill(b)` builds a uniform test world, and `player_physics(dt)` can be called directly.
+- **Capture conversion.** `python3 tools/ppm2png.py shot.ppm shot.png` turns a capture into a PNG that can be viewed.
 
 For frame-rate checks, launch with `open`. A window started from the terminal stays unfocused, and its swaps don't block on vsync, so the fps in the title reads in the thousands.
 
@@ -39,7 +39,7 @@ For frame-rate checks, launch with `open`. A window started from the terminal st
 
 **Coordinates.** Blocks are unit cubes centred on integer coordinates. Block `i` spans `[i - 0.5, i + 0.5]`, so world-to-block is `floorf(v + 0.5f)`. Raycasting, collision, bounding boxes and the spawn search all depend on this convention.
 
-**World.** The world is a fixed `WORLD_SIZE`×`WORLD_SIZE` grid of 64³ chunks, one chunk tall. Chunks are stored at `chunks[cz * WORLD_SIZE + cx]`, and blocks within a chunk at `BLOCK_INDEX(x, y, z) = x + 64 * (y + 64 * z)`. Blocks are `uint8_t` (`AIR`, `SOLID`). Generation thresholds 3D fbm Perlin noise sampled at world coordinates. Read blocks through `world_get_block(x, y, z)`, which works across chunk borders and returns `AIR` outside the world. Collision treats everything outside the world as solid except above it (`solid_for_player` in `player.c`).
+**World.** The world is a fixed `WORLD_SIZE`×`WORLD_SIZE` grid of 64³ chunks, one chunk tall. Chunks are stored at `chunks[cz * WORLD_SIZE + cx]`, and blocks within a chunk at `BLOCK_INDEX(x, y, z) = x + 64 * (y + 64 * z)`. Blocks are `uint8_t` (`AIR`, `SOFT`, `STONE`, `HARD`, `AGATE`, `BOUNDARY`, `LAMP`, `CACHE`, then the four `MACHINE_*` types). `block_solid` is false for `AIR`, `LAMP` and `CACHE`; meshing, collision and the spawn search use it, while raycasts hit every non-`AIR` block. Generation thresholds 3D fbm Perlin noise sampled at world coordinates. Read blocks through `world_get_block(x, y, z)`, which works across chunk borders and returns `AIR` outside the world. Collision treats everything outside the world as solid except above it (`solid_for_player` in `player.c`).
 
 **Meshing and upload.** `chunk_mesh` emits a face only where `world_get_block` says the neighbouring block is air, including across chunk borders. Each vertex is 6 floats: the chunk-local position and the normal. The chunk origin goes to the `chunk_offset` uniform once per draw. `chunk_upload` creates the chunk's VAO/VBO on first use, reuses them after that, and frees the CPU copy of the mesh, so `mesh` is empty between rebuilds and `vertex_count` is what gets drawn.
 

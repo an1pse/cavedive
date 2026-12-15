@@ -1,0 +1,14 @@
+// Stand-ins for the SDL input calls that player.c and camera.c make, so probes link without SDL.
+#include <SDL3/SDL.h>
+
+const bool *SDL_GetKeyboardState(int *n) {
+    static bool keys[SDL_SCANCODE_COUNT];
+    if (n) *n = SDL_SCANCODE_COUNT;
+    return keys;
+}
+
+SDL_MouseButtonFlags SDL_GetMouseState(float *x, float *y) {
+    if (x) *x = 0.0f;
+    if (y) *y = 0.0f;
+    return 0;
+}

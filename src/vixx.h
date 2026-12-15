@@ -15,7 +15,11 @@
 #define VERTEX_FLOATS 6
 
 typedef uint8_t block_type;
-enum { AIR, SOLID };
+enum {
+    AIR, SOFT, STONE, HARD, AGATE, BOUNDARY, LAMP, CACHE,
+    MACHINE_BODY, MACHINE_SCREEN, MACHINE_PANEL, MACHINE_KEYS,
+    BLOCK_COUNT
+};
 
 #define BLOCK_INDEX(x, y, z) ((x) + CHUNK_SIZE * ((y) + CHUNK_SIZE * (z)))
 
@@ -58,6 +62,9 @@ extern vx_world wrld;
 extern player_state player;
 
 extern void world_generate(void);
+extern void world_fill(block_type b);
+extern bool block_solid(block_type b);
+extern bool block_is_machine(block_type b);
 extern block_type world_get_block(int x, int y, int z);
 extern vec3s world_spawn_point(void);
 extern bool world_set_block(int x, int y, int z, block_type block);

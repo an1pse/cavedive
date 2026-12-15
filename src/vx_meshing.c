@@ -54,11 +54,11 @@ extern void chunk_mesh(vx_chunk *chunk) {
     for (int z = 0; z < CHUNK_SIZE; ++z) {
         for (int y = 0; y < CHUNK_SIZE; ++y) {
             for (int x = 0; x < CHUNK_SIZE; ++x) {
-                if (chunk->blocks[BLOCK_INDEX(x, y, z)] == AIR) continue;
+                if (!block_solid(chunk->blocks[BLOCK_INDEX(x, y, z)])) continue;
 
                 for (int f = 0; f < 6; ++f) {
                     const float *n = &cube_faces[f][0][3];
-                    if (world_get_block(ox + x + (int)n[0], oy + y + (int)n[1], oz + z + (int)n[2]) != AIR)
+                    if (block_solid(world_get_block(ox + x + (int)n[0], oy + y + (int)n[1], oz + z + (int)n[2])))
                         continue;
 
                     for (int v = 0; v < 6; ++v) {
