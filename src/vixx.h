@@ -75,6 +75,7 @@ extern void world_fill(block_type b);
 extern bool block_solid(block_type b);
 extern bool block_is_machine(block_type b);
 extern block_type world_get_block(int x, int y, int z);
+extern bool world_write_block(int x, int y, int z, block_type block); // generation and save loading, never a player edit
 extern bool world_set_block(int x, int y, int z, block_type block);
 extern voxel_hit world_raycast(vec3s origin, vec3s dir, float max_dist);
 extern size_t world_affected_chunks(int x, int z, vx_chunk *out[3]);

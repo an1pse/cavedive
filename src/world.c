@@ -47,10 +47,16 @@ extern block_type world_get_block(int x, int y, int z) {
     return chunk_at(x, z)->blocks[BLOCK_INDEX(x % CHUNK_SIZE, y, z % CHUNK_SIZE)];
 }
 
-extern bool world_set_block(int x, int y, int z, block_type block) {
+// For generation and save loading only: never a player edit. Returns false outside the world.
+extern bool world_write_block(int x, int y, int z, block_type block) {
     if (!in_world(x, y, z)) return false;
     chunk_at(x, z)->blocks[BLOCK_INDEX(x % CHUNK_SIZE, y, z % CHUNK_SIZE)] = block;
     return true;
+}
+
+// A player edit.
+extern bool world_set_block(int x, int y, int z, block_type block) {
+    return world_write_block(x, y, z, block);
 }
 
 // The chunk holding block (x, z), plus each neighbour chunk that meshes a face against it.

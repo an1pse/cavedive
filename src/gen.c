@@ -30,6 +30,10 @@ static const int machine_light[3]  = { 256, 46, 253 };
 #define TUNNEL_STEPS    150
 #define TUNNEL_STRAIGHT 4     // first steps, straight out through the wall
 #define TUNNEL_RADIUS   1.5f
+#define TUNNEL_TURN     0.35f // most the heading changes per step, in radians
+#define TUNNEL_MAX_TURN 1.05f // most it strays from straight out
+#define TUNNEL_TILT     0.05f // most the slope changes per step
+#define TUNNEL_MAX_TILT 0.2f  // steepest slope; keeps floor steps walkable
 #define TUNNEL_LOWEST   24.0f // limits for the tunnel's centre
 #define TUNNEL_HIGHEST  58.0f
 
@@ -115,7 +119,7 @@ static void agate_ball(const int c[3], float radius) {
         for (int dy = -r; dy <= r; ++dy)
             for (int dx = -r; dx <= r; ++dx)
                 if (dx*dx + dy*dy + dz*dz <= radius * radius && is_rock(world_get_block(c[0] + dx, c[1] + dy, c[2] + dz)))
-                    world_set_block(c[0] + dx, c[1] + dy, c[2] + dz, AGATE);
+                    world_write_block(c[0] + dx, c[1] + dy, c[2] + dz, AGATE);
 }
 
 static void place_agate(const vx_chunk *chunk, const noise_offsets *o, uint32_t *rng) {
@@ -137,14 +141,14 @@ static void place_agate(const vx_chunk *chunk, const noise_offsets *o, uint32_t 
 static void seal_edges(void) {
     for (int a = 0; a < WORLD_BLOCKS; ++a) {
         for (int b = 0; b < WORLD_BLOCKS; ++b) {
-            world_set_block(a, 0, b, BOUNDARY);
-            world_set_block(a, CHUNK_SIZE - 1, b, BOUNDARY);
+            world_write_block(a, 0, b, BOUNDARY);
+            world_write_block(a, CHUNK_SIZE - 1, b, BOUNDARY);
         }
         for (int y = 0; y < CHUNK_SIZE; ++y) {
-            world_set_block(a, y, 0, BOUNDARY);
-            world_set_block(a, y, WORLD_BLOCKS - 1, BOUNDARY);
-            world_set_block(0, y, a, BOUNDARY);
-            world_set_block(WORLD_BLOCKS - 1, y, a, BOUNDARY);
+            world_write_block(a, y, 0, BOUNDARY);
+            world_write_block(a, y, WORLD_BLOCKS - 1, BOUNDARY);
+            world_write_block(0, y, a, BOUNDARY);
+            world_write_block(WORLD_BLOCKS - 1, y, a, BOUNDARY);
         }
     }
 }
@@ -152,8 +156,8 @@ static void seal_edges(void) {
 static void carve_room(void) {
     for (int z = room_min[2]; z <= room_max[2]; ++z)
         for (int x = room_min[0]; x <= room_max[0]; ++x) {
-            world_set_block(x, room_min[1] - 1, z, SOFT);
-            for (int y = room_min[1]; y <= room_max[1]; ++y) world_set_block(x, y, z, AIR);
+            world_write_block(x, room_min[1] - 1, z, SOFT);
+            for (int y = room_min[1]; y <= room_max[1]; ++y) world_write_block(x, y, z, AIR);
         }
 }
 
@@ -168,7 +172,7 @@ static void place_machine(void) {
     for (int dz = 0; dz < MACHINE_SIZE; ++dz)
         for (int dy = 0; dy < MACHINE_SIZE; ++dy)
             for (int dx = 0; dx < MACHINE_SIZE; ++dx)
-                world_set_block(machine_origin[0] + dx, machine_origin[1] + dy, machine_origin[2] + dz,
+                world_write_block(machine_origin[0] + dx, machine_origin[1] + dy, machine_origin[2] + dz,
                         machine_block(dx, dy, dz));
     for (int i = 0; i < 3; ++i) {
         wrld.machine_origin[i] = machine_origin[i];
@@ -180,7 +184,7 @@ static void place_machine(void) {
 static void carve_tunnel_cell(int x, int y, int z) {
     bool room_floor = y == room_min[1] - 1 && x >= room_min[0] && x <= room_max[0]
                                            && z >= room_min[2] && z <= room_max[2];
-    if (!room_floor && !block_is_machine(world_get_block(x, y, z))) world_set_block(x, y, z, AIR);
+    if (!room_floor && !block_is_machine(world_get_block(x, y, z))) world_write_block(x, y, z, AIR);
 }
 
 // A walkable random walk. Its heading stays within about 60 degrees of `yaw`, so it leads away
@@ -196,8 +200,8 @@ static void carve_tunnel(vec3s p, float yaw, uint32_t *rng) {
                     if (glms_vec3_distance(p, (vec3s){ x, y, z }) <= TUNNEL_RADIUS) carve_tunnel_cell(x, y, z);
 
         if (step >= TUNNEL_STRAIGHT) {
-            turn  = glm_clamp(turn  + rng_range(rng, -0.35f, 0.35f), -1.05f, 1.05f);
-            pitch = glm_clamp(pitch + rng_range(rng, -0.05f, 0.05f), -0.2f, 0.2f);
+            turn  = glm_clamp(turn  + rng_range(rng, -TUNNEL_TURN, TUNNEL_TURN), -TUNNEL_MAX_TURN, TUNNEL_MAX_TURN);
+            pitch = glm_clamp(pitch + rng_range(rng, -TUNNEL_TILT, TUNNEL_TILT), -TUNNEL_MAX_TILT, TUNNEL_MAX_TILT);
         }
         p.x += cosf(yaw + turn) * cosf(pitch);
         p.z += sinf(yaw + turn) * cosf(pitch);
