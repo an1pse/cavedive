@@ -99,12 +99,39 @@ static void check_neighbours(void) {
     world_set_block(5, 5, 5, STONE);
     world_set_block(6, 5, 5, AGATE);
     CHECK_INT(mesh_floats(c), 10 * FACE_FLOATS); // the two touching faces are hidden
+}
 
-    // A hole on a chunk border gets one wall from the chunk next door.
-    world_fill(STONE);
-    world_set_block(64, 10, 10, AIR);
-    CHECK_INT(mesh_floats(c), 1 * FACE_FLOATS);
-    CHECK_INT(mesh_floats(&wrld.chunks[1]), 5 * FACE_FLOATS);
+// A hole on either side of a chunk border gets five walls from its own chunk and one from the chunk next door.
+static void check_borders(void) {
+    for (int axis = 0; axis < 3; axis += 2) {
+        vx_chunk *low = &wrld.chunks[0], *high = &wrld.chunks[axis == 0 ? 1 : WORLD_SIZE];
+        for (int side = 63; side <= 64; ++side) {
+            int at[3] = { 10, 20, 30 };
+            at[axis] = side;
+            world_fill(STONE);
+            world_set_block(at[0], at[1], at[2], AIR);
+            CHECK_INT(mesh_floats(low), (side == 63 ? 5 : 1) * FACE_FLOATS);
+            CHECK_INT(mesh_floats(high), (side == 64 ? 5 : 1) * FACE_FLOATS);
+        }
+    }
+}
+
+// The buffer that a release keeps must reach the next chunk empty, and leave the first chunk for good.
+static void check_release(void) {
+    vx_chunk *a = &wrld.chunks[0], *b = &wrld.chunks[1];
+    world_fill(AIR);
+    world_set_block(5, 5, 5, STONE); world_set_block(9, 5, 5, STONE);
+    world_set_block(70, 5, 5, STONE);
+    chunk_mesh_release(b); // it may hold a mesh from an earlier check
+    CHECK_INT(mesh_floats(a), 12 * FACE_FLOATS);
+    const float *buffer = a->mesh.items;
+    chunk_mesh_release(a);
+    CHECK_INT(a->mesh.count, 0); CHECK(a->mesh.items == NULL);
+    chunk_mesh(b);
+    CHECK(b->mesh.items == buffer); CHECK_INT(b->mesh.count, 6 * FACE_FLOATS);
+    CHECK_INT(a->mesh.count, 0); CHECK(a->mesh.items == NULL);
+    for (size_t i = 0; i < b->mesh.count; i += VERTEX_FLOATS) CHECK_NEAR(b->mesh.items[i], 6, 0.51); // x of its own block
+    chunk_mesh_release(b);
 }
 
 static void check_world_edges(void) {
@@ -133,6 +160,8 @@ int main(void) {
     if (VERTEX_FLOATS != 8) PROBE_END(); // the checks below read the UV
     check_cubes();
     check_neighbours();
+    check_borders();
+    check_release();
     check_world_edges();
     PROBE_END();
 }
