@@ -15,12 +15,6 @@
 
 player_state player = {0};
 
-// Everything outside the world is solid.
-static bool solid_for_player(int x, int y, int z) {
-    if (x < 0 || y < 0 || z < 0 || x >= WORLD_BLOCKS || y >= CHUNK_SIZE || z >= WORLD_BLOCKS) return true;
-    return block_solid(world_get_block(x, y, z));
-}
-
 // Block indices whose unit cube overlaps the open interval (lo, hi).
 static void block_range(float lo, float hi, int *first, int *last) {
     *first = (int)floorf(lo + 0.5f);
@@ -39,7 +33,7 @@ static bool solid_in_box(const float lo[3], const float hi[3]) {
     for (int x = first[0]; x <= last[0]; ++x)
         for (int y = first[1]; y <= last[1]; ++y)
             for (int z = first[2]; z <= last[2]; ++z)
-                if (solid_for_player(x, y, z)) return true;
+                if (world_solid_at(x, y, z)) return true;
     return false;
 }
 
@@ -70,7 +64,7 @@ static void move_axis(int axis, float delta) {
     for (int x = first[0]; x <= last[0]; ++x)
         for (int y = first[1]; y <= last[1]; ++y)
             for (int z = first[2]; z <= last[2]; ++z) {
-                if (!solid_for_player(x, y, z)) continue;
+                if (!world_solid_at(x, y, z)) continue;
                 int c = axis == 0 ? x : axis == 1 ? y : z;
                 limit = delta > 0.0f ? (c < limit ? c : limit) : (c > limit ? c : limit);
             }

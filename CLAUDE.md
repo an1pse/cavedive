@@ -13,7 +13,7 @@ open build/cavedive.app                          # launches focused
 
 C11, OpenGL 4.1 core (forward-compatible on macOS), SDL3. Developed on Apple silicon; WIN32 is wired in CMake but untested. The game target builds with `-Wall -Wextra -Wno-missing-braces` and is expected to build warning-free. `-Wno-missing-braces` exists only for cglm's `(vec3s){ x, y, z }` literals. Vendored headers in `include/` are marked SYSTEM.
 
-Dependencies are all in-tree: SDL 3.4.14 source in `vendored/SDL` (built by `add_subdirectory`), cglm, glad (its own static target), `stb_perlin.h`, and `nob.h`, which is used only for its `da_*` dynamic-array macros (`NOB_IMPLEMENTATION` is never defined).
+Dependencies are all in-tree: SDL 3.4.14 source in `vendored/SDL` (built by `add_subdirectory`), cglm, glad (its own static target), `stb_perlin.h`, `stb_image.h` (v2.34, PNG only, implemented in `atlas.c`), and `nob.h`, which is used only for its `da_*` dynamic-array macros (`NOB_IMPLEMENTATION` is never defined).
 
 ## Verifying changes
 
@@ -31,7 +31,7 @@ For frame-rate checks, launch with `open`. A window started from the terminal st
 
 ## Architecture
 
-**Two headers, one direction.** `winrend.h` holds the window, GL, camera, timer and shader types. `vixx.h` holds world, chunk, mesh, raycast and player types, and includes `winrend.h`, so source files include `vixx.h`. The three globals are `camera` (camera.c), `wrld` (world.c) and `player` (player.c).
+**Three headers, one direction.** `winrend.h` holds the window, GL, camera, timer and shader types. `vixx.h` holds world, chunk, mesh, raycast and player types, and includes `winrend.h`, so source files include `vixx.h`. `gfx.h` holds GL-side declarations (the atlas loader) and includes `vixx.h`; only GL code includes it. The three globals are `camera` (camera.c), `wrld` (world.c) and `player` (player.c).
 
 **Callbacks.** `winrend.h` declares `draw`, `on_mouse_button` and `on_key_down`. `windowing.c` calls them from the event loop, and the world side implements them in `vx_render.c`, `edit.c` and `player.c`. Escape and window resize are handled in `windowing.c` itself.
 
@@ -39,14 +39,21 @@ For frame-rate checks, launch with `open`. A window started from the terminal st
 
 **Coordinates.** Blocks are unit cubes centred on integer coordinates. Block `i` spans `[i - 0.5, i + 0.5]`, so world-to-block is `floorf(v + 0.5f)`. Raycasting, collision and bounding boxes all depend on this convention.
 
-**World.** The world is a fixed `WORLD_SIZE`×`WORLD_SIZE` grid of 64³ chunks, one chunk tall. Chunks are stored at `chunks[cz * WORLD_SIZE + cx]`, and blocks within a chunk at `BLOCK_INDEX(x, y, z) = x + 64 * (y + 64 * z)`. Blocks are `uint8_t` (`AIR`, `SOFT`, `STONE`, `HARD`, `AGATE`, `BOUNDARY`, `LAMP`, `CACHE`, then the four `MACHINE_*` types). `block_solid` is false for `AIR`, `LAMP` and `CACHE`; meshing and collision use it, while raycasts hit every non-`AIR` block. Read blocks through `world_get_block(x, y, z)`, which works across chunk borders and returns `AIR` outside the world. Write them with `world_set_block` for a player edit, or `world_write_block` for generation and save loading, which must never count as edits. Collision treats everything outside the world as solid (`solid_for_player` in `player.c`).
+**World.** The world is a fixed `WORLD_SIZE`×`WORLD_SIZE` grid of 64³ chunks, one chunk tall. Chunks are stored at `chunks[cz * WORLD_SIZE + cx]`, and blocks within a chunk at `BLOCK_INDEX(x, y, z) = x + 64 * (y + 64 * z)`. Blocks are `uint8_t` (`AIR`, `SOFT`, `STONE`, `HARD`, `AGATE`, `BOUNDARY`, `LAMP`, `CACHE`, then the four `MACHINE_*` types). `block_solid` is false for `AIR`, `LAMP` and `CACHE`; meshing and collision use it, while raycasts hit every non-`AIR` block. Read blocks through `world_get_block(x, y, z)`, which works across chunk borders and returns `AIR` outside the world. Write them with `world_set_block` for a player edit, or `world_write_block` for generation and save loading, which must never count as edits. Collision and meshing ask `world_solid_at`, which treats everything outside the world as solid.
 
 **Generation.** `world_generate(seed)` (`gen.c`) rebuilds every block in place from the seed, keeping the chunks' GL buffers. Air is where two Perlin fields are both near zero, which makes winding tunnels through about 12% of the volume (`WORM_BAND` sets it). Rock type comes from `gen_tier_at`, a function of position and `wrld.seed` only; agate has no tier of its own, so ask `gen_tier_at`. The world's six outer layers are `BOUNDARY`. The machine room at the world's centre is pinned: probes and captures rely on its coordinates (constants at the top of `gen.c`). It's always in soft rock, and four random-walk tunnels lead out of it. They never carve the machine or the room's floor.
 
-**Meshing and upload.** `chunk_mesh` emits a face only where the neighbouring block (read with `world_get_block`, so across chunk borders too) is not solid, and emits nothing for non-solid cells themselves. Each vertex is 6 floats: the chunk-local position and the normal. The chunk origin goes to the `chunk_offset` uniform once per draw. `chunk_upload` creates the chunk's VAO/VBO on first use, reuses them after that, and frees the CPU copy of the mesh, so `mesh` is empty between rebuilds and `vertex_count` is what gets drawn.
+**Meshing and upload.** For a solid block, `chunk_mesh` emits a face only where `world_solid_at` says the neighbour isn't solid. That works across chunk borders and leaves out the world's outer faces. `LAMP` and `CACHE` cells emit all six faces of a small cube centred in the cell (half-size 0.15 and 0.25). Each vertex is 8 floats (`VERTEX_FLOATS`): the chunk-local position, the normal and the atlas UV. The chunk origin goes to the `chunk_offset` uniform once per draw. `chunk_upload` creates the chunk's VAO/VBO on first use, reuses them after that, and frees the CPU copy of the mesh, so `mesh` is empty between rebuilds and `vertex_count` is what gets drawn.
+
+**Atlas.** `assets/atlas.png` is 128×128 RGBA, drawn by `python3 tools/gen_atlas.py`; running it again overwrites any repainting by hand. CMake copies it into the bundle's Resources, and `atlas_load` exits if it's missing. UV (0, 0) is the top-left pixel and v grows downward. The layout:
+- Top half: 16 px tiles, 8 per row. Block `b` uses tile `b - 1` on all its faces, so the tiles follow the `block_type` enum from `SOFT`. `atlas_tile_origin` gives a tile's UV. Tiles must be opaque: alpha 255 is lit, alpha 200 is emissive (drawn at full brightness).
+- From y = 64: the font, ASCII 32–95 in 8×8 cells, 16 per row. Glyphs are 5×7, white on transparent, in columns 1–5 and rows 0–6 of the cell.
+- Pixel (127, 127): opaque white, for drawing untextured shapes.
+
+Tiles touch each other, so the mesher insets UVs by 1/32 texel. Without that, rounding at face edges picks up pixels of the next tile.
 
 **Editing.** `world_raycast` (Amanatides & Woo) returns the hit block and the entry face. To edit, call `world_set_block`, then re-mesh and re-upload every chunk that `world_affected_chunks` returns. That's the owning chunk plus any 6-neighbour chunk that meshes a face against the block, at most 3.
 
-**Rendering.** `draw` binds the voxel program, sets the uniforms, frustum-culls each chunk against its bounding box, draws with back-face culling on, and draws the crosshair last with depth testing off. The near plane must stay small (0.1). With 1.0, walls within reach were clipped, and culling then removed the back faces behind them, so the player saw through walls.
+**Rendering.** `draw` binds the voxel program, sets the uniforms, binds the atlas to texture unit 0, frustum-culls each chunk against its bounding box, draws with back-face culling on, and draws the crosshair last with depth testing off. The near plane must stay small (0.1). With 1.0, walls within reach were clipped, and culling then removed the back faces behind them, so the player saw through walls.
 
 **Player.** The player is an axis-aligned box 0.6 wide and 1.8 tall, with the eye at 1.62. It moves one axis at a time in 1/240 s sub-steps and backs out of the first solid block each move enters, leaving a 0.001 gap. `on_ground` comes from probing just below the feet after each sub-step. Tuning constants are at the top of `player.c`.

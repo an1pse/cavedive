@@ -1,0 +1,131 @@
+#include "probe.h"
+
+#define FACE_FLOATS (6 * VERTEX_FLOATS)
+
+static size_t mesh_floats(vx_chunk *c) {
+    c->mesh.count = 0;
+    chunk_mesh(c);
+    return c->mesh.count;
+}
+
+static size_t world_faces(void) {
+    size_t floats = 0;
+    for (int i = 0; i < GRID_AREA; ++i) floats += mesh_floats(&wrld.chunks[i]);
+    return floats / FACE_FLOATS;
+}
+
+static float dot(const float a[3], const float b[3]) { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]; }
+
+static void cross(const float a[3], const float b[3], float out[3]) {
+    out[0] = a[1]*b[2] - a[2]*b[1];
+    out[1] = a[2]*b[0] - a[0]*b[2];
+    out[2] = a[0]*b[1] - a[1]*b[0];
+}
+
+// One quad of a cube centred on (5, 5, 5): size, winding, and the tile shown whole, upright and unmirrored.
+static void check_face(const float *face, block_type b, float half) {
+    const float *n = face + 3;
+    const float u0 = ((b - 1) % 8) / 8.0f, v0 = ((b - 1) / 8) / 8.0f;
+    float umin = 1, umax = 0, vmin = 1, vmax = 0;
+
+    CHECK_NEAR(dot(n, n), 1, 1e-6);
+    for (int i = 0; i < 6; ++i) {
+        const float *p = face + i * VERTEX_FLOATS;
+        const float d[3] = { p[0] - 5, p[1] - 5, p[2] - 5 };
+        for (int a = 0; a < 3; ++a) { CHECK_NEAR(fabsf(d[a]), half, 1e-5); CHECK(p[3 + a] == n[a]); }
+        CHECK_NEAR(dot(d, n), half, 1e-5);
+        umin = fminf(umin, p[6]); umax = fmaxf(umax, p[6]);
+        vmin = fminf(vmin, p[7]); vmax = fmaxf(vmax, p[7]);
+        // v grows downward in the image, so the top of a side face has the smaller v.
+        if (n[1] == 0) CHECK((d[1] > 0) == (p[7] < v0 + 1 / 16.0f));
+    }
+    // Strictly inside the tile, so rounding can't reach a neighbour, yet less than 1/10 texel short of its edges.
+    const float slack = 0.1f / 128;
+    CHECK(umin > u0); CHECK(umin < u0 + slack); CHECK(umax < u0 + 0.125f); CHECK(umax > u0 + 0.125f - slack);
+    CHECK(vmin > v0); CHECK(vmin < v0 + slack); CHECK(vmax < v0 + 0.125f); CHECK(vmax > v0 + 0.125f - slack);
+
+    for (int t = 0; t < 2; ++t) {
+        const float *p0 = face + 3 * t * VERTEX_FLOATS, *p1 = p0 + VERTEX_FLOATS, *p2 = p1 + VERTEX_FLOATS;
+        float e1[3], e2[3], facing[3];
+        for (int a = 0; a < 3; ++a) { e1[a] = p1[a] - p0[a]; e2[a] = p2[a] - p0[a]; }
+        cross(e1, e2, facing);
+        CHECK(dot(facing, n) > 0); // counter-clockwise from outside
+        // The image's y axis points down, so an unmirrored texture turns the other way in UV space.
+        CHECK((p1[6] - p0[6]) * (p2[7] - p0[7]) - (p2[6] - p0[6]) * (p1[7] - p0[7]) < 0);
+    }
+}
+
+static void check_cubes(void) {
+    for (int b = SOFT; b < BLOCK_COUNT; ++b) {
+        float half = b == LAMP ? 0.15f : b == CACHE ? 0.25f : 0.5f;
+        world_fill(AIR);
+        world_set_block(5, 5, 5, b);
+        vx_chunk *c = &wrld.chunks[0];
+        CHECK_INT(mesh_floats(c), 6 * FACE_FLOATS);
+        float sum[3] = {0};
+        for (size_t f = 0; f < c->mesh.count / FACE_FLOATS; ++f) {
+            check_face(c->mesh.items + f * FACE_FLOATS, b, half);
+            for (int a = 0; a < 3; ++a) sum[a] += (a + 1) * c->mesh.items[f * FACE_FLOATS + 3 + a];
+        }
+        for (int a = 0; a < 3; ++a) CHECK(sum[a] == 0); // opposite faces pair up
+    }
+}
+
+static void check_neighbours(void) {
+    vx_chunk *c = &wrld.chunks[0];
+
+    // Rock and the object beside it both keep all six faces.
+    const block_type objects[2] = { LAMP, CACHE };
+    for (int i = 0; i < 2; ++i) {
+        world_fill(AIR);
+        world_set_block(5, 5, 5, STONE);
+        world_set_block(6, 5, 5, objects[i]);
+        CHECK_INT(mesh_floats(c), 12 * FACE_FLOATS);
+
+        // Walled in, the object still has six and each wall around it has one.
+        world_fill(STONE);
+        world_set_block(5, 5, 5, objects[i]);
+        CHECK_INT(mesh_floats(c), 12 * FACE_FLOATS);
+    }
+
+    world_fill(AIR);
+    world_set_block(5, 5, 5, STONE);
+    world_set_block(6, 5, 5, AGATE);
+    CHECK_INT(mesh_floats(c), 10 * FACE_FLOATS); // the two touching faces are hidden
+
+    // A hole on a chunk border gets one wall from the chunk next door.
+    world_fill(STONE);
+    world_set_block(64, 10, 10, AIR);
+    CHECK_INT(mesh_floats(c), 1 * FACE_FLOATS);
+    CHECK_INT(mesh_floats(&wrld.chunks[1]), 5 * FACE_FLOATS);
+}
+
+static void check_world_edges(void) {
+    world_fill(STONE);
+    CHECK_INT(world_faces(), 0);
+    CHECK_INT(world_get_block(-1, 5, 5), AIR); // only the mesher sees rock out there
+
+    // Opposite corner blocks show only the three faces that look inward.
+    const int last[3] = { WORLD_BLOCKS - 1, CHUNK_SIZE - 1, WORLD_BLOCKS - 1 };
+    world_fill(AIR);
+    world_set_block(0, 0, 0, BOUNDARY);
+    CHECK_INT(world_faces(), 3);
+    world_set_block(last[0], last[1], last[2], BOUNDARY);
+    CHECK_INT(world_faces(), 6);
+    for (int f = 0; f < 3; ++f) for (int a = 0; a < 3; ++a) {
+        CHECK(wrld.chunks[0].mesh.items[f * FACE_FLOATS + 3 + a] >= 0);
+        CHECK(wrld.chunks[GRID_AREA - 1].mesh.items[f * FACE_FLOATS + 3 + a] <= 0);
+    }
+
+    world_generate(WORLD_SEED);
+    printf("generated world: %zu vertices\n", world_faces() * 6);
+}
+
+int main(void) {
+    CHECK_INT(VERTEX_FLOATS, 8);
+    if (VERTEX_FLOATS != 8) PROBE_END(); // the checks below read the UV
+    check_cubes();
+    check_neighbours();
+    check_world_edges();
+    PROBE_END();
+}

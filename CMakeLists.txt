@@ -26,10 +26,18 @@ add_executable(cavedive WIN32 MACOSX_BUNDLE
     src/windowing.c
     ${CAVEDIVE_CORE}
     src/edit.c
-    src/vx_render.c)
+    src/vx_render.c
+    src/atlas.c
+    assets/atlas.png)
+set_source_files_properties(assets/atlas.png PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 target_include_directories(cavedive SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/")
 target_compile_options(cavedive PRIVATE -Wall -Wextra -Wno-missing-braces)
 target_link_libraries(cavedive PRIVATE glad SDL3::SDL3)
+if(NOT APPLE)
+    # No bundle: the atlas sits beside the program.
+    add_custom_command(TARGET cavedive POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/atlas.png" "$<TARGET_FILE_DIR:cavedive>")
+endif()
 
 enable_testing()
 
@@ -49,3 +57,4 @@ endfunction()
 
 cavedive_probe(blocks)
 cavedive_probe(gen)
+cavedive_probe(mesh)

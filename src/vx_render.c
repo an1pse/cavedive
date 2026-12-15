@@ -46,6 +46,10 @@ extern void chunk_upload(vx_chunk *chunk) {
         // Voxel Normals
         glEnableVertexAttribArray(1);
         glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, VERTEX_FLOATS * sizeof(float), (void*)(3 * sizeof(float)));
+
+        // Atlas UVs
+        glEnableVertexAttribArray(2);
+        glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, VERTEX_FLOATS * sizeof(float), (void*)(6 * sizeof(float)));
     }
 
     glBindBuffer(GL_ARRAY_BUFFER, chunk->VBO);
@@ -90,6 +94,9 @@ extern void draw(shader_interface *shader_interface) {
     glUniformMatrix4fv(shader_interface->uniforms.view, 1, GL_FALSE,
             (const GLfloat *)&camera.transforms.view);
     glUniform3fv(shader_interface->uniforms.cam_pos, 1, (const GLfloat *)&camera.position);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, shader_interface->atlas);
 
     glClearColor(BLACK);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);

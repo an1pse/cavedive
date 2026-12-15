@@ -7,9 +7,11 @@ static const char *voxel_vertex_source =
 "#version 410 core\n"
 "layout (location = 0) in vec3 vertex_pos;\n"
 "layout (location = 1) in vec3 voxel_normal;\n"
+"layout (location = 2) in vec2 atlas_uv;\n"
 "out vec3 frag_pos;\n"
 "out vec3 normal;\n"
 "out vec3 player_light;\n"
+"out vec2 uv;\n"
 "uniform mat4 view;\n"
 "uniform mat4 projection;\n"
 "uniform vec3 cam_pos;\n"
@@ -21,6 +23,7 @@ static const char *voxel_vertex_source =
 "   gl_Position = projection * view * vec4(frag_pos, 1.0f);\n"
 "   normal = voxel_normal;\n"
 "   player_light = cam_pos;\n"
+"   uv = atlas_uv;\n"
 "}\n";
 
 static const char *voxel_fragment_source =
@@ -30,9 +33,16 @@ static const char *voxel_fragment_source =
 "in vec3 frag_pos;\n"
 "in vec3 normal;\n"
 "in vec3 player_light;\n"
+"in vec2 uv;\n"
+"uniform sampler2D atlas;\n"
 
 "void main() {\n"
-"   vec3 gruvbox_orange = vec3(0.2f, 0.2f, 0.2f);\n"
+"   vec4 texel = texture(atlas, uv);\n"
+// Emissive texels have alpha 200 in the atlas, all others 255.
+"   if (texel.a < 0.9f) {\n"
+"       frag_color = vec4(texel.rgb, 1.0f);\n"
+"       return;\n"
+"   }\n"
 "   vec3 light = vec3(1.0f, 1.0f, 1.0f);\n"
 "   vec3 light_pos = player_light;\n"
 // ambient
@@ -52,7 +62,7 @@ static const char *voxel_fragment_source =
 "   float attenuation = 1.0f / (light_constant + light_linear * distance + light_quadratic * (distance * distance));\n"
 "   ambient *= attenuation;\n"
 "   diffuse *= attenuation;\n"
-"   vec3 result = (ambient + diffuse) * gruvbox_orange;\n"
+"   vec3 result = (ambient + diffuse) * texel.rgb;\n"
 "   frag_color = vec4(result, 1.0f);\n"
 "}\n";
 
@@ -124,6 +134,10 @@ extern void voxel_shader_create(shader_interface *shader_interface) {
     assert(shader_interface->uniforms.cam_pos > -1);
     shader_interface->uniforms.chunk_offset = glGetUniformLocation(shader_interface->shader, "chunk_offset");
     assert(shader_interface->uniforms.chunk_offset > -1);
+
+    GLint atlas = glGetUniformLocation(shader_interface->shader, "atlas");
+    assert(atlas > -1);
+    glUniform1i(atlas, 0);
 }
 
 extern GLuint crosshair_shader_create(void) {

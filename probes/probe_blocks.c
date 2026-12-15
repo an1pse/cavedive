@@ -11,13 +11,5 @@ int main(void) {
     world_set_block(11, 10, 10, LAMP);          // non-solid but targetable
     h = world_raycast((vec3s){10, 10, 10}, (vec3s){1, 0, 0}, 6.0f);
     CHECK_INT(h.block[0], 11);
-
-    // A solid block beside a lamp keeps all six faces; the lamp cell emits nothing.
-    world_fill(AIR);
-    world_set_block(5, 5, 5, STONE);
-    world_set_block(6, 5, 5, LAMP);
-    vx_chunk *c = &wrld.chunks[0];
-    chunk_mesh(c);
-    CHECK_INT(c->mesh.count, 6 * 6 * VERTEX_FLOATS);
     PROBE_END();
 }

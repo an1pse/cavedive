@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
-#include "vixx.h"
+#include "gfx.h"
 
 // Debug aids:
 //   CAVEDIVE_SHOT=out.ppm              save the back buffer after 30 frames and exit
@@ -31,6 +31,7 @@ int main(void) {
 
     shader_interface shader_interface = {0};
     voxel_shader_create(&shader_interface);
+    shader_interface.atlas = atlas_load();
     crosshair_init();
 
     printf("Building Chunks...\n");

@@ -47,6 +47,10 @@ extern block_type world_get_block(int x, int y, int z) {
     return chunk_at(x, z)->blocks[BLOCK_INDEX(x % CHUNK_SIZE, y, z % CHUNK_SIZE)];
 }
 
+extern bool world_solid_at(int x, int y, int z) {
+    return !in_world(x, y, z) || block_solid(world_get_block(x, y, z));
+}
+
 // For generation and save loading only: never a player edit. Returns false outside the world.
 extern bool world_write_block(int x, int y, int z, block_type block) {
     if (!in_world(x, y, z)) return false;

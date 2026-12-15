@@ -57,6 +57,7 @@ typedef struct {
 
 typedef struct {
     GLuint shader;
+    GLuint atlas; // texture, bound to unit 0
     struct {
         GLint projection;
         GLint view;

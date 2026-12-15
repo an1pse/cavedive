@@ -12,8 +12,17 @@
 #define WORLD_BLOCKS (WORLD_SIZE*CHUNK_SIZE)
 #define WORLD_SEED 1337u
 
-// Mesh vertex: chunk-local position (3) + normal (3).
-#define VERTEX_FLOATS 6
+// Mesh vertex: chunk-local position (3) + normal (3) + atlas UV (2).
+#define VERTEX_FLOATS 8
+
+// The atlas is square. UV (0, 0) is the PNG's top-left corner, and v grows downward.
+#define ATLAS_SIZE 128 // pixels
+#define ATLAS_TILES_PER_ROW 8
+#define ATLAS_TILE_SIZE (1.0f / ATLAS_TILES_PER_ROW) // in UV units
+
+static inline vec2s atlas_tile_origin(int tile) {
+    return (vec2s){ tile % ATLAS_TILES_PER_ROW * ATLAS_TILE_SIZE, tile / ATLAS_TILES_PER_ROW * ATLAS_TILE_SIZE };
+}
 
 typedef uint8_t block_type;
 enum {
@@ -75,6 +84,7 @@ extern void world_fill(block_type b);
 extern bool block_solid(block_type b);
 extern bool block_is_machine(block_type b);
 extern block_type world_get_block(int x, int y, int z);
+extern bool world_solid_at(int x, int y, int z); // everything outside the world is solid
 extern bool world_write_block(int x, int y, int z, block_type block); // generation and save loading, never a player edit
 extern bool world_set_block(int x, int y, int z, block_type block);
 extern voxel_hit world_raycast(vec3s origin, vec3s dir, float max_dist);
