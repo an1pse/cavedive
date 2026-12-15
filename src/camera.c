@@ -18,17 +18,12 @@ extern void update_frustum(void) {
     glms_frustum_planes(view_proj, camera.frustum.planes);
 }
 
-extern void camera_init(void) {
-    camera.position = (vec3s){ 0.0f, 18.0f, 3.0f };
+extern void camera_init(vec3s position) {
+    camera.position = position;
     camera.world_up = (vec3s){ 0.0f, 1.0f, 0.0f };
     camera.yaw      = -90.0f;
     camera.pitch    = 0.0f;
     camera.fovy     = to_radian(50.0f);
-
-    camera.mouse_x = 0.0f;
-    camera.mouse_y = 0.0f;
-    camera.last_x  = (float)WIDTH/2.0f;
-    camera.last_y  = (float)HEIGHT/2.0f;
 
     update_camera_vectors();
 }
@@ -55,16 +50,11 @@ extern void camera_move(void) {
 }
 
 extern void camera_point(void) {
-    float xoffset = camera.mouse_x - camera.last_x;
-    float yoffset = camera.last_y - camera.mouse_y;
-    camera.last_x = camera.mouse_x;
-    camera.last_y = camera.mouse_y;
     const float sens = 0.1f;
-    xoffset *= sens;
-    yoffset *= sens;
-
-    camera.yaw += xoffset;
-    camera.pitch += yoffset;
+    camera.yaw   += camera.mouse_dx * sens;
+    camera.pitch -= camera.mouse_dy * sens;
+    camera.mouse_dx = 0.0f;
+    camera.mouse_dy = 0.0f;
 
     if (camera.pitch > 89.0f)
         camera.pitch = 89.0f;

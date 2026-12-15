@@ -33,6 +33,13 @@ The build defaults to RelWithDebInfo. The app is produced at `build/RelWithDebIn
 - Space/Left Ctrl: Move Up/Down.
 
 - Mouse Movement: Look Around.
+- Escape: Quit.
+
+The window is resizable; use the green button or Ctrl+Cmd+F for fullscreen. The title bar shows the frame rate.
+
+### Debugging
+- `CAVEDIVE_SHOT=out.ppm` renders 30 frames, saves the last one as a PPM image and exits.
+- `CAVEDIVE_CAMERA="x,y,z,yaw,pitch"` overrides the spawn camera.
 
 ### Notes
 - Block editing was removed during cleanup and will return with voxel raycasting.

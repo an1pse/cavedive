@@ -15,7 +15,6 @@
 
 #define WIDTH 1366
 #define HEIGHT 768
-#define ASPECT_RATIO (float)WIDTH/HEIGHT
 
 #define PI 3.141592f
 #define to_radian(angle) (angle * PI/180.0f)
@@ -27,6 +26,8 @@ typedef struct {
     float current_frame;
     float delta_time;
     float last_frame;
+    float fps_window_start; // fps is counted over one-second windows
+    int fps_frames;
 } timer;
 
 typedef struct {
@@ -44,10 +45,8 @@ typedef struct {
     float pitch;
     float move_speed;
 
-    float mouse_x;
-    float mouse_y;
-    float last_x;
-    float last_y;
+    float mouse_dx; // relative mouse motion accumulated since the last camera_point
+    float mouse_dy;
 
     struct {
         mat4s projection;
@@ -72,13 +71,14 @@ extern camera2 camera;
 #define camera_move_speed_update(cam, tmr) cam.move_speed = 10.0f * tmr.delta_time;
 
 extern void update_frustum(void);
-extern void camera_init(void);
+extern void camera_init(vec3s position);
 extern void camera_move(void);
 extern void camera_point(void);
 extern void timer_update(timer *timer);
 
 extern int window_setup(void);
 extern int window_should_close(void);
+extern float window_aspect(void);
 extern void event_poll(void);
 extern void window_swap(void);
 extern void close_window(void);

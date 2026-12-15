@@ -45,6 +45,7 @@ extern vx_world wrld;
 
 extern void world_generate(void);
 extern block_type world_get_block(int x, int y, int z);
+extern vec3s world_spawn_point(void);
 
 extern void chunk_mesh(vx_chunk *chunk);
 extern void vixx_mesh_buffer_create(vx_chunk *chunk);

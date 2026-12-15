@@ -71,15 +71,16 @@ static bool planes_bb_check(vec4s *planes, vx_bounding_box bb) {
 }
 
 extern void draw(shader_interface *shader_interface) {
-    const float z_near = 1.0f;
+    const float z_near = 0.1f;
     const float z_far  = 100.0f;
 
-    camera.transforms.projection = glms_perspective(camera.fovy, ASPECT_RATIO, z_near, z_far);
+    camera.transforms.projection = glms_perspective(camera.fovy, window_aspect(), z_near, z_far);
     vec3s center                 = glms_vec3_add(camera.position, camera.front);
     camera.transforms.view       = glms_lookat(camera.position, center, camera.up);
 
     update_frustum();
 
+    glUseProgram(shader_interface->shader);
     glUniformMatrix4fv(shader_interface->uniforms.projection, 1, GL_FALSE,
             (const GLfloat *)&camera.transforms.projection);
     glUniformMatrix4fv(shader_interface->uniforms.view, 1, GL_FALSE,
@@ -89,10 +90,7 @@ extern void draw(shader_interface *shader_interface) {
     glClearColor(BLACK);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    crosshair_draw();
-
     glEnable(GL_DEPTH_TEST);
-    glUseProgram(shader_interface->shader);
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
     glFrontFace(GL_CCW);
@@ -104,4 +102,8 @@ extern void draw(shader_interface *shader_interface) {
             glDrawArrays(GL_TRIANGLES, 0, wrld.chunks[i].vertex_count);
         }
     }
+
+    // The crosshair is an overlay: drawn last, never hidden by terrain.
+    glDisable(GL_DEPTH_TEST);
+    crosshair_draw();
 }

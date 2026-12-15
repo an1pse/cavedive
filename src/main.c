@@ -2,10 +2,9 @@
 #include <stdlib.h>
 #include "vixx.h"
 
-const uint32_t max_fps = 60;
-const uint32_t frame_delay = 1000 / max_fps;
-
-// Debug aid: CAVEDIVE_SHOT=out.ppm saves the back buffer after a few frames and exits.
+// Debug aids:
+//   CAVEDIVE_SHOT=out.ppm              save the back buffer after 30 frames and exit
+//   CAVEDIVE_CAMERA="x,y,z,yaw,pitch"  override the spawn camera
 static void write_screenshot(const char *path) {
     GLint vp[4];
     glGetIntegerv(GL_VIEWPORT, vp);
@@ -31,12 +30,20 @@ int main(void) {
         return 1;
 
     shader_interface shader_interface = {0};
-    camera_init();
     voxel_shader_create(&shader_interface);
     crosshair_init();
-    
+
     printf("Building Chunks...\n");
     world_generate();
+    camera_init(world_spawn_point());
+
+    const char *camera_override = getenv("CAVEDIVE_CAMERA");
+    if (camera_override && sscanf(camera_override, "%f,%f,%f,%f,%f",
+                &camera.position.x, &camera.position.y, &camera.position.z,
+                &camera.yaw, &camera.pitch) != 5) {
+        fprintf(stderr, "CAVEDIVE_CAMERA must be \"x,y,z,yaw,pitch\"\n");
+        return 1;
+    }
     printf("Meshing Chunks...\n");
     size_t vertex_count = 0;
     for (size_t i = 0; i < GRID_AREA; ++i) {
@@ -46,10 +53,8 @@ int main(void) {
     }
     printf("Chunks Built! %zu vertices. Firing up world.\n", vertex_count);
 
-    timer timer = {0};
-    while (!window_should_close()) { 
-        Uint32 start_frame = SDL_GetTicks();
-
+    timer timer = { .last_frame = GET_SECONDS, .fps_window_start = GET_SECONDS };
+    while (!window_should_close()) {
         event_poll();
         timer_update(&timer);
 
@@ -63,10 +68,6 @@ int main(void) {
             break;
         }
         window_swap();
-
-        Uint32 end_frame = SDL_GetTicks() - start_frame;
-        if (frame_delay > end_frame)
-            SDL_Delay(frame_delay - end_frame);
     }
 
     close_window();

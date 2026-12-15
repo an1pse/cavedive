@@ -4,6 +4,12 @@
 static SDL_Window *window;
 static SDL_GLContext context;
 static int window_exit = 0;
+static int pixel_width, pixel_height;
+
+static void viewport_update(void) {
+    SDL_GetWindowSizeInPixels(window, &pixel_width, &pixel_height);
+    glViewport(0, 0, pixel_width, pixel_height);
+}
 
 extern int window_setup(void) {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -18,7 +24,8 @@ extern int window_setup(void) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
 #endif
 
-    window = SDL_CreateWindow("Vixx", WIDTH, HEIGHT, SDL_WINDOW_FULLSCREEN | SDL_WINDOW_OPENGL);
+    window = SDL_CreateWindow("cavedive", WIDTH, HEIGHT,
+            SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     context = SDL_GL_CreateContext(window);
     if (!context) {
         SDL_Log("Couldn't create context: %s\n", SDL_GetError());
@@ -37,6 +44,10 @@ extern int window_setup(void) {
     }
     printf("Loaded OpenGL %d.%d\n", GLAD_VERSION_MAJOR(version), GLAD_VERSION_MINOR(version));
 
+    if (!SDL_GL_SetSwapInterval(1))
+        SDL_Log("Couldn't enable vsync: %s\n", SDL_GetError());
+    viewport_update();
+
     return 0;
 }
 
@@ -47,9 +58,16 @@ extern void event_poll(void) {
             case SDL_EVENT_QUIT:
                 window_exit = 1;
                 break;
+            case SDL_EVENT_KEY_DOWN:
+                if (event.key.scancode == SDL_SCANCODE_ESCAPE)
+                    window_exit = 1;
+                break;
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                viewport_update();
+                break;
             case SDL_EVENT_MOUSE_MOTION:
-                camera.mouse_x += event.motion.xrel;
-                camera.mouse_y += event.motion.yrel;
+                camera.mouse_dx += event.motion.xrel;
+                camera.mouse_dy += event.motion.yrel;
                 break;
             default:
                 break;
@@ -61,10 +79,24 @@ extern int window_should_close(void) {
     return window_exit;
 }
 
+extern float window_aspect(void) {
+    return pixel_height > 0 ? (float)pixel_width / pixel_height : 1.0f;
+}
+
 extern void timer_update(timer *timer) {
     timer->current_frame = GET_SECONDS;
     timer->delta_time = timer->current_frame - timer->last_frame;
     timer->last_frame = timer->current_frame;
+
+    ++timer->fps_frames;
+    float elapsed = timer->current_frame - timer->fps_window_start;
+    if (elapsed >= 1.0f) {
+        char title[64];
+        snprintf(title, sizeof(title), "cavedive - %.0f fps", timer->fps_frames / elapsed);
+        SDL_SetWindowTitle(window, title);
+        timer->fps_window_start = timer->current_frame;
+        timer->fps_frames = 0;
+    }
 }
 
 extern void window_swap(void) {

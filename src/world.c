@@ -35,6 +35,23 @@ extern void world_generate(void) {
     }
 }
 
+static bool open_air(int x, int y, int z) {
+    for (int dz = -1; dz <= 1; ++dz)
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+                if (world_get_block(x + dx, y + dy, z + dz) != AIR) return false;
+    return true;
+}
+
+// First block, walking outward from the world centre, with a 3x3x3 pocket of air around it.
+extern vec3s world_spawn_point(void) {
+    const int c = WORLD_BLOCKS / 2;
+    for (int d = 0; d < c; ++d)
+        for (int y = CHUNK_SIZE / 2; y < CHUNK_SIZE - 1; ++y)
+            if (open_air(c + d, y, c)) return (vec3s){ c + d, y, c };
+    return (vec3s){ c, CHUNK_SIZE / 2, c };
+}
+
 extern block_type world_get_block(int x, int y, int z) {
     if (x < 0 || y < 0 || z < 0 || x >= WORLD_BLOCKS || y >= CHUNK_SIZE || z >= WORLD_BLOCKS)
         return AIR;
