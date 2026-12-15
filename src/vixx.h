@@ -107,12 +107,25 @@ typedef struct {
     size_t capacity;
 } mineral_cache_list;
 
+#define MENU_COLS 48      // a line's characters, terminator included
+#define MENU_MAX_LINES 16 // at least as many as any screen has
+
+typedef enum { MENU_NONE, MENU_MACHINE, MENU_PAUSE } menu_kind;
+typedef enum { ACT_NONE, ACT_CLOSE, ACT_SAVE_QUIT, ACT_NEW_GAME } menu_action;
+
+typedef struct {
+    menu_kind open;
+    int selected;
+    bool confirming; // NEW GAME was pressed once
+} menu_state;
+
 typedef enum { ECON_TOOL, ECON_LAMP_TIER, ECON_PACK, ECON_LAMP, ECON_STAKE } econ_kind;
 
 extern vx_world wrld;
 extern player_state player;
 extern game_state game;
 extern mineral_cache_list caches; // one entry per CACHE block
+extern menu_state menu; // while one is open, the world takes no input
 
 extern void world_generate(uint32_t seed);
 extern vec3s world_spawn_point(void);
@@ -167,13 +180,22 @@ extern bool place_lamp(game_state *g, const voxel_hit *hit);
 extern bool cache_drop(int x, int y, int z, int units, int out[3]); // into the nearest air cell, returned in out
 extern int cache_take(int x, int y, int z, int max_units); // units taken; an emptied cache disappears
 
+extern void menu_open(menu_state *m, menu_kind k, game_state *g); // the machine also refills the fuel
+// Buys and sells by itself. The rest is returned for the caller to do, closing the menu included.
+extern menu_action menu_key(menu_state *m, game_state *g, SDL_Scancode key);
+// Returns the line count, at most max. The selected item is on line *highlight.
+extern int menu_lines(const menu_state *m, const game_state *g, char lines[][MENU_COLS], int max, int *highlight);
+
 extern void edit_update(float dt);
+extern void edit_cancel_dig(void);
+extern bool edit_aims_at_machine(void); // a machine block is under the crosshair, within reach
 
 extern bool debug_enabled(void); // CAVEDIVE_DEBUG=1
 extern void player_spawn(vec3s feet);
 extern void player_place_eye(vec3s eye);
 extern void player_update(float dt);
 extern void player_physics(float dt);
+extern void player_toggle_flying(void); // only with the debug switch
 extern bool player_overlaps_block(int x, int y, int z);
 
 #endif // VIXX_H

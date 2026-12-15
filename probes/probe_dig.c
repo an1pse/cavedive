@@ -217,10 +217,10 @@ static void test_caches(game_state *g) {
 }
 
 static void test_debug_flag(void) {
-    unsetenv("CAVEDIVE_DEBUG"); on_key_down(SDL_SCANCODE_F); CHECK(!player.flying);
-    setenv("CAVEDIVE_DEBUG", "0", 1); on_key_down(SDL_SCANCODE_F); CHECK(!player.flying);
-    setenv("CAVEDIVE_DEBUG", "1", 1); on_key_down(SDL_SCANCODE_F); CHECK(player.flying);
-    on_key_down(SDL_SCANCODE_F); CHECK(!player.flying);
+    unsetenv("CAVEDIVE_DEBUG"); player_toggle_flying(); CHECK(!player.flying);
+    setenv("CAVEDIVE_DEBUG", "0", 1); player_toggle_flying(); CHECK(!player.flying);
+    setenv("CAVEDIVE_DEBUG", "1", 1); player_toggle_flying(); CHECK(player.flying);
+    player_toggle_flying(); CHECK(!player.flying);
 }
 
 int main(void) {

@@ -17,8 +17,18 @@ static voxel_hit aim(void) {
     return world_raycast(camera.position, camera.front, REACH);
 }
 
+extern void edit_cancel_dig(void) {
+    digging = (dig_state){0};
+}
+
+extern bool edit_aims_at_machine(void) {
+    voxel_hit hit = aim();
+    return hit.hit && block_is_machine(world_get_block(hit.block[0], hit.block[1], hit.block[2]));
+}
+
 // Holding the left button digs the block under the crosshair.
 extern void edit_update(float dt) {
+    if (menu.open != MENU_NONE) return;
     bool held = SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK;
     voxel_hit hit = aim();
     if (dig_step(&digging, &game, &hit, held, dt) == DIG_BROKE)
@@ -27,6 +37,7 @@ extern void edit_update(float dt) {
 
 // Right click places a lamp against the face under the crosshair; with the debug switch, middle click places stone.
 extern void on_mouse_button(Uint8 button) {
+    if (menu.open != MENU_NONE) return;
     voxel_hit hit = aim();
     bool placed = false;
     if (button == SDL_BUTTON_RIGHT) placed = place_lamp(&game, &hit);

@@ -33,9 +33,14 @@ The build defaults to RelWithDebInfo. Run the app with `open build/cavedive.app`
 - Space: Jump.
 
 - Mouse Movement: Look Around.
-- Hold Left Click: Dig the block under the crosshair (reach: 6 blocks). Letting go or looking away starts over. The shovel digs soft rock only.
+- Hold Left Click: Dig the block under the crosshair (reach: 6 blocks). Letting go or looking away starts over. The shovel digs soft rock only; the machine sells drills.
 - Right Click: Place a lamp against the face under the crosshair, if you have any. Dig a lamp to pick it up again.
-- Escape: Quit.
+- E: Use the machine, when you look at it from within reach. E or Escape closes its screen.
+- Escape: Pause (resume, save and quit, new game).
+
+In the machine's screen and the pause screen, W/S or the arrow keys move and Enter or Space selects. At the machine you sell what you carry, buy better gear and lamps to place, and buy a stake in the machine, which raises the price it pays. Using it also refills your lamp. Own all of it and the machine is yours.
+
+Progress isn't saved yet: "Save and quit" only quits. "New game" resets you and your gear, but not yet the cave.
 
 The window is resizable; use the green button or Ctrl+Cmd+F for fullscreen. The title bar shows the frame rate.
 
@@ -45,6 +50,7 @@ The bottom left of the screen shows your lamp's fuel and how much you carry.
 - `CAVEDIVE_SHOT=out.ppm` renders 30 frames, saves the last one as a PPM image and exits.
 - `CAVEDIVE_CAMERA="x,y,z,yaw,pitch"` overrides the spawn camera.
 - `CAVEDIVE_DARK=<0..1>` starts a `CAVEDIVE_SHOT` capture with no fuel and the dark meter at that value.
+- `CAVEDIVE_MENU=machine|pause` starts a `CAVEDIVE_SHOT` capture with that screen open.
 - `CAVEDIVE_DEBUG=1` turns on the debug controls: F toggles flying (Space goes up, Left Ctrl goes down), and middle click places a stone block.
 
 ### Notes

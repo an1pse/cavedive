@@ -51,17 +51,19 @@ extern int window_setup(void) {
     return 0;
 }
 
+extern void window_request_close(void) {
+    window_exit = 1;
+}
+
 extern void event_poll(void) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         switch (event.type) {
             case SDL_EVENT_QUIT:
-                window_exit = 1;
+                window_request_close();
                 break;
             case SDL_EVENT_KEY_DOWN:
-                if (event.key.scancode == SDL_SCANCODE_ESCAPE)
-                    window_exit = 1;
-                else if (!event.key.repeat)
+                if (!event.key.repeat)
                     on_key_down(event.key.scancode);
                 break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:

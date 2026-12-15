@@ -102,7 +102,14 @@ extern void player_physics(float dt) {
 }
 
 extern void player_update(float dt) {
-    const bool *key = SDL_GetKeyboardState(NULL);
+    static const bool no_keys[SDL_SCANCODE_COUNT];
+    static bool jump_ready = true;
+    bool in_menu = menu.open != MENU_NONE;
+    const bool *key = in_menu ? no_keys : SDL_GetKeyboardState(NULL);
+    // Space also selects menu items, so the press that closed a menu must not become a jump.
+    if (in_menu) jump_ready = false;
+    else if (!key[SDL_SCANCODE_SPACE]) jump_ready = true;
+
     float forward = (float)key[SDL_SCANCODE_W] - key[SDL_SCANCODE_S];
     float strafe  = (float)key[SDL_SCANCODE_D] - key[SDL_SCANCODE_A];
 
@@ -117,7 +124,7 @@ extern void player_update(float dt) {
         wish = glms_vec3_scale(glms_vec3_normalize(wish), WALK_SPEED);
         player.velocity.x = wish.x;
         player.velocity.z = wish.z;
-        if (key[SDL_SCANCODE_SPACE] && player.on_ground)
+        if (key[SDL_SCANCODE_SPACE] && jump_ready && player.on_ground)
             player.velocity.y = JUMP_SPEED;
     }
     player_physics(dt);
@@ -147,9 +154,8 @@ extern bool debug_enabled(void) {
     return value && strcmp(value, "1") == 0;
 }
 
-extern void on_key_down(SDL_Scancode key) {
-    if (key == SDL_SCANCODE_F && debug_enabled()) {
-        player.flying = !player.flying;
-        player.velocity = (vec3s){ 0 };
-    }
+extern void player_toggle_flying(void) {
+    if (!debug_enabled()) return;
+    player.flying = !player.flying;
+    player.velocity = (vec3s){ 0 };
 }

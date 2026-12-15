@@ -75,6 +75,7 @@ extern void timer_update(timer *timer);
 
 extern int window_setup(void);
 extern int window_should_close(void);
+extern void window_request_close(void);
 extern float window_aspect(void);
 extern void window_pixel_size(int *w, int *h);
 extern void event_poll(void);

@@ -24,5 +24,6 @@ extern float ui_text_width(const char *s, float scale);
 extern void ui_end(int crt); // draws the batch; non-zero darkens every third pixel row
 
 extern void hud_draw(const game_state *g, int px_w, int px_h);
+extern void screen_draw(const menu_state *m, const game_state *g, int px_w, int px_h); // the open menu
 
 #endif // GFX_H
