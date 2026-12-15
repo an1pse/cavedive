@@ -84,8 +84,10 @@ static void carry_lamp(void) {
     light_set_player(eye.x, eye.y, eye.z, game.fuel > 0 ? game_lamp_level(&game) : 0);
 }
 
-// Puts the player at the spawn point, facing the machine.
+// Puts the player at the spawn point, facing the machine, with a floor to stand on.
 static void respawn(void) {
+    int floor[3];
+    if (spawn_floor_mend(floor)) chunk_rebuild_around(floor[0], floor[2]);
     camera_init();
     player_spawn(world_spawn_point());
 }
@@ -94,10 +96,10 @@ static void respawn(void) {
 static void lose(void) {
     ivec3s fell = block_at(player.position);
     int cache[3], units = game_apply_loss(&game);
+    edit_cancel_dig();
+    respawn(); // before the drop, so that a cache can't take the place of the missing floor
     if (cache_drop(fell.x, fell.y, fell.z, units, cache)) chunk_rebuild_around(cache[0], cache[2]);
     else game.carried = units; // no room for a cache: the player keeps the mineral
-    edit_cancel_dig();
-    respawn();
 }
 
 // Burns fuel, then the dark meter, unless the eye is in claimed light.

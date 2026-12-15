@@ -216,6 +216,33 @@ static void test_caches(game_state *g) {
     check_caches_match_blocks();
 }
 
+static void test_spawn_floor(void) {
+    int at[3] = { -1, -1, -1 };
+    size_t edits = world_edits.count;
+    static const block_type kept[] = { SOFT, STONE, AGATE, LAMP, CACHE };
+    for (int i = 0; i < 5; ++i) {
+        world_write_block(256, 44, 256, kept[i]);
+        CHECK(!spawn_floor_mend(at)); CHECK_INT(at[1], -1);
+        CHECK_INT(world_get_block(256, 44, 256), kept[i]);
+    }
+    CHECK_INT(world_edits.count, edits);
+
+    // A shaft under the spawn, lit by a lamp at its bottom.
+    for (int y = 42; y <= 47; ++y) { world_set_block(256, y, 256, AIR); light_block_changed(256, y, 256); }
+    world_set_block(256, 42, 256, LAMP); light_block_changed(256, 42, 256);
+    CHECK_INT(light_get(LIGHT_FIXED, 256, 45, 256), 11);
+    edits = world_edits.count;
+    CHECK(spawn_floor_mend(at)); CHECK_INT(at[0], 256); CHECK_INT(at[1], 44); CHECK_INT(at[2], 256);
+    CHECK_INT(world_get_block(256, 44, 256), SOFT); CHECK_INT(world_get_block(256, 43, 256), AIR);
+    CHECK_INT(world_edits.count, edits + 1);
+    CHECK_INT(light_get(LIGHT_FIXED, 256, 44, 256), 0); CHECK_INT(light_get(LIGHT_FIXED, 256, 45, 256), 0);
+    player_spawn(world_spawn_point());
+    for (int i = 0; i < 30; ++i) player_physics(1 / 60.0f);
+    CHECK(player.on_ground); CHECK_NEAR(player.position.y, 44.501f, 1e-3);
+    CHECK(!spawn_floor_mend(at));
+    player_spawn((vec3s){ 400, 30, 400 });
+}
+
 // What the crosshair says, and that it agrees with what dig_step then does.
 static void check_crosshair(game_state g, voxel_hit h, crosshair_kind want) {
     CHECK_INT(dig_crosshair(&g, &h, true), want);
@@ -266,6 +293,7 @@ int main(void) {
     test_lamps(&g);
     test_refused_placements(&g);
     test_caches(&g);
+    test_spawn_floor();
     test_crosshair();
     test_debug_flag();
     PROBE_END();

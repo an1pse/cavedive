@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdlib.h>
 #include "vixx.h"
 
@@ -92,6 +93,15 @@ extern bool place_block(const voxel_hit *hit, block_type b) {
 extern bool place_lamp(game_state *g, const voxel_hit *hit) {
     if (g->lamps <= 0 || !place_block(hit, LAMP)) return false;
     --g->lamps;
+    return true;
+}
+
+extern bool spawn_floor_mend(int out[3]) {
+    vec3s feet = world_spawn_point();
+    int x = (int)floorf(feet.x + 0.5f), y = (int)floorf(feet.y + 0.5f) - 1, z = (int)floorf(feet.z + 0.5f);
+    if (!free_cell(x, y, z)) return false;
+    change_block(x, y, z, SOFT);
+    out[0] = x; out[1] = y; out[2] = z;
     return true;
 }
 

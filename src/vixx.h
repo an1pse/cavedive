@@ -214,6 +214,7 @@ extern dig_result dig_step(dig_state *d, game_state *g, const voxel_hit *hit, bo
 extern crosshair_kind dig_crosshair(const game_state *g, const voxel_hit *hit, bool held); // ask before dig_step, which may remove the block
 extern bool place_block(const voxel_hit *hit, block_type b); // only into air inside the world, clear of the player
 extern bool place_lamp(game_state *g, const voxel_hit *hit);
+extern bool spawn_floor_mend(int out[3]); // puts rock back under the spawn point if there is only air, and returns where
 extern bool cache_drop(int x, int y, int z, int units, int out[3]); // into the nearest air cell, returned in out
 extern int cache_take(int x, int y, int z, int max_units); // units taken; an emptied cache disappears
 
