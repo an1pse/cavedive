@@ -36,11 +36,15 @@ int main(void) {
     crosshair_init();
     
     printf("Building Chunks...\n");
-    vx_world_clanker_chunker();
-    printf("Building Buffers for Chunks...\n");
-    for (size_t i = 0; i < GRID_AREA; ++i)
+    world_generate();
+    printf("Meshing Chunks...\n");
+    size_t vertex_count = 0;
+    for (size_t i = 0; i < GRID_AREA; ++i) {
+        chunk_mesh(&wrld.chunks[i]);
         vixx_mesh_buffer_create(&wrld.chunks[i]);
-    printf("Chunks Built! Firing up world.\n");
+        vertex_count += wrld.chunks[i].vertex_count;
+    }
+    printf("Chunks Built! %zu vertices. Firing up world.\n", vertex_count);
 
     timer timer = {0};
     while (!window_should_close()) { 

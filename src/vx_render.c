@@ -42,15 +42,16 @@ extern void vixx_mesh_buffer_create(vx_chunk *chunk) {
 
     // Voxel Vertices
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), (void*)0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, VERTEX_FLOATS * sizeof(float), (void*)0);
 
     // Voxel Normals
     glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), (void*)(3 * sizeof(float)));
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, VERTEX_FLOATS * sizeof(float), (void*)(3 * sizeof(float)));
 
-    // Voxel Postion
-    glEnableVertexAttribArray(2);
-    glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), (void*)(6 * sizeof(float)));
+    chunk->vertex_count = (GLsizei)(chunk->mesh.count / VERTEX_FLOATS);
+    da_free(chunk->mesh);
+    chunk->mesh.items = NULL;
+    chunk->mesh.count = chunk->mesh.capacity = 0;
 }
 
 static bool planes_bb_check(vec4s *planes, vx_bounding_box bb) {
@@ -98,8 +99,9 @@ extern void draw(shader_interface *shader_interface) {
 
     for (size_t i = 0; i < GRID_AREA; ++i) {
         if (planes_bb_check(camera.frustum.planes, wrld.chunks[i].bounding_box)) {
+            glUniform3fv(shader_interface->uniforms.chunk_offset, 1, wrld.chunks[i].chunk_pos.raw);
             glBindVertexArray(wrld.chunks[i].VAO);
-            glDrawArrays(GL_TRIANGLES, 0, wrld.chunks[i].mesh.count/9);
+            glDrawArrays(GL_TRIANGLES, 0, wrld.chunks[i].vertex_count);
         }
     }
 }

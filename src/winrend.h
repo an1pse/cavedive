@@ -63,6 +63,7 @@ typedef struct {
         GLint projection;
         GLint view;
         GLint cam_pos;
+        GLint chunk_offset;
     } uniforms;
 } shader_interface;
 

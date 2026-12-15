@@ -1,11 +1,8 @@
-#define STB_PERLIN_IMPLEMENTATION
-#include "stb_perlin.h"
 #include "vixx.h"
 
-vx_world wrld = {0};
-
 #define VOXEL_SCALE 0.5
-static const float vertices[] = {
+// Six faces (-Z, +Z, -X, +X, -Y, +Y), two CCW triangles each: position (3) + normal (3).
+static const float cube_faces[6][6][6] = {
     -VOXEL_SCALE, -VOXEL_SCALE, -VOXEL_SCALE,  0.0f,  0.0f, -1.0f,
      VOXEL_SCALE,  VOXEL_SCALE, -VOXEL_SCALE,  0.0f,  0.0f, -1.0f,
      VOXEL_SCALE, -VOXEL_SCALE, -VOXEL_SCALE,  0.0f,  0.0f, -1.0f,
@@ -49,98 +46,28 @@ static const float vertices[] = {
     -VOXEL_SCALE,  VOXEL_SCALE, -VOXEL_SCALE,  0.0f,  1.0f,  0.0f
 };
 
-static void vx_mesh_maker_bool_grid(vx_chunk *chunk, int sq_dim) {
-    for (int k = 0; k < sq_dim; ++k) {
-        for (int j = 0; j < sq_dim; ++j) {
-            for (int i = 0; i < sq_dim; ++i) {
-                float scale = 0.1f;
-                float noise_3d = stb_perlin_fbm_noise3(
-                        i * scale, j * scale, k * scale,
-                        1.0f, 0.75f, 12);
-                float unsigned_noise = (noise_3d + 1.0f) * 0.5f;
-                if (unsigned_noise >= 0.55f)
-                    chunk->mesh_data[i + sq_dim * (j + sq_dim * k)] = SOLID;
-                else
-                    chunk->mesh_data[i + sq_dim * (j + sq_dim * k)] = AIR;
-            }
-        }
-    }
-}
+extern void chunk_mesh(vx_chunk *chunk) {
+    int ox = (int)chunk->chunk_pos.x;
+    int oy = (int)chunk->chunk_pos.y;
+    int oz = (int)chunk->chunk_pos.z;
 
-static void make_bounding_box(vx_chunk *chunk) {
-    chunk->bounding_box.min = chunk->chunk_pos;
-    chunk->bounding_box.max = glms_vec3_add(chunk->chunk_pos, (vec3s){ CHUNK_SIZE, CHUNK_SIZE, CHUNK_SIZE });
-}
+    for (int z = 0; z < CHUNK_SIZE; ++z) {
+        for (int y = 0; y < CHUNK_SIZE; ++y) {
+            for (int x = 0; x < CHUNK_SIZE; ++x) {
+                if (chunk->blocks[BLOCK_INDEX(x, y, z)] == AIR) continue;
 
-static bool surrounded(block_type *grid, int x, int y, int z, int size) {
-    const int offsets[6][3] = {
-        {1, 0, 0}, {-1, 0, 0},
-        {0, 1, 0}, {0, -1, 0},
-        {0, 0, 1}, {0, 0, -1}
-    };
+                for (int f = 0; f < 6; ++f) {
+                    const float *n = &cube_faces[f][0][3];
+                    if (world_get_block(ox + x + (int)n[0], oy + y + (int)n[1], oz + z + (int)n[2]) != AIR)
+                        continue;
 
-    int surrounded = 0;
-    for (size_t i = 0; i < 6; ++i) {
-        int nx = x + offsets[i][0];
-        int ny = y + offsets[i][1];
-        int nz = z + offsets[i][2];
-
-        if (nx < 0 || nx >= size ||
-                ny < 0 || ny >= size ||
-                nz < 0 || nz >= size)
-            continue;
-
-        size_t pos = nx + ny * size + nz * size * size;
-        if (grid[pos] == SOLID) surrounded++;
-    }
-
-    if (surrounded == 6) return true;
-    return false;
-}
-
-static void naive_mesh(vx_chunk *chunk, int sq_dim) {
-    for (int k = 0; k < sq_dim; ++k) {
-        for (int j = 0; j < sq_dim; ++j) {
-            for (int i = 0; i < sq_dim ; ++i) {
-                if (chunk->mesh_data[i + sq_dim * (j + sq_dim * k)] == SOLID) {
-                    if (surrounded(chunk->mesh_data, i, j, k, sq_dim)) continue; // skip voxels that are surrounded by other voxels
-                    for (size_t l = 0; l < 36; ++l) {
-                        vec3s voxel_pos = (vec3s){ i, j, k };
-                        vec3s triangle  = (vec3s){ vertices[l*6], vertices[l*6+1], vertices[l*6+2] };
-                        vec3s normal    = (vec3s){ vertices[l*6+3], vertices[l*6+4], vertices[l*6+5] };
-                        triangle        = glms_vec3_add(triangle, voxel_pos);
-                        da_append_many(&chunk->mesh, triangle.raw, 3);
-                        da_append_many(&chunk->mesh, normal.raw, 3);
-                        da_append_many(&chunk->mesh, chunk->chunk_pos.raw, 3);
+                    for (int v = 0; v < 6; ++v) {
+                        const float *p = cube_faces[f][v];
+                        float vertex[VERTEX_FLOATS] = { p[0] + x, p[1] + y, p[2] + z, p[3], p[4], p[5] };
+                        da_append_many(&chunk->mesh, vertex, VERTEX_FLOATS);
                     }
                 }
             }
         }
     }
 }
-
-extern void vx_world_clanker_chunker(void) {
-    wrld.chunks = malloc(GRID_AREA * sizeof(vx_chunk));
-
-    float world_x = 0.0f;
-    float world_z = 0.0f;
-    for (size_t i = 0; i < GRID_AREA; ++i) {
-        memset(&wrld.chunks[i], 0, sizeof(vx_chunk));
-        wrld.chunks[i].mesh_data = malloc(sizeof(block_type) * CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE);
-        vec3s grid_pos = (vec3s){ world_x, 0.0f, world_z };
-
-        vx_mesh_maker_bool_grid(&wrld.chunks[i], CHUNK_SIZE);
-        vec3s grid_scaled = glms_vec3_scale(grid_pos, CHUNK_SIZE);
-        memcpy(&wrld.chunks[i].chunk_pos, &grid_scaled, sizeof(vec3s));
-        naive_mesh(&wrld.chunks[i], CHUNK_SIZE);
-        make_bounding_box(&wrld.chunks[i]);
-
-        if (world_x <= WORLD_SIZE ) {
-            world_x += 1.0f;
-        } else {
-            world_z += 1.0f;
-            world_x = 0.0f;
-        }
-    }
-}
-

@@ -7,29 +7,19 @@ static const char *voxel_vertex_source =
 "#version 410 core\n"
 "layout (location = 0) in vec3 vertex_pos;\n"
 "layout (location = 1) in vec3 voxel_normal;\n"
-"layout (location = 2) in vec3 voxel_pos;\n"
 "out vec3 frag_pos;\n"
 "out vec3 normal;\n"
 "out vec3 player_light;\n"
 "uniform mat4 view;\n"
 "uniform mat4 projection;\n"
 "uniform vec3 cam_pos;\n"
-
-"mat4 translate(vec3 offset) {\n"
-"   return mat4(\n"
-"       vec4(1.0f, 0.0f, 0.0f, 0.0f),\n"
-"       vec4(0.0f, 1.0f, 0.0f, 0.0f),\n"
-"       vec4(0.0f, 0.0f, 1.0f, 0.0f),\n"
-"       vec4(offset, 1.0f)\n"
-"   );\n"
-"}\n"
+"uniform vec3 chunk_offset;\n"
 
 "void main()\n"
 "{\n"
-"   mat4 model = translate(voxel_pos);\n"
-"   gl_Position = projection * view * model * vec4(vertex_pos, 1.0f);\n"
-"   frag_pos = vec3(model * vec4(vertex_pos, 1.0f));\n"
-"   normal = mat3(transpose(inverse(model))) * voxel_normal;\n"
+"   frag_pos = vertex_pos + chunk_offset;\n"
+"   gl_Position = projection * view * vec4(frag_pos, 1.0f);\n"
+"   normal = voxel_normal;\n"
 "   player_light = cam_pos;\n"
 "}\n";
 
@@ -132,6 +122,8 @@ extern void voxel_shader_create(shader_interface *shader_interface) {
     assert(shader_interface->uniforms.projection > -1);
     shader_interface->uniforms.cam_pos = glGetUniformLocation(shader_interface->shader, "cam_pos");
     assert(shader_interface->uniforms.cam_pos > -1);
+    shader_interface->uniforms.chunk_offset = glGetUniformLocation(shader_interface->shader, "chunk_offset");
+    assert(shader_interface->uniforms.chunk_offset > -1);
 }
 
 extern GLuint crosshair_shader_create(void) {

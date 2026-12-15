@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 project(cavedive C)
 
 set(CMAKE_C_STANDARD 11)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 
@@ -15,6 +16,7 @@ add_executable(cavedive WIN32 MACOSX_BUNDLE
     src/camera.c
     src/shaders.c
     src/windowing.c
+    src/world.c
     src/vx_meshing.c
     src/vx_render.c)
 target_include_directories(cavedive SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/")
