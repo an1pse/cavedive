@@ -23,6 +23,7 @@ static const int CAPACITY[PACK_TIERS] = { 10, 20, 35, 60 };
 #define DARK_DRAIN (1.0f / 30.0f) // per second, unclaimed with no fuel
 #define DARK_REFILL 0.25f // per second, claimed
 #define MAX_STEP 0.1f // longest dt survival_step believes
+#define MAX_GAME_TIME 1e9f // far beyond any play time, and still safe for the flicker's sines
 
 game_state game;
 
@@ -30,6 +31,19 @@ void game_new(game_state *g) {
     *g = (game_state){ 0 };
     g->fuel = game_fuel_max(g);
     g->dark = 1.0f;
+}
+
+static bool in_table(int tier, int tiers) { return tier >= 0 && tier < tiers; }
+
+// The comparisons are written so that NaN fails them.
+bool game_valid(const game_state *g) {
+    return in_table(g->tool_tier, TOOL_TIERS) && in_table(g->lamp_tier, LAMP_TIERS) && in_table(g->pack_tier, PACK_TIERS)
+        && g->credits >= 0 && g->lamps >= 0
+        && g->stake >= 0 && g->stake <= 100 && g->machine_owned == (g->stake == 100)
+        && g->carried >= 0 && g->carried <= game_capacity(g)
+        && g->fuel >= 0 && g->fuel <= game_fuel_max(g)
+        && g->dark >= 0 && g->dark <= 1
+        && g->game_time >= 0 && g->game_time <= MAX_GAME_TIME;
 }
 
 int econ_rate(int stake) { return RATE_BASE + stake * RATE_STAKE_BONUS / 100; }

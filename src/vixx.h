@@ -65,6 +65,14 @@ typedef struct {
     bool has_machine;
 } vx_world;
 
+typedef struct { int32_t index; uint8_t type; } world_edit; // index as in LIGHT_INDEX
+
+typedef struct {
+    world_edit *items;
+    size_t count;
+    size_t capacity;
+} world_edit_list;
+
 typedef struct {
     bool hit;
     int block[3];  // world coordinates of the first solid block along the ray
@@ -128,6 +136,7 @@ typedef struct {
 typedef enum { ECON_TOOL, ECON_LAMP_TIER, ECON_PACK, ECON_LAMP, ECON_STAKE } econ_kind;
 
 extern vx_world wrld;
+extern world_edit_list world_edits; // every player edit since world_generate, in order
 extern player_state player;
 extern game_state game;
 extern mineral_cache_list caches; // one entry per CACHE block
@@ -136,6 +145,7 @@ extern menu_state menu; // while one is open, the world takes no input
 extern void world_generate(uint32_t seed);
 extern vec3s world_spawn_point(void);
 extern int gen_tier_at(int x, int y, int z);
+extern bool gen_pinned(int x, int y, int z); // boundary rock or the machine, whatever the seed
 
 extern void world_init_chunks(void);
 extern void world_fill(block_type b);
@@ -143,7 +153,7 @@ extern bool block_is_machine(block_type b);
 extern block_type world_get_block(int x, int y, int z);
 extern bool world_solid_at(int x, int y, int z); // everything outside the world is solid
 extern bool world_write_block(int x, int y, int z, block_type block); // generation and save loading, never a player edit
-extern bool world_set_block(int x, int y, int z, block_type block);
+extern bool world_set_block(int x, int y, int z, block_type block); // a player edit, kept in world_edits
 extern voxel_hit world_raycast(vec3s origin, vec3s dir, float max_dist);
 extern size_t world_affected_chunks(int x, int z, vx_chunk *out[3]);
 
@@ -170,6 +180,7 @@ extern bool econ_buy_lamp_tier(game_state *g);
 extern bool econ_buy_pack(game_state *g);
 extern bool econ_buy_lamp(game_state *g);
 extern int econ_next_cost(int kind, const game_state *g); // -1 when maxed
+extern bool game_valid(const game_state *g); // a state that play can reach; loading accepts no other
 extern int game_capacity(const game_state *g);
 extern float game_fuel_max(const game_state *g);
 extern int game_lamp_level(const game_state *g);
@@ -186,6 +197,12 @@ extern bool place_block(const voxel_hit *hit, block_type b); // only into air in
 extern bool place_lamp(game_state *g, const voxel_hit *hit);
 extern bool cache_drop(int x, int y, int z, int units, int out[3]); // into the nearest air cell, returned in out
 extern int cache_take(int x, int y, int z, int max_units); // units taken; an emptied cache disappears
+
+// Replaces the file at `path` in one step. On failure it is left as it was, and the reason goes to stderr.
+extern bool save_write(const char *path, vec3s feet, float yaw, float pitch);
+// Replaces the world, its edits and light, `game` and `caches`; light_init must have run. False changes nothing.
+extern bool save_read(const char *path, vec3s *feet, float *yaw, float *pitch);
+extern bool save_valid(const char *path); // whether save_read would accept the file
 
 extern void menu_open(menu_state *m, menu_kind k, game_state *g); // the machine also refills the fuel
 // Buys and sells by itself. The rest is returned for the caller to do, closing the menu included.

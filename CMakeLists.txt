@@ -20,6 +20,7 @@ set(CAVEDIVE_CORE
     src/game.c
     src/dig.c
     src/menu.c
+    src/save.c
     src/vx_meshing.c
     src/player.c
     src/camera.c)
@@ -71,3 +72,6 @@ cavedive_probe(light)
 cavedive_probe(game)
 cavedive_probe(dig)
 cavedive_probe(menu)
+if(NOT WIN32) # it uses POSIX calls to make writing fail
+    cavedive_probe(save)
+endif()

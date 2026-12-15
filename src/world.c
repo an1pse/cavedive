@@ -4,6 +4,7 @@
 #include "vixx.h"
 
 vx_world wrld = {0};
+world_edit_list world_edits;
 
 // Allocates the chunks on first use and sets their positions and bounding boxes.
 extern void world_init_chunks(void) {
@@ -54,9 +55,12 @@ extern bool world_write_block(int x, int y, int z, block_type block) {
     return true;
 }
 
-// A player edit.
+// A player edit, logged for the save file.
 extern bool world_set_block(int x, int y, int z, block_type block) {
-    return world_write_block(x, y, z, block);
+    if (!world_write_block(x, y, z, block)) return false;
+    world_edit edit = { .index = LIGHT_INDEX(x, y, z), .type = block };
+    nob_da_append(&world_edits, edit);
+    return true;
 }
 
 // The chunk holding block (x, z), plus each neighbour chunk that meshes a face against it.

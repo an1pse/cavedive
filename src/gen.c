@@ -216,9 +216,17 @@ static void carve_tunnels(uint32_t *rng) {
     carve_tunnel((vec3s){ 260, 46, room_min[2] }, -GLM_PI_2f, rng); // beside the machine
 }
 
-// Rebuilds every block from the seed. Chunks keep their GL buffers.
+extern bool gen_pinned(int x, int y, int z) {
+    const int *m = machine_origin;
+    return x <= 0 || y <= 0 || z <= 0 || x >= WORLD_BLOCKS - 1 || y >= CHUNK_SIZE - 1 || z >= WORLD_BLOCKS - 1
+        || (x >= m[0] && y >= m[1] && z >= m[2]
+            && x < m[0] + MACHINE_SIZE && y < m[1] + MACHINE_SIZE && z < m[2] + MACHINE_SIZE);
+}
+
+// Rebuilds every block from the seed and forgets all edits. Chunks keep their GL buffers.
 extern void world_generate(uint32_t seed) {
     world_init_chunks();
+    world_edits.count = 0;
     wrld.seed = seed;
     noise_offsets o = offsets_for(seed);
     uint32_t rng = rng_start(~seed);

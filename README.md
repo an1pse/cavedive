@@ -40,11 +40,15 @@ The build defaults to RelWithDebInfo. Run the app with `open build/cavedive.app`
 
 In the machine's screen and the pause screen, W/S or the arrow keys move and Enter or Space selects. At the machine you sell what you carry, buy better gear and lamps to place, and buy a stake in the machine, which raises the price it pays. Using it also refills your lamp. Own all of it and the machine is yours.
 
-Progress isn't saved yet: "Save and quit" only quits. "New game" resets you and your gear, but not yet the cave.
-
 The window is resizable; use the green button or Ctrl+Cmd+F for fullscreen. The title bar shows the frame rate.
 
 The bottom left of the screen shows your lamp's fuel and how much you carry.
+
+### Saving
+- The game saves when you close the machine's screen and when you quit, whether with "Save and quit", the window's close button or Cmd+Q. The next launch continues from there.
+- There is one save: `save.bin` in `~/Library/Application Support/an1pse/cavedive/` on macOS.
+- To start over, press Escape and choose "New game" twice. This deletes the save.
+- If a save can't be read, the game renames it to `save.bad` (then `save.bad.2` and so on) in the same folder and starts a new game.
 
 ### Staying out of the dark
 - Your lamp burns fuel, two minutes' worth at first. Close to the machine, or well inside the light of a lamp you placed, it burns none. Using the machine refills it.
@@ -57,6 +61,7 @@ The bottom left of the screen shows your lamp's fuel and how much you carry.
 - `CAVEDIVE_CAMERA="x,y,z,yaw,pitch"` overrides the spawn camera.
 - `CAVEDIVE_DARK=<0..1>` starts a `CAVEDIVE_SHOT` capture with no fuel and the dark meter at that value. At the start position the meter refills, so add a `CAVEDIVE_CAMERA` away from the machine, such as `"256,46.12,259,-90,0"`.
 - `CAVEDIVE_MENU=machine|pause` starts a `CAVEDIVE_SHOT` capture with that screen open.
+- Runs with `CAVEDIVE_SHOT` or `CAVEDIVE_CAMERA` never load or change the save.
 - `CAVEDIVE_DEBUG=1` turns on the debug controls: F toggles flying (Space goes up, Left Ctrl goes down), and middle click places a stone block.
 
 ### Notes
