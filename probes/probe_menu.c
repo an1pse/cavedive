@@ -114,6 +114,11 @@ static void test_lines(void) {
     CHECK(has_line(&m, &g, "CREDITS 312   RATE 7CR"));
     CHECK(has_line(&m, &g, "UNSPENT CREDITS ARE AT RISK IN THE DARK"));
 
+    g.stake = 1; g.carried = 9;
+    CHECK(has_line(&m, &g, "SELL 9 RED @ 5.2CR = 46CR")); CHECK(has_line(&m, &g, "CREDITS 312   RATE 5.2CR"));
+    g.stake = 0;
+    CHECK(has_line(&m, &g, "SELL 9 RED @ 5CR = 45CR")); CHECK(has_line(&m, &g, "CREDITS 312   RATE 5CR"));
+
     check_upgrade_lines(&g, "DRILL .", "YOUR LAMP: BASIC .", "PACK: CARRY 20 .");
 
     static const int credits[] = { 0, 9999999 }, carried[] = { 0, 60 }, stake[] = { 0, 99, 100 }, lamps[] = { 0, 249999 };
@@ -142,6 +147,22 @@ static void test_lines(void) {
     menu_open(&m, MENU_MACHINE, &g);
     CHECK_INT(menu_lines(&m, &g, L, 3, &hl), 3); CHECK(strcmp(L[3], "UNTOUCHED") == 0);
     m.open = MENU_NONE; CHECK_INT(menu_lines(&m, &g, L, 3, &hl), 0);
+}
+
+// At every stake, the sale pays exactly what its line says.
+static void test_sale_pays_what_it_says(void) {
+    for (int stake = 0; stake <= 100; ++stake)
+        for (int carried = 1; carried <= 60; ++carried) {
+            game_state g; game_new(&g); menu_state m = {0};
+            menu_open(&m, MENU_MACHINE, &g);
+            g.pack_tier = 3; g.stake = stake; g.carried = carried;
+            char L[MAX_LINES][MENU_COLS]; int hl, total = -1;
+            menu_lines(&m, &g, L, MAX_LINES, &hl);
+            const char *equals = strchr(L[hl], '=');
+            CHECK(equals && sscanf(equals, "= %dCR", &total) == 1);
+            menu_key(&m, &g, SDL_SCANCODE_RETURN);
+            CHECK_INT(g.credits, total);
+        }
 }
 
 static void frames(int n) { for (int i = 0; i < n; ++i) player_update(1 / 60.0f); }
@@ -190,6 +211,7 @@ int main(void) {
     test_purchases();
     test_navigation();
     test_lines();
+    test_sale_pays_what_it_says();
     test_player_in_menu();
     PROBE_END();
 }

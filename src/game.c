@@ -13,8 +13,9 @@ static const int LAMP_LEVEL_BY_TIER[LAMP_TIERS] = { 7, 9, 11, 13 };
 static const int CAPACITY[PACK_TIERS] = { 10, 20, 35, 60 };
 
 #define PLACEABLE_LAMP_COST 40
-#define RATE_BASE 5 // credits per unit at 0% stake
-#define RATE_STAKE_BONUS 20 // extra credits per unit at 100% stake
+// Hundredths of a credit per unit sold, so that every percent of stake raises the price.
+#define RATE_BASE 500
+#define RATE_PER_STAKE 20 // added per percent owned
 #define STAKE_COST_BASE 50
 #define STAKE_COST_STEP 10 // added per percent already owned
 #define LOSS_FEE_DIVISOR 4 // the machine keeps credits / 4
@@ -46,7 +47,9 @@ bool game_valid(const game_state *g) {
         && g->game_time >= 0 && g->game_time <= MAX_GAME_TIME;
 }
 
-int econ_rate(int stake) { return RATE_BASE + stake * RATE_STAKE_BONUS / 100; }
+int econ_rate_hundredths(int stake) { return RATE_BASE + RATE_PER_STAKE * stake; }
+
+int econ_sale_total(const game_state *g) { return g->carried * econ_rate_hundredths(g->stake) / 100; }
 
 int econ_stake_cost(int stake) { return STAKE_COST_BASE + STAKE_COST_STEP * stake; }
 
@@ -71,7 +74,7 @@ static bool pay(game_state *g, int kind) {
 
 bool econ_sell(game_state *g) {
     if (g->carried <= 0) return false;
-    g->credits += g->carried * econ_rate(g->stake);
+    g->credits += econ_sale_total(g);
     g->carried = 0;
     return true;
 }

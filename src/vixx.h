@@ -171,7 +171,8 @@ extern void chunk_upload(vx_chunk *chunk);
 extern void chunk_rebuild_around(int x, int z); // re-mesh and upload every chunk a block change there affects
 
 extern void game_new(game_state *g); // fuel full, dark full, everything else zero
-extern int econ_rate(int stake); // credits per carried unit
+extern int econ_rate_hundredths(int stake); // what a carried unit sells for, in hundredths of a credit
+extern int econ_sale_total(const game_state *g); // credits for all carried units, rounded down once
 extern int econ_stake_cost(int stake); // price of the next percent
 extern bool econ_sell(game_state *g);
 extern bool econ_buy_stake(game_state *g);

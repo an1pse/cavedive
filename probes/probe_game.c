@@ -4,9 +4,18 @@ int main(void) {
     game_state g;
     game_new(&g);
     CHECK_INT(g.credits, 0); CHECK_NEAR(g.fuel, 120, 1e-4); CHECK_NEAR(g.dark, 1, 1e-6); CHECK_INT(game_capacity(&g), 10);
-    CHECK_INT(econ_rate(0), 5); CHECK_INT(econ_rate(50), 15); CHECK_INT(econ_rate(100), 25);
+    CHECK_INT(econ_rate_hundredths(0), 500); CHECK_INT(econ_rate_hundredths(1), 520);
+    CHECK_INT(econ_rate_hundredths(50), 1500); CHECK_INT(econ_rate_hundredths(100), 2500);
+    for (int s = 1; s <= 100; ++s) CHECK(econ_rate_hundredths(s) > econ_rate_hundredths(s - 1));
     CHECK_INT(econ_stake_cost(0), 50); CHECK_INT(econ_stake_cost(99), 1040);
     g.carried = 4; CHECK(econ_sell(&g)); CHECK_INT(g.credits, 20); CHECK_INT(g.carried, 0); CHECK(!econ_sell(&g));
+    // Fractions add up over the units, and only the total is rounded down: 5.2 each.
+    static const int sold[] = { 1, 4, 5, 9, 10, 60 }, paid[] = { 5, 20, 26, 46, 52, 312 };
+    for (int i = 0; i < 6; ++i) {
+        game_state s = { .stake = 1, .carried = sold[i], .credits = 7 };
+        CHECK_INT(econ_sale_total(&s), paid[i]);
+        CHECK(econ_sell(&s)); CHECK_INT(s.credits, 7 + paid[i]); CHECK_INT(s.carried, 0);
+    }
     g.credits = 399; CHECK(!econ_buy_tool(&g)); CHECK_INT(g.credits, 399); CHECK_INT(g.tool_tier, 0);
     g.credits = 1900; CHECK(econ_buy_tool(&g)); CHECK(econ_buy_tool(&g)); CHECK_INT(g.credits, 0);
     CHECK(!econ_buy_tool(&g)); CHECK_INT(econ_next_cost(ECON_TOOL, &g), -1);

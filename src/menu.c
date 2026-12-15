@@ -85,14 +85,17 @@ static void priced_line(char out[MENU_COLS], const char *label, int cost) {
     snprintf(out, MENU_COLS, "%s %.*s %s", label, dots, DOTS, price);
 }
 
+// In credits, for %g, which writes 5, 5.2 or 25.
+static double shown_rate(const game_state *g) { return econ_rate_hundredths(g->stake) / 100.0; }
+
 // An upgrade's line names the tier on sale, or the one owned once it is maxed.
 static void machine_item_line(char out[MENU_COLS], int item, const game_state *g) {
     char label[MENU_COLS];
     int cost;
     switch (item) {
     case SELL:
-        snprintf(out, MENU_COLS, "SELL %d " MINERAL_NAME " @ %dCR = %dCR",
-                g->carried, econ_rate(g->stake), g->carried * econ_rate(g->stake));
+        snprintf(out, MENU_COLS, "SELL %d " MINERAL_NAME " @ %gCR = %dCR",
+                g->carried, shown_rate(g), econ_sale_total(g));
         break;
     case TOOL:
         cost = econ_next_cost(ECON_TOOL, g);
@@ -150,7 +153,7 @@ extern int menu_lines(const menu_state *m, const game_state *g, char lines[][MEN
 
     if (machine) {
         snprintf(all[n++], MENU_COLS, "%s", RULE);
-        snprintf(all[n++], MENU_COLS, "CREDITS %d   RATE %dCR", g->credits, econ_rate(g->stake));
+        snprintf(all[n++], MENU_COLS, "CREDITS %d   RATE %gCR", g->credits, shown_rate(g));
         snprintf(all[n++], MENU_COLS, "UNSPENT CREDITS ARE AT RISK IN THE DARK");
     }
 
