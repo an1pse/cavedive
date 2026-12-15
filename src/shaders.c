@@ -10,11 +10,9 @@ static const char *voxel_vertex_source =
 "layout (location = 2) in vec2 atlas_uv;\n"
 "out vec3 frag_pos;\n"
 "out vec3 normal;\n"
-"out vec3 player_light;\n"
 "out vec2 uv;\n"
 "uniform mat4 view;\n"
 "uniform mat4 projection;\n"
-"uniform vec3 cam_pos;\n"
 "uniform vec3 chunk_offset;\n"
 
 "void main()\n"
@@ -22,7 +20,6 @@ static const char *voxel_vertex_source =
 "   frag_pos = vertex_pos + chunk_offset;\n"
 "   gl_Position = projection * view * vec4(frag_pos, 1.0f);\n"
 "   normal = voxel_normal;\n"
-"   player_light = cam_pos;\n"
 "   uv = atlas_uv;\n"
 "}\n";
 
@@ -32,9 +29,26 @@ static const char *voxel_fragment_source =
 
 "in vec3 frag_pos;\n"
 "in vec3 normal;\n"
-"in vec3 player_light;\n"
 "in vec2 uv;\n"
 "uniform sampler2D atlas;\n"
+"uniform sampler3D light_tex;\n" // levels 0-15 as 0-1: red is warm, green the machine
+"uniform float flicker;\n"
+
+"const float WARM_STRENGTH = 3.5f;\n"
+"const vec3 GREEN_LIGHT = vec3(0.65f, 2.1f, 0.95f);\n"
+"const vec3 AMBIENT = vec3(0.018f, 0.02f, 0.03f);\n"
+"const float FALLOFF = 0.87f;\n" // brightness kept per level lost
+
+// Brightness of a light level: 0 at level 0, 1 at level 15.
+"float brightness(float level) {\n"
+"   float darkest = pow(FALLOFF, 15.0f);\n"
+"   return max((pow(FALLOFF, 15.0f - level) - darkest) / (1.0f - darkest), 0.0f);\n"
+"}\n"
+
+// From deep orange when dim to pale warm white when bright.
+"vec3 warm_light(float b) {\n"
+"   return vec3(1.0f, 0.55f + 0.33f * b * b, 0.25f + 0.45f * b * b) * b * WARM_STRENGTH;\n"
+"}\n"
 
 "void main() {\n"
 "   vec4 texel = texture(atlas, uv);\n"
@@ -43,27 +57,12 @@ static const char *voxel_fragment_source =
 "       frag_color = vec4(texel.rgb, 1.0f);\n"
 "       return;\n"
 "   }\n"
-"   vec3 light = vec3(1.0f, 1.0f, 1.0f);\n"
-"   vec3 light_pos = player_light;\n"
-// ambient
-"   float ambient_strength = 0.5f;\n"
-"   vec3 ambient = light * ambient_strength;\n"
-// diffuse
-"   vec3 norm = normalize(normal);\n"
-"   vec3 light_dir = normalize(light_pos - frag_pos);\n"
-"   float diff = max(dot(norm, light_dir), 0.0);\n"
-"   vec3 diffuse = diff * light;\n"
-// attenuation
-"   float light_constant = 1.0f;\n"
-"   float light_linear = 0.014f;\n"
-"   float light_quadratic = 0.0007f;\n"
-
-"   float distance = length(light_pos - frag_pos);\n"
-"   float attenuation = 1.0f / (light_constant + light_linear * distance + light_quadratic * (distance * distance));\n"
-"   ambient *= attenuation;\n"
-"   diffuse *= attenuation;\n"
-"   vec3 result = (ambient + diffuse) * texel.rgb;\n"
-"   frag_color = vec4(result, 1.0f);\n"
+// Sampled at the centre of the air block in front of the face. Filtering blends in the
+// blocks beside it, and solid ones hold 0, which darkens corners softly.
+"   vec3 cell = frag_pos + normal * 0.5f;\n"
+"   vec2 level = texture(light_tex, (cell + 0.5f) / vec3(textureSize(light_tex, 0))).rg * 15.0f;\n"
+"   vec3 light = warm_light(brightness(level.r) * flicker) + GREEN_LIGHT * brightness(level.g) + AMBIENT;\n"
+"   frag_color = vec4(texel.rgb * light, 1.0f);\n"
 "}\n";
 
 static const char *crosshair_vertex_source =
@@ -130,14 +129,17 @@ extern void voxel_shader_create(shader_interface *shader_interface) {
     assert(shader_interface->uniforms.view > -1);
     shader_interface->uniforms.projection = glGetUniformLocation(shader_interface->shader, "projection");
     assert(shader_interface->uniforms.projection > -1);
-    shader_interface->uniforms.cam_pos = glGetUniformLocation(shader_interface->shader, "cam_pos");
-    assert(shader_interface->uniforms.cam_pos > -1);
     shader_interface->uniforms.chunk_offset = glGetUniformLocation(shader_interface->shader, "chunk_offset");
     assert(shader_interface->uniforms.chunk_offset > -1);
+    shader_interface->uniforms.flicker = glGetUniformLocation(shader_interface->shader, "flicker");
+    assert(shader_interface->uniforms.flicker > -1);
 
     GLint atlas = glGetUniformLocation(shader_interface->shader, "atlas");
     assert(atlas > -1);
     glUniform1i(atlas, 0);
+    GLint light_tex = glGetUniformLocation(shader_interface->shader, "light_tex");
+    assert(light_tex > -1);
+    glUniform1i(light_tex, 1);
 }
 
 extern GLuint crosshair_shader_create(void) {

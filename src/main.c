@@ -1,6 +1,9 @@
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include "gfx.h"
+
+#define CARRIED_LAMP_LEVEL 8
 
 // Debug aids:
 //   CAVEDIVE_SHOT=out.ppm              save the back buffer after 30 frames and exit
@@ -22,6 +25,13 @@ static void write_screenshot(const char *path) {
     free(pixels);
 }
 
+// The carried lamp shines from the block the eye is in.
+static void carry_lamp(void) {
+    vec3s eye = camera.position;
+    light_set_player((int)floorf(eye.x + 0.5f), (int)floorf(eye.y + 0.5f), (int)floorf(eye.z + 0.5f),
+            CARRIED_LAMP_LEVEL);
+}
+
 int main(void) {
     const char *shot_path = getenv("CAVEDIVE_SHOT");
     int frame = 0;
@@ -36,6 +46,9 @@ int main(void) {
 
     printf("Building Chunks...\n");
     world_generate(WORLD_SEED);
+    light_init();
+    light_rebuild_all();
+    light_texture_init();
     camera_init();
     player_spawn(world_spawn_point());
 
@@ -57,16 +70,21 @@ int main(void) {
     }
     printf("Chunks Built! %zu vertices. Firing up world.\n", vertex_count);
 
+    float game_time = 0.0f;
     timer timer = { .last_frame = GET_SECONDS, .fps_window_start = GET_SECONDS };
     while (!window_should_close()) {
         event_poll();
         timer_update(&timer);
         if (shot_path) timer.delta_time = 1.0f / 60.0f; // captures must not depend on frame timing
 
+        game_time += timer.delta_time;
+
         camera_point();
         player_update(timer.delta_time);
+        carry_lamp();
+        light_texture_sync();
 
-        draw(&shader_interface);
+        draw(&shader_interface, game_time);
         if (shot_path && ++frame == 30) {
             write_screenshot(shot_path);
             break;

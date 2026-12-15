@@ -61,8 +61,8 @@ typedef struct {
     struct {
         GLint projection;
         GLint view;
-        GLint cam_pos;
         GLint chunk_offset;
+        GLint flicker;
     } uniforms;
 } shader_interface;
 
@@ -84,7 +84,7 @@ extern void voxel_shader_create(shader_interface *shader_interface);
 extern GLuint crosshair_shader_create(void);
 
 extern void crosshair_init(void);
-extern void draw(shader_interface *shader_interface);
+extern void draw(shader_interface *shader_interface, float game_time);
 extern void on_mouse_button(Uint8 button);
 extern void on_key_down(SDL_Scancode key);
 

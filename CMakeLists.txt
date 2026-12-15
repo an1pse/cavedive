@@ -29,6 +29,7 @@ add_executable(cavedive WIN32 MACOSX_BUNDLE
     src/edit.c
     src/vx_render.c
     src/atlas.c
+    src/light_gl.c
     assets/atlas.png)
 set_source_files_properties(assets/atlas.png PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 target_include_directories(cavedive SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/")

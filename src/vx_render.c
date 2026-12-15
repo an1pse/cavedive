@@ -1,4 +1,5 @@
-#include "vixx.h"
+#include <math.h>
+#include "gfx.h"
 
 static const float crosshair[] = {
     0.03f, 0.0f,
@@ -78,7 +79,12 @@ static bool planes_bb_check(vec4s *planes, vx_bounding_box bb) {
     return true;
 }
 
-extern void draw(shader_interface *shader_interface) {
+// Warm light wavers by a few percent. Game time, not wall clock, keeps captures repeatable.
+static float lamp_flicker(float t) {
+    return 1.0f + 0.025f * sinf(t * 10.3f) + 0.02f * sinf(t * 23.7f + 1.3f);
+}
+
+extern void draw(shader_interface *shader_interface, float game_time) {
     const float z_near = 0.1f;
     const float z_far  = 100.0f;
 
@@ -93,8 +99,10 @@ extern void draw(shader_interface *shader_interface) {
             (const GLfloat *)&camera.transforms.projection);
     glUniformMatrix4fv(shader_interface->uniforms.view, 1, GL_FALSE,
             (const GLfloat *)&camera.transforms.view);
-    glUniform3fv(shader_interface->uniforms.cam_pos, 1, (const GLfloat *)&camera.position);
+    glUniform1f(shader_interface->uniforms.flicker, lamp_flicker(game_time));
 
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_3D, light_texture());
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, shader_interface->atlas);
 

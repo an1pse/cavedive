@@ -29,6 +29,8 @@ extern void on_mouse_button(Uint8 button) {
         return;
     }
 
-    if (world_set_block(target[0], target[1], target[2], value))
+    if (world_set_block(target[0], target[1], target[2], value)) {
         chunk_rebuild_around(target[0], target[2]);
+        light_block_changed(target[0], target[1], target[2]);
+    }
 }
