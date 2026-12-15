@@ -65,6 +65,9 @@ extern void event_poll(void) {
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 viewport_update();
                 break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                on_mouse_button(event.button.button);
+                break;
             case SDL_EVENT_MOUSE_MOTION:
                 camera.mouse_dx += event.motion.xrel;
                 camera.mouse_dy += event.motion.yrel;

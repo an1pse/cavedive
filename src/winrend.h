@@ -88,5 +88,6 @@ extern GLuint crosshair_shader_create(void);
 
 extern void crosshair_init(void);
 extern void draw(shader_interface *shader_interface);
+extern void on_mouse_button(Uint8 button);
 
 #endif // WINREND_H

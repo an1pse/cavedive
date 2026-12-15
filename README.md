@@ -33,6 +33,8 @@ The build defaults to RelWithDebInfo. The app is produced at `build/RelWithDebIn
 - Space/Left Ctrl: Move Up/Down.
 
 - Mouse Movement: Look Around.
+- Left Click: Break the block under the crosshair (reach: 6 blocks).
+- Right Click: Place a block against the face under the crosshair.
 - Escape: Quit.
 
 The window is resizable; use the green button or Ctrl+Cmd+F for fullscreen. The title bar shows the frame rate.
@@ -42,4 +44,4 @@ The window is resizable; use the green button or Ctrl+Cmd+F for fullscreen. The 
 - `CAVEDIVE_CAMERA="x,y,z,yaw,pitch"` overrides the spawn camera.
 
 ### Notes
-- Block editing was removed during cleanup and will return with voxel raycasting.
+- There is no physics yet: the camera flies freely.

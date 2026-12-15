@@ -1,5 +1,6 @@
 #define STB_PERLIN_IMPLEMENTATION
 #include "stb_perlin.h"
+#include <math.h>
 #include "vixx.h"
 
 vx_world wrld = {0};
@@ -35,6 +36,19 @@ extern void world_generate(void) {
     }
 }
 
+static bool in_world(int x, int y, int z) {
+    return x >= 0 && y >= 0 && z >= 0 && x < WORLD_BLOCKS && y < CHUNK_SIZE && z < WORLD_BLOCKS;
+}
+
+static vx_chunk *chunk_at(int x, int z) {
+    return &wrld.chunks[(z / CHUNK_SIZE) * WORLD_SIZE + x / CHUNK_SIZE];
+}
+
+extern block_type world_get_block(int x, int y, int z) {
+    if (!in_world(x, y, z)) return AIR;
+    return chunk_at(x, z)->blocks[BLOCK_INDEX(x % CHUNK_SIZE, y, z % CHUNK_SIZE)];
+}
+
 static bool open_air(int x, int y, int z) {
     for (int dz = -1; dz <= 1; ++dz)
         for (int dy = -1; dy <= 1; ++dy)
@@ -52,9 +66,58 @@ extern vec3s world_spawn_point(void) {
     return (vec3s){ c, CHUNK_SIZE / 2, c };
 }
 
-extern block_type world_get_block(int x, int y, int z) {
-    if (x < 0 || y < 0 || z < 0 || x >= WORLD_BLOCKS || y >= CHUNK_SIZE || z >= WORLD_BLOCKS)
-        return AIR;
-    vx_chunk *chunk = &wrld.chunks[(z / CHUNK_SIZE) * WORLD_SIZE + x / CHUNK_SIZE];
-    return chunk->blocks[BLOCK_INDEX(x % CHUNK_SIZE, y, z % CHUNK_SIZE)];
+
+extern bool world_set_block(int x, int y, int z, block_type block) {
+    if (!in_world(x, y, z)) return false;
+    chunk_at(x, z)->blocks[BLOCK_INDEX(x % CHUNK_SIZE, y, z % CHUNK_SIZE)] = block;
+    return true;
+}
+
+// The chunk holding block (x, z), plus each neighbour chunk that meshes a face against it.
+extern size_t world_affected_chunks(int x, int z, vx_chunk *out[3]) {
+    size_t n = 0;
+    out[n++] = chunk_at(x, z);
+    int lx = x % CHUNK_SIZE, lz = z % CHUNK_SIZE;
+    if (lx == 0 && x > 0)                              out[n++] = chunk_at(x - 1, z);
+    if (lx == CHUNK_SIZE - 1 && x + 1 < WORLD_BLOCKS)  out[n++] = chunk_at(x + 1, z);
+    if (lz == 0 && z > 0)                              out[n++] = chunk_at(x, z - 1);
+    if (lz == CHUNK_SIZE - 1 && z + 1 < WORLD_BLOCKS)  out[n++] = chunk_at(x, z + 1);
+    return n;
+}
+
+// Amanatides & Woo grid traversal. Blocks are centred on integer coordinates,
+// so the ray is shifted by half a block to put cell boundaries on integers.
+extern voxel_hit world_raycast(vec3s origin, vec3s dir, float max_dist) {
+    voxel_hit result = {0};
+    float o[3] = { origin.x + 0.5f, origin.y + 0.5f, origin.z + 0.5f };
+    float d[3] = { dir.x, dir.y, dir.z };
+    int cell[3], step[3];
+    float t_max[3], t_delta[3];
+
+    for (int i = 0; i < 3; ++i) {
+        cell[i] = (int)floorf(o[i]);
+        if (d[i] > 0.0f) {
+            step[i] = 1;  t_delta[i] = 1.0f / d[i];  t_max[i] = (cell[i] + 1 - o[i]) * t_delta[i];
+        } else if (d[i] < 0.0f) {
+            step[i] = -1; t_delta[i] = -1.0f / d[i]; t_max[i] = (o[i] - cell[i]) * t_delta[i];
+        } else {
+            step[i] = 0;  t_delta[i] = INFINITY;     t_max[i] = INFINITY;
+        }
+    }
+
+    float t = 0.0f;
+    while (t <= max_dist) {
+        if (world_get_block(cell[0], cell[1], cell[2]) != AIR) {
+            result.hit = true;
+            for (int i = 0; i < 3; ++i) result.block[i] = cell[i];
+            return result;
+        }
+        int axis = t_max[0] < t_max[1] ? (t_max[0] < t_max[2] ? 0 : 2) : (t_max[1] < t_max[2] ? 1 : 2);
+        t = t_max[axis];
+        cell[axis] += step[axis];
+        t_max[axis] += t_delta[axis];
+        for (int i = 0; i < 3; ++i) result.normal[i] = 0;
+        result.normal[axis] = -step[axis];
+    }
+    return (voxel_hit){0};
 }

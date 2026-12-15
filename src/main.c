@@ -48,7 +48,7 @@ int main(void) {
     size_t vertex_count = 0;
     for (size_t i = 0; i < GRID_AREA; ++i) {
         chunk_mesh(&wrld.chunks[i]);
-        vixx_mesh_buffer_create(&wrld.chunks[i]);
+        chunk_upload(&wrld.chunks[i]);
         vertex_count += wrld.chunks[i].vertex_count;
     }
     printf("Chunks Built! %zu vertices. Firing up world.\n", vertex_count);

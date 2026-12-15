@@ -31,22 +31,26 @@ static void crosshair_draw(void) {
     glDrawArrays(GL_LINES, 0, 4);
 }
 
-extern void vixx_mesh_buffer_create(vx_chunk *chunk) {
-    glGenVertexArrays(1, &chunk->VAO);
-    glGenBuffers(1, &chunk->VBO);
+// Uploads chunk->mesh to the GPU, creating the chunk's buffers on first use, then frees the CPU copy.
+extern void chunk_upload(vx_chunk *chunk) {
+    if (!chunk->VAO) {
+        glGenVertexArrays(1, &chunk->VAO);
+        glGenBuffers(1, &chunk->VBO);
+        glBindVertexArray(chunk->VAO);
+        glBindBuffer(GL_ARRAY_BUFFER, chunk->VBO);
 
-    glBindVertexArray(chunk->VAO);
+        // Voxel Vertices
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, VERTEX_FLOATS * sizeof(float), (void*)0);
+
+        // Voxel Normals
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, VERTEX_FLOATS * sizeof(float), (void*)(3 * sizeof(float)));
+    }
+
     glBindBuffer(GL_ARRAY_BUFFER, chunk->VBO);
     glBufferData(GL_ARRAY_BUFFER, chunk->mesh.count * sizeof(float),
             chunk->mesh.items, GL_STATIC_DRAW);
-
-    // Voxel Vertices
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, VERTEX_FLOATS * sizeof(float), (void*)0);
-
-    // Voxel Normals
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, VERTEX_FLOATS * sizeof(float), (void*)(3 * sizeof(float)));
 
     chunk->vertex_count = (GLsizei)(chunk->mesh.count / VERTEX_FLOATS);
     da_free(chunk->mesh);

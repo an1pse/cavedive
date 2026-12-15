@@ -41,13 +41,22 @@ typedef struct {
     vx_chunk *chunks; // GRID_AREA chunks, indexed cz * WORLD_SIZE + cx
 } vx_world;
 
+typedef struct {
+    bool hit;
+    int block[3];  // world coordinates of the first solid block along the ray
+    int normal[3]; // face the ray entered through; zero if the ray started inside the block
+} voxel_hit;
+
 extern vx_world wrld;
 
 extern void world_generate(void);
 extern block_type world_get_block(int x, int y, int z);
 extern vec3s world_spawn_point(void);
+extern bool world_set_block(int x, int y, int z, block_type block);
+extern voxel_hit world_raycast(vec3s origin, vec3s dir, float max_dist);
+extern size_t world_affected_chunks(int x, int z, vx_chunk *out[3]);
 
 extern void chunk_mesh(vx_chunk *chunk);
-extern void vixx_mesh_buffer_create(vx_chunk *chunk);
+extern void chunk_upload(vx_chunk *chunk);
 
 #endif // VIXX_H
