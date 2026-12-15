@@ -72,6 +72,14 @@ typedef struct {
     bool flying;
 } player_state;
 
+// LIGHT_FIXED: placed lamps. LIGHT_GREEN: the machine. LIGHT_PLAYER: the lamp the player carries.
+typedef enum { LIGHT_FIXED, LIGHT_GREEN, LIGHT_PLAYER, LIGHT_CHANNELS } light_channel;
+
+#define LIGHT_INDEX(x, y, z) ((x) + WORLD_BLOCKS * ((y) + CHUNK_SIZE * (z)))
+#define LAMP_LEVEL 14
+#define MACHINE_LEVEL 11
+#define CLAIM_LEVEL 8 // light_claimed at or above this is safe territory
+
 extern vx_world wrld;
 extern player_state player;
 
@@ -89,6 +97,14 @@ extern bool world_write_block(int x, int y, int z, block_type block); // generat
 extern bool world_set_block(int x, int y, int z, block_type block);
 extern voxel_hit world_raycast(vec3s origin, vec3s dir, float max_dist);
 extern size_t world_affected_chunks(int x, int z, vx_chunk *out[3]);
+
+extern void light_init(void); // dark grids, no player source; follow with light_rebuild_all
+extern void light_rebuild_all(void);
+extern void light_block_changed(int x, int y, int z); // call after every world_set_block
+extern void light_set_player(int x, int y, int z, uint8_t level); // level 0 turns it off
+extern uint8_t light_get(light_channel ch, int x, int y, int z);
+extern uint8_t light_claimed(int x, int y, int z); // never counts the player's own lamp
+extern bool light_take_dirty(int lo[3], int hi[3]); // inclusive box of changes since the last call
 
 extern void chunk_mesh(vx_chunk *chunk);
 extern void chunk_upload(vx_chunk *chunk);

@@ -16,6 +16,7 @@ target_include_directories(glad SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/inclu
 set(CAVEDIVE_CORE
     src/world.c
     src/gen.c
+    src/light.c
     src/vx_meshing.c
     src/player.c
     src/camera.c)
@@ -58,3 +59,4 @@ endfunction()
 cavedive_probe(blocks)
 cavedive_probe(gen)
 cavedive_probe(mesh)
+cavedive_probe(light)
