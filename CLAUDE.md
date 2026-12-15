@@ -1,0 +1,50 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Build and run
+
+```console
+cmake -S . -B build          # defaults to RelWithDebInfo; exports compile_commands.json
+cmake --build build
+open build/cavedive.app                          # launches focused
+./build/cavedive.app/Contents/MacOS/cavedive     # launches with its log in the terminal
+```
+
+C11, OpenGL 4.1 core (forward-compatible on macOS), SDL3. Developed on Apple silicon; WIN32 is wired in CMake but untested. The game target builds with `-Wall -Wextra -Wno-missing-braces` and is expected to build warning-free. `-Wno-missing-braces` exists only for cglm's `(vec3s){ x, y, z }` literals. Vendored headers in `include/` are marked SYSTEM.
+
+Dependencies are all in-tree: SDL 3.4.14 source in `vendored/SDL` (built by `add_subdirectory`), cglm, glad (its own static target), `stb_perlin.h`, and `nob.h`, which is used only for its `da_*` dynamic-array macros (`NOB_IMPLEMENTATION` is never defined).
+
+## Verifying changes
+
+There is no test suite. `tests/` is gitignored. Two tools stand in for one:
+
+- **Frame captures.** `CAVEDIVE_SHOT=out.ppm` renders 30 frames at a fixed 1/60 s frame time, writes the back buffer and exits. `CAVEDIVE_CAMERA="x,y,z,yaw,pitch"` places a flying player with its eye at that point. Captures are byte-deterministic, so `cmp` before and after a change is a regression check. Use these instead of screenshots: macOS screen capture misses the game window.
+- **Headless probes.** `world.c` and `vx_meshing.c` have no GL calls, so a scratch C file can link them and test world, raycast and meshing logic without a window:
+  ```console
+  cc -std=c11 -O2 -Isrc -isystem include -isystem include/glad/include -isystem vendored/SDL/include \
+     probe.c src/world.c src/vx_meshing.c -lm
+  ```
+  `player.c` also needs `src/camera.c` plus a stub `const bool *SDL_GetKeyboardState(int *n)`. To test the physics, call `player_physics(dt)` directly.
+
+For frame-rate checks, launch with `open`. A window started from the terminal stays unfocused, and its swaps don't block on vsync, so the fps in the title reads in the thousands.
+
+## Architecture
+
+**Two headers, one direction.** `winrend.h` holds the window, GL, camera, timer and shader types. `vixx.h` holds world, chunk, mesh, raycast and player types, and includes `winrend.h`, so source files include `vixx.h`. The three globals are `camera` (camera.c), `wrld` (world.c) and `player` (player.c).
+
+**Callbacks.** `winrend.h` declares `draw`, `on_mouse_button` and `on_key_down`. `windowing.c` calls them from the event loop, and the world side implements them in `vx_render.c`, `edit.c` and `player.c`. Escape and window resize are handled in `windowing.c` itself.
+
+**Frame order** (`main.c`): `event_poll` → `timer_update` → `camera_point` (mouse look) → `player_update` (input and physics, then sets `camera.position` to feet + eye height) → `draw` → swap.
+
+**Coordinates.** Blocks are unit cubes centred on integer coordinates. Block `i` spans `[i - 0.5, i + 0.5]`, so world-to-block is `floorf(v + 0.5f)`. Raycasting, collision, bounding boxes and the spawn search all depend on this convention.
+
+**World.** The world is a fixed `WORLD_SIZE`×`WORLD_SIZE` grid of 64³ chunks, one chunk tall. Chunks are stored at `chunks[cz * WORLD_SIZE + cx]`, and blocks within a chunk at `BLOCK_INDEX(x, y, z) = x + 64 * (y + 64 * z)`. Blocks are `uint8_t` (`AIR`, `SOLID`). Generation thresholds 3D fbm Perlin noise sampled at world coordinates. Read blocks through `world_get_block(x, y, z)`, which works across chunk borders and returns `AIR` outside the world. Collision treats everything outside the world as solid except above it (`solid_for_player` in `player.c`).
+
+**Meshing and upload.** `chunk_mesh` emits a face only where `world_get_block` says the neighbouring block is air, including across chunk borders. Each vertex is 6 floats: the chunk-local position and the normal. The chunk origin goes to the `chunk_offset` uniform once per draw. `chunk_upload` creates the chunk's VAO/VBO on first use, reuses them after that, and frees the CPU copy of the mesh, so `mesh` is empty between rebuilds and `vertex_count` is what gets drawn.
+
+**Editing.** `world_raycast` (Amanatides & Woo) returns the hit block and the entry face. To edit, call `world_set_block`, then re-mesh and re-upload every chunk that `world_affected_chunks` returns. That's the owning chunk plus any 6-neighbour chunk that meshes a face against the block, at most 3.
+
+**Rendering.** `draw` binds the voxel program, sets the uniforms, frustum-culls each chunk against its bounding box, draws with back-face culling on, and draws the crosshair last with depth testing off. The near plane must stay small (0.1). With 1.0, walls within reach were clipped, and culling then removed the back faces behind them, so the player saw through walls.
+
+**Player.** The player is an axis-aligned box 0.6 wide and 1.8 tall, with the eye at 1.62. It moves one axis at a time in 1/240 s sub-steps and backs out of the first solid block each move enters, leaving a 0.001 gap. `on_ground` comes from probing just below the feet after each sub-step. Tuning constants are at the top of `player.c`.
