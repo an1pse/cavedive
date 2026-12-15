@@ -36,7 +36,7 @@ The build defaults to RelWithDebInfo. Run the app with `open build/cavedive.app`
 - Hold Left Click: Dig the block under the crosshair (reach: 6 blocks). A ring around the crosshair fills as you dig. Letting go or looking away starts over. If the crosshair turns red, you need a better tool, your pack is full, or the block can't be dug at all. The shovel digs soft rock only; the machine sells drills.
 - Right Click: Place a lamp against the face under the crosshair, if you have any. Dig a lamp to pick it up again.
 - E: Use the machine, when you look at it from within reach. E or Escape closes its screen.
-- Escape: Pause (resume, save and quit, new game).
+- Escape: Pause (resume, save and quit, new game). The game also pauses when you switch to another window.
 
 In the machine's screen and the pause screen, W/S or the arrow keys move and Enter or Space selects. At the machine you sell what you carry, buy better gear and lamps to place, and buy a stake in the machine, which raises the price it pays. Using it also refills your lamp. Own all of it and the machine is yours.
 

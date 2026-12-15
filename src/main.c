@@ -192,6 +192,11 @@ extern void on_key_down(SDL_Scancode key) {
     }
 }
 
+// Nobody is watching the fuel while another window has the focus. Captures go on: they must not depend on focus.
+extern void on_focus_lost(void) {
+    if (menu.open == MENU_NONE && !getenv("CAVEDIVE_SHOT")) open_menu(MENU_PAUSE);
+}
+
 int main(void) {
     const char *shot_path = getenv("CAVEDIVE_SHOT");
     int frame = 0;

@@ -66,6 +66,9 @@ extern void event_poll(void) {
                 if (!event.key.repeat)
                     on_key_down(event.key.scancode);
                 break;
+            case SDL_EVENT_WINDOW_FOCUS_LOST:
+                on_focus_lost();
+                break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 viewport_update();
                 post_resize(pixel_width, pixel_height);

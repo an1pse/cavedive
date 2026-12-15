@@ -89,5 +89,6 @@ extern GLuint post_shader_create(void);
 extern void draw(shader_interface *shader_interface, float game_time);
 extern void on_mouse_button(Uint8 button);
 extern void on_key_down(SDL_Scancode key);
+extern void on_focus_lost(void);
 
 #endif // WINREND_H
