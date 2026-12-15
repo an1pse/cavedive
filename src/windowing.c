@@ -61,6 +61,8 @@ extern void event_poll(void) {
             case SDL_EVENT_KEY_DOWN:
                 if (event.key.scancode == SDL_SCANCODE_ESCAPE)
                     window_exit = 1;
+                else if (!event.key.repeat)
+                    on_key_down(event.key.scancode);
                 break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 viewport_update();

@@ -18,34 +18,12 @@ extern void update_frustum(void) {
     glms_frustum_planes(view_proj, camera.frustum.planes);
 }
 
-extern void camera_init(vec3s position) {
-    camera.position = position;
+extern void camera_init(void) {
     camera.world_up = (vec3s){ 0.0f, 1.0f, 0.0f };
     camera.yaw      = -90.0f;
     camera.pitch    = 0.0f;
     camera.fovy     = to_radian(50.0f);
 
-    update_camera_vectors();
-}
-
-extern void camera_move(void) {
-    const bool *key_states = SDL_GetKeyboardState(NULL);
-
-    if (key_states[SDL_SCANCODE_W])
-        camera.position = glms_vec3_add(camera.position, glms_vec3_scale(camera.front, camera.move_speed));
-    if (key_states[SDL_SCANCODE_S])
-        camera.position = glms_vec3_sub(camera.position, glms_vec3_scale(camera.front, camera.move_speed));
-    if (key_states[SDL_SCANCODE_A])
-        camera.position = glms_vec3_sub(camera.position, glms_vec3_scale(camera.right, camera.move_speed));
-    if (key_states[SDL_SCANCODE_D])
-        camera.position = glms_vec3_add(camera.position, glms_vec3_scale(camera.right, camera.move_speed));
-
-    vec3s lift_factor = (vec3s){ 0.0f, camera.move_speed, 0.0f };
-    if (key_states[SDL_SCANCODE_LCTRL]) 
-        camera.position = glms_vec3_sub(camera.position, lift_factor); 
-    else if (key_states[SDL_SCANCODE_SPACE])
-        camera.position = glms_vec3_add(camera.position, lift_factor);
-    
     update_camera_vectors();
 }
 

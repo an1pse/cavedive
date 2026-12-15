@@ -30,7 +30,9 @@ The build defaults to RelWithDebInfo. Run the app with `open build/cavedive.app`
 - A: Move Left.
 - S: Move Backward.
 - D: Move Right.
-- Space/Left Ctrl: Move Up/Down.
+- Space: Jump (fly up while flying).
+- Left Ctrl: Fly down.
+- F: Toggle flying.
 
 - Mouse Movement: Look Around.
 - Left Click: Break the block under the crosshair (reach: 6 blocks).
@@ -44,4 +46,4 @@ The window is resizable; use the green button or Ctrl+Cmd+F for fullscreen. The 
 - `CAVEDIVE_CAMERA="x,y,z,yaw,pitch"` overrides the spawn camera.
 
 ### Notes
-- There is no physics yet: the camera flies freely.
+- The player collides with blocks and the world's floor and side walls; the sky above is open.

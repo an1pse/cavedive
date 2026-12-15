@@ -20,6 +20,7 @@ add_executable(cavedive WIN32 MACOSX_BUNDLE
     src/world.c
     src/vx_meshing.c
     src/edit.c
+    src/player.c
     src/vx_render.c)
 target_include_directories(cavedive SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/")
 target_compile_options(cavedive PRIVATE -Wall -Wextra -Wno-missing-braces)

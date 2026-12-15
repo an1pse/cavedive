@@ -47,7 +47,15 @@ typedef struct {
     int normal[3]; // face the ray entered through; zero if the ray started inside the block
 } voxel_hit;
 
+typedef struct {
+    vec3s position; // centre of the feet
+    vec3s velocity;
+    bool on_ground;
+    bool flying;
+} player_state;
+
 extern vx_world wrld;
+extern player_state player;
 
 extern void world_generate(void);
 extern block_type world_get_block(int x, int y, int z);
@@ -58,5 +66,11 @@ extern size_t world_affected_chunks(int x, int z, vx_chunk *out[3]);
 
 extern void chunk_mesh(vx_chunk *chunk);
 extern void chunk_upload(vx_chunk *chunk);
+
+extern void player_spawn(vec3s feet);
+extern void player_place_eye(vec3s eye);
+extern void player_update(float dt);
+extern void player_physics(float dt);
+extern bool player_overlaps_block(int x, int y, int z);
 
 #endif // VIXX_H

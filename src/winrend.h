@@ -43,7 +43,6 @@ typedef struct {
     float fovy;
     float yaw;
     float pitch;
-    float move_speed;
 
     float mouse_dx; // relative mouse motion accumulated since the last camera_point
     float mouse_dy;
@@ -68,11 +67,8 @@ typedef struct {
 
 extern camera2 camera;
 
-#define camera_move_speed_update(cam, tmr) cam.move_speed = 10.0f * tmr.delta_time;
-
 extern void update_frustum(void);
-extern void camera_init(vec3s position);
-extern void camera_move(void);
+extern void camera_init(void);
 extern void camera_point(void);
 extern void timer_update(timer *timer);
 
@@ -89,5 +85,6 @@ extern GLuint crosshair_shader_create(void);
 extern void crosshair_init(void);
 extern void draw(shader_interface *shader_interface);
 extern void on_mouse_button(Uint8 button);
+extern void on_key_down(SDL_Scancode key);
 
 #endif // WINREND_H

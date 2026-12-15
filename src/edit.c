@@ -1,4 +1,3 @@
-#include <math.h>
 #include "vixx.h"
 
 #define REACH 6.0f
@@ -24,8 +23,7 @@ extern void on_mouse_button(Uint8 button) {
     } else if (button == SDL_BUTTON_RIGHT) {
         if (!hit.normal[0] && !hit.normal[1] && !hit.normal[2]) return;
         for (int i = 0; i < 3; ++i) target[i] += hit.normal[i];
-        int eye[3] = { (int)floorf(camera.position.x + 0.5f), (int)floorf(camera.position.y + 0.5f), (int)floorf(camera.position.z + 0.5f) };
-        if (target[0] == eye[0] && target[1] == eye[1] && target[2] == eye[2]) return;
+        if (player_overlaps_block(target[0], target[1], target[2])) return;
         value = SOLID;
     } else {
         return;

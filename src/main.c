@@ -35,14 +35,19 @@ int main(void) {
 
     printf("Building Chunks...\n");
     world_generate();
-    camera_init(world_spawn_point());
+    camera_init();
+    // The spawn point is the centre of a 3x3x3 air pocket; stand on the pocket's floor.
+    vec3s spawn = world_spawn_point();
+    player_spawn((vec3s){ spawn.x, spawn.y - 1.5f + 0.001f, spawn.z });
 
     const char *camera_override = getenv("CAVEDIVE_CAMERA");
-    if (camera_override && sscanf(camera_override, "%f,%f,%f,%f,%f",
-                &camera.position.x, &camera.position.y, &camera.position.z,
-                &camera.yaw, &camera.pitch) != 5) {
-        fprintf(stderr, "CAVEDIVE_CAMERA must be \"x,y,z,yaw,pitch\"\n");
-        return 1;
+    if (camera_override) {
+        vec3s eye;
+        if (sscanf(camera_override, "%f,%f,%f,%f,%f", &eye.x, &eye.y, &eye.z, &camera.yaw, &camera.pitch) != 5) {
+            fprintf(stderr, "CAVEDIVE_CAMERA must be \"x,y,z,yaw,pitch\"\n");
+            return 1;
+        }
+        player_place_eye(eye);
     }
     printf("Meshing Chunks...\n");
     size_t vertex_count = 0;
@@ -57,10 +62,10 @@ int main(void) {
     while (!window_should_close()) {
         event_poll();
         timer_update(&timer);
+        if (shot_path) timer.delta_time = 1.0f / 60.0f; // captures must not depend on frame timing
 
-        camera_move_speed_update(camera, timer);
-        camera_move();
         camera_point();
+        player_update(timer.delta_time);
 
         draw(&shader_interface);
         if (shot_path && ++frame == 30) {
