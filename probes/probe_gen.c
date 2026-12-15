@@ -145,9 +145,14 @@ int main(void) {
     // Other seeds change the cave, and their rooms still have four ways out.
     for (uint32_t seed = WORLD_SEED + 1; seed <= WORLD_SEED + 4; ++seed) {
         world_generate(seed);
-        long diff = 0;
-        for (int i = 0; i < GRID_AREA; ++i) diff += memcmp(before[i], wrld.chunks[i].blocks, CHUNK_VOLUME) != 0;
-        CHECK_INT(diff, GRID_AREA);
+        long moved_air = 0, moved_tiers = 0;
+        for (int i = 0; i < GRID_AREA; ++i) for (int b = 0; b < CHUNK_VOLUME; ++b) {
+            block_type was = before[i][b], now = wrld.chunks[i].blocks[b];
+            moved_air += (was == AIR) != (now == AIR);
+            moved_tiers += was >= SOFT && was <= HARD && now >= SOFT && now <= HARD && was != now;
+        }
+        CHECK(moved_air > 1000000);
+        CHECK(moved_tiers > 100000);
         check_room();
         check_tunnels(5);
     }
