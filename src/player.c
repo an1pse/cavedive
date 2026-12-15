@@ -15,9 +15,9 @@
 
 player_state player = {0};
 
-// The world floor and its four side walls are solid; the sky is open.
+// Everything outside the world is solid.
 static bool solid_for_player(int x, int y, int z) {
-    if (x < 0 || y < 0 || z < 0 || x >= WORLD_BLOCKS || z >= WORLD_BLOCKS) return true;
+    if (x < 0 || y < 0 || z < 0 || x >= WORLD_BLOCKS || y >= CHUNK_SIZE || z >= WORLD_BLOCKS) return true;
     return block_solid(world_get_block(x, y, z));
 }
 

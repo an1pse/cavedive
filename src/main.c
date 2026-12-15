@@ -34,11 +34,9 @@ int main(void) {
     crosshair_init();
 
     printf("Building Chunks...\n");
-    world_generate();
+    world_generate(WORLD_SEED);
     camera_init();
-    // The spawn point is the centre of a 3x3x3 air pocket; stand on the pocket's floor.
-    vec3s spawn = world_spawn_point();
-    player_spawn((vec3s){ spawn.x, spawn.y - 1.5f + 0.001f, spawn.z });
+    player_spawn(world_spawn_point());
 
     const char *camera_override = getenv("CAVEDIVE_CAMERA");
     if (camera_override) {

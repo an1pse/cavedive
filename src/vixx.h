@@ -10,6 +10,7 @@
 #define WORLD_SIZE 8
 #define GRID_AREA (WORLD_SIZE*WORLD_SIZE)
 #define WORLD_BLOCKS (WORLD_SIZE*CHUNK_SIZE)
+#define WORLD_SEED 1337u
 
 // Mesh vertex: chunk-local position (3) + normal (3).
 #define VERTEX_FLOATS 6
@@ -43,6 +44,10 @@ typedef struct {
 
 typedef struct {
     vx_chunk *chunks; // GRID_AREA chunks, indexed cz * WORLD_SIZE + cx
+    uint32_t seed;
+    int machine_origin[3]; // lowest corner block
+    int machine_light[3];  // air cell the machine's light comes from
+    bool has_machine;
 } vx_world;
 
 typedef struct {
@@ -61,12 +66,15 @@ typedef struct {
 extern vx_world wrld;
 extern player_state player;
 
-extern void world_generate(void);
+extern void world_generate(uint32_t seed);
+extern vec3s world_spawn_point(void);
+extern int gen_tier_at(int x, int y, int z);
+
+extern void world_init_chunks(void);
 extern void world_fill(block_type b);
 extern bool block_solid(block_type b);
 extern bool block_is_machine(block_type b);
 extern block_type world_get_block(int x, int y, int z);
-extern vec3s world_spawn_point(void);
 extern bool world_set_block(int x, int y, int z, block_type block);
 extern voxel_hit world_raycast(vec3s origin, vec3s dir, float max_dist);
 extern size_t world_affected_chunks(int x, int z, vx_chunk *out[3]);

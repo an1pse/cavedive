@@ -46,4 +46,4 @@ The window is resizable; use the green button or Ctrl+Cmd+F for fullscreen. The 
 - `CAVEDIVE_CAMERA="x,y,z,yaw,pitch"` overrides the spawn camera.
 
 ### Notes
-- The player collides with blocks and the world's floor and side walls; the sky above is open.
+- The cave is generated from a fixed seed and sealed on all sides by boundary rock. You start in a room with tunnels leading out.

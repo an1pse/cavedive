@@ -15,6 +15,7 @@ target_include_directories(glad SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/inclu
 # GL-free sources shared by the game and the headless probes.
 set(CAVEDIVE_CORE
     src/world.c
+    src/gen.c
     src/vx_meshing.c
     src/player.c
     src/camera.c)
@@ -47,3 +48,4 @@ function(cavedive_probe name)
 endfunction()
 
 cavedive_probe(blocks)
+cavedive_probe(gen)
