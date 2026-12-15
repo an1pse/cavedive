@@ -1,5 +1,7 @@
 #include <limits.h>
 #include <math.h>
+#include <stdlib.h>
+#include <string.h>
 #include "vixx.h"
 
 #define HALF_WIDTH     0.3f
@@ -140,8 +142,13 @@ extern bool player_overlaps_block(int x, int y, int z) {
     return x >= first[0] && x <= last[0] && y >= first[1] && y <= last[1] && z >= first[2] && z <= last[2];
 }
 
+extern bool debug_enabled(void) {
+    const char *value = getenv("CAVEDIVE_DEBUG");
+    return value && strcmp(value, "1") == 0;
+}
+
 extern void on_key_down(SDL_Scancode key) {
-    if (key == SDL_SCANCODE_F) {
+    if (key == SDL_SCANCODE_F && debug_enabled()) {
         player.flying = !player.flying;
         player.velocity = (vec3s){ 0 };
     }

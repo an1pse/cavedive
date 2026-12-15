@@ -1,0 +1,124 @@
+#include <stdlib.h>
+#include "vixx.h"
+
+// Hardness is the seconds a block takes at tool speed 1.
+static const float ROCK_HARDNESS[3] = { 1.0f, 2.0f, 3.5f }; // by rock tier
+#define OBJECT_HARDNESS 0.2f // lamps and caches
+#define UNDIGGABLE      -1.0f
+
+#define CACHE_DROP_RADIUS 2 // a dropped cache lands in the 5x5x5 box around the spot
+
+mineral_cache_list caches;
+
+// world_get_block alone also reads AIR outside the world.
+static bool free_cell(int x, int y, int z) {
+    return !world_solid_at(x, y, z) && world_get_block(x, y, z) == AIR;
+}
+
+static void change_block(int x, int y, int z, block_type b) {
+    world_set_block(x, y, z, b);
+    light_block_changed(x, y, z);
+}
+
+extern int dig_required_tier(int x, int y, int z) {
+    switch (world_get_block(x, y, z)) {
+    case STONE: return 1;
+    case HARD:  return 2;
+    case AGATE: return gen_tier_at(x, y, z);
+    default:    return 0;
+    }
+}
+
+extern float dig_hardness(int x, int y, int z) {
+    switch (world_get_block(x, y, z)) {
+    case SOFT: case STONE: case HARD: case AGATE: return ROCK_HARDNESS[dig_required_tier(x, y, z)];
+    case LAMP: case CACHE: return OBJECT_HARDNESS;
+    default: return UNDIGGABLE;
+    }
+}
+
+static bool can_dig(const game_state *g, int x, int y, int z) {
+    if (dig_hardness(x, y, z) < 0 || g->tool_tier < dig_required_tier(x, y, z)) return false;
+    block_type b = world_get_block(x, y, z);
+    return (b != AGATE && b != CACHE) || g->carried < game_capacity(g);
+}
+
+// Finishes digging a block: pays out what it holds and removes it. False if a cache still has units left.
+static bool collect(game_state *g, int x, int y, int z) {
+    switch (world_get_block(x, y, z)) {
+    case CACHE:
+        g->carried += cache_take(x, y, z, game_capacity(g) - g->carried);
+        return world_get_block(x, y, z) != CACHE;
+    case AGATE: ++g->carried; break;
+    case LAMP:  ++g->lamps; break;
+    default: break;
+    }
+    change_block(x, y, z, AIR);
+    return true;
+}
+
+extern dig_result dig_step(dig_state *d, game_state *g, const voxel_hit *hit, bool held, float dt) {
+    int x = hit->block[0], y = hit->block[1], z = hit->block[2];
+    if (!held || !hit->hit || !can_dig(g, x, y, z)) {
+        *d = (dig_state){0};
+        return DIG_NONE;
+    }
+    if (!d->active || d->target[0] != x || d->target[1] != y || d->target[2] != z)
+        *d = (dig_state){ .target = { x, y, z }, .active = true };
+
+    d->progress += game_tool_speed(g) * dt / dig_hardness(x, y, z);
+    if (d->progress < 1.0f) return DIG_PROGRESS;
+
+    d->progress = 0.0f;
+    if (!collect(g, x, y, z)) return DIG_PROGRESS;
+    d->active = false;
+    return DIG_BROKE;
+}
+
+extern bool place_block(const voxel_hit *hit, block_type b) {
+    const int *n = hit->normal;
+    if (!hit->hit || (!n[0] && !n[1] && !n[2])) return false;
+    int x = hit->block[0] + n[0], y = hit->block[1] + n[1], z = hit->block[2] + n[2];
+    if (!free_cell(x, y, z) || player_overlaps_block(x, y, z)) return false;
+    change_block(x, y, z, b);
+    return true;
+}
+
+extern bool place_lamp(game_state *g, const voxel_hit *hit) {
+    if (g->lamps <= 0 || !place_block(hit, LAMP)) return false;
+    --g->lamps;
+    return true;
+}
+
+extern bool cache_drop(int x, int y, int z, int units, int out[3]) {
+    if (units <= 0) return false;
+    const int r = CACHE_DROP_RADIUS;
+    for (int dist = 0; dist <= 3 * r; ++dist)
+        for (int dy = -r; dy <= r; ++dy)
+            for (int dz = -r; dz <= r; ++dz)
+                for (int dx = -r; dx <= r; ++dx) {
+                    if (abs(dx) + abs(dy) + abs(dz) != dist || !free_cell(x + dx, y + dy, z + dz)) continue;
+                    mineral_cache c = { .pos = { x + dx, y + dy, z + dz }, .units = units };
+                    nob_da_append(&caches, c);
+                    change_block(c.pos[0], c.pos[1], c.pos[2], CACHE);
+                    for (int i = 0; i < 3; ++i) out[i] = c.pos[i];
+                    return true;
+                }
+    return false;
+}
+
+extern int cache_take(int x, int y, int z, int max_units) {
+    if (max_units <= 0) return 0;
+    for (size_t i = 0; i < caches.count; ++i) {
+        mineral_cache *c = &caches.items[i];
+        if (c->pos[0] != x || c->pos[1] != y || c->pos[2] != z) continue;
+        int taken = c->units < max_units ? c->units : max_units;
+        c->units -= taken;
+        if (!c->units) {
+            *c = caches.items[--caches.count];
+            change_block(x, y, z, AIR);
+        }
+        return taken;
+    }
+    return 0;
+}

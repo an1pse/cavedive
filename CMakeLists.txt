@@ -18,6 +18,7 @@ set(CAVEDIVE_CORE
     src/gen.c
     src/light.c
     src/game.c
+    src/dig.c
     src/vx_meshing.c
     src/player.c
     src/camera.c)
@@ -63,3 +64,4 @@ cavedive_probe(gen)
 cavedive_probe(mesh)
 cavedive_probe(light)
 cavedive_probe(game)
+cavedive_probe(dig)

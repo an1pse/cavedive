@@ -30,13 +30,11 @@ The build defaults to RelWithDebInfo. Run the app with `open build/cavedive.app`
 - A: Move Left.
 - S: Move Backward.
 - D: Move Right.
-- Space: Jump (fly up while flying).
-- Left Ctrl: Fly down.
-- F: Toggle flying.
+- Space: Jump.
 
 - Mouse Movement: Look Around.
-- Left Click: Break the block under the crosshair (reach: 6 blocks).
-- Right Click: Place a block against the face under the crosshair.
+- Hold Left Click: Dig the block under the crosshair (reach: 6 blocks). Letting go or looking away starts over. The shovel digs soft rock only.
+- Right Click: Place a lamp against the face under the crosshair, if you have any. Dig a lamp to pick it up again.
 - Escape: Quit.
 
 The window is resizable; use the green button or Ctrl+Cmd+F for fullscreen. The title bar shows the frame rate.
@@ -44,6 +42,7 @@ The window is resizable; use the green button or Ctrl+Cmd+F for fullscreen. The 
 ### Debugging
 - `CAVEDIVE_SHOT=out.ppm` renders 30 frames, saves the last one as a PPM image and exits.
 - `CAVEDIVE_CAMERA="x,y,z,yaw,pitch"` overrides the spawn camera.
+- `CAVEDIVE_DEBUG=1` turns on the debug controls: F toggles flying (Space goes up, Left Ctrl goes down), and middle click places a stone block.
 
 ### Notes
 - The cave is generated from a fixed seed and sealed on all sides by boundary rock. You start in a room with tunnels leading out.

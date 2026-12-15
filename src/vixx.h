@@ -91,11 +91,28 @@ typedef struct {
     float game_time;
 } game_state;
 
+typedef struct {
+    int target[3];
+    float progress; // 0..1
+    bool active;
+} dig_state;
+
+typedef enum { DIG_NONE, DIG_PROGRESS, DIG_BROKE } dig_result;
+
+typedef struct { int pos[3]; int units; } mineral_cache;
+
+typedef struct {
+    mineral_cache *items;
+    size_t count;
+    size_t capacity;
+} mineral_cache_list;
+
 typedef enum { ECON_TOOL, ECON_LAMP_TIER, ECON_PACK, ECON_LAMP, ECON_STAKE } econ_kind;
 
 extern vx_world wrld;
 extern player_state player;
 extern game_state game;
+extern mineral_cache_list caches; // one entry per CACHE block
 
 extern void world_generate(uint32_t seed);
 extern vec3s world_spawn_point(void);
@@ -141,6 +158,18 @@ extern void survival_step(game_state *g, bool claimed, float dt);
 extern bool survival_lost(const game_state *g);
 extern int game_apply_loss(game_state *g); // returns the carried units dropped
 
+extern float dig_hardness(int x, int y, int z); // seconds at tool speed 1; negative if undiggable
+extern int dig_required_tier(int x, int y, int z);
+// The functions below change blocks and light. The caller re-meshes the chunks around the change.
+extern dig_result dig_step(dig_state *d, game_state *g, const voxel_hit *hit, bool held, float dt);
+extern bool place_block(const voxel_hit *hit, block_type b); // only into air inside the world, clear of the player
+extern bool place_lamp(game_state *g, const voxel_hit *hit);
+extern bool cache_drop(int x, int y, int z, int units, int out[3]); // into the nearest air cell, returned in out
+extern int cache_take(int x, int y, int z, int max_units); // units taken; an emptied cache disappears
+
+extern void edit_update(float dt);
+
+extern bool debug_enabled(void); // CAVEDIVE_DEBUG=1
 extern void player_spawn(vec3s feet);
 extern void player_place_eye(vec3s eye);
 extern void player_update(float dt);

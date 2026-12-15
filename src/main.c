@@ -8,6 +8,7 @@
 // Debug aids:
 //   CAVEDIVE_SHOT=out.ppm              save the back buffer after 30 frames and exit
 //   CAVEDIVE_CAMERA="x,y,z,yaw,pitch"  override the spawn camera
+//   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone
 static void write_screenshot(const char *path) {
     GLint vp[4];
     glGetIntegerv(GL_VIEWPORT, vp);
@@ -46,6 +47,7 @@ int main(void) {
 
     printf("Building Chunks...\n");
     world_generate(WORLD_SEED);
+    game_new(&game);
     light_init();
     light_rebuild_all();
     light_texture_init();
@@ -70,21 +72,21 @@ int main(void) {
     }
     printf("Chunks Built! %zu vertices. Firing up world.\n", vertex_count);
 
-    float game_time = 0.0f;
     timer timer = { .last_frame = GET_SECONDS, .fps_window_start = GET_SECONDS };
     while (!window_should_close()) {
         event_poll();
         timer_update(&timer);
         if (shot_path) timer.delta_time = 1.0f / 60.0f; // captures must not depend on frame timing
 
-        game_time += timer.delta_time;
+        game.game_time += timer.delta_time;
 
         camera_point();
         player_update(timer.delta_time);
+        edit_update(timer.delta_time);
         carry_lamp();
         light_texture_sync();
 
-        draw(&shader_interface, game_time);
+        draw(&shader_interface, game.game_time);
         if (shot_path && ++frame == 30) {
             write_screenshot(shot_path);
             break;

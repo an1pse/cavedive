@@ -2,6 +2,8 @@
 
 #define REACH 6.0f
 
+static dig_state digging;
+
 static void chunk_rebuild_around(int x, int z) {
     vx_chunk *affected[3];
     size_t n = world_affected_chunks(x, z, affected);
@@ -11,26 +13,23 @@ static void chunk_rebuild_around(int x, int z) {
     }
 }
 
-// Left click breaks the block under the crosshair; right click places one against the face it hit.
+static voxel_hit aim(void) {
+    return world_raycast(camera.position, camera.front, REACH);
+}
+
+// Holding the left button digs the block under the crosshair.
+extern void edit_update(float dt) {
+    bool held = SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK;
+    voxel_hit hit = aim();
+    if (dig_step(&digging, &game, &hit, held, dt) == DIG_BROKE)
+        chunk_rebuild_around(hit.block[0], hit.block[2]);
+}
+
+// Right click places a lamp against the face under the crosshair; with the debug switch, middle click places stone.
 extern void on_mouse_button(Uint8 button) {
-    voxel_hit hit = world_raycast(camera.position, camera.front, REACH);
-    if (!hit.hit) return;
-
-    int target[3] = { hit.block[0], hit.block[1], hit.block[2] };
-    block_type value;
-    if (button == SDL_BUTTON_LEFT) {
-        value = AIR;
-    } else if (button == SDL_BUTTON_RIGHT) {
-        if (!hit.normal[0] && !hit.normal[1] && !hit.normal[2]) return;
-        for (int i = 0; i < 3; ++i) target[i] += hit.normal[i];
-        if (player_overlaps_block(target[0], target[1], target[2])) return;
-        value = STONE;
-    } else {
-        return;
-    }
-
-    if (world_set_block(target[0], target[1], target[2], value)) {
-        chunk_rebuild_around(target[0], target[2]);
-        light_block_changed(target[0], target[1], target[2]);
-    }
+    voxel_hit hit = aim();
+    bool placed = false;
+    if (button == SDL_BUTTON_RIGHT) placed = place_lamp(&game, &hit);
+    else if (button == SDL_BUTTON_MIDDLE && debug_enabled()) placed = place_block(&hit, STONE);
+    if (placed) chunk_rebuild_around(hit.block[0] + hit.normal[0], hit.block[2] + hit.normal[2]);
 }

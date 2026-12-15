@@ -1,0 +1,237 @@
+#include <stdlib.h>
+#include "probe.h"
+
+static voxel_hit hit_at(int x, int y, int z, int nx, int ny, int nz) {
+    return (voxel_hit){ .hit = true, .block = { x, y, z }, .normal = { nx, ny, nz } };
+}
+
+// Calls dig_step until something breaks; returns the number of steps taken, or 0 if nothing did.
+static int steps_to_break(dig_state *d, game_state *g, const voxel_hit *h, int max_steps) {
+    for (int i = 1; i <= max_steps; ++i)
+        if (dig_step(d, g, h, true, 0.1f) == DIG_BROKE) return i;
+    return 0;
+}
+
+// Every cache entry has its own CACHE block and units, and every CACHE block has an entry.
+static void check_caches_match_blocks(void) {
+    size_t blocks = 0;
+    for (int i = 0; i < GRID_AREA; ++i)
+        for (int b = 0; b < CHUNK_VOLUME; ++b) blocks += wrld.chunks[i].blocks[b] == CACHE;
+    CHECK_INT(blocks, caches.count);
+    for (size_t i = 0; i < caches.count; ++i) {
+        const int *p = caches.items[i].pos;
+        CHECK(world_get_block(p[0], p[1], p[2]) == CACHE);
+        CHECK(caches.items[i].units > 0);
+        for (size_t j = 0; j < i; ++j) {
+            const int *q = caches.items[j].pos;
+            CHECK(p[0] != q[0] || p[1] != q[1] || p[2] != q[2]);
+        }
+    }
+}
+
+static int cached_units(void) {
+    int sum = 0;
+    for (size_t i = 0; i < caches.count; ++i) sum += caches.items[i].units;
+    return sum;
+}
+
+// A refused placement changes neither the stock nor the target cell.
+static void check_refused(game_state *g, voxel_hit h) {
+    int x = h.block[0] + h.normal[0], y = h.block[1] + h.normal[1], z = h.block[2] + h.normal[2];
+    int lamps = g->lamps;
+    block_type before = world_get_block(x, y, z);
+    CHECK(!place_lamp(g, &h));
+    CHECK_INT(g->lamps, lamps);
+    CHECK_INT(world_get_block(x, y, z), before);
+}
+
+static void test_rock(game_state *g) {
+    dig_state d = {0};
+    world_set_block(10, 60, 10, SOFT); voxel_hit h = hit_at(10, 60, 10, 0, 1, 0);
+    int soft_at = 0;
+    for (int i = 1; i <= 11 && !soft_at; ++i) {
+        dig_result r = dig_step(&d, g, &h, true, 0.1f);
+        if (r == DIG_BROKE) soft_at = i; else CHECK(r == DIG_PROGRESS);
+    }
+    CHECK(soft_at == 10 || soft_at == 11); CHECK(world_get_block(10, 60, 10) == AIR);
+    CHECK(dig_step(&d, g, &h, true, 0.1f) == DIG_NONE); // the hit is stale: that cell is air now
+    CHECK_NEAR(d.progress, 0, 0); CHECK_INT(g->carried, 0);
+
+    // Letting go starts over.
+    world_set_block(11, 60, 10, SOFT); h = hit_at(11, 60, 10, 0, 1, 0); d = (dig_state){0};
+    for (int i = 0; i < 5; ++i) dig_step(&d, g, &h, true, 0.1f);
+    CHECK_NEAR(d.progress, 0.5f, 1e-4);
+    CHECK(dig_step(&d, g, &h, false, 0.1f) == DIG_NONE); CHECK_NEAR(d.progress, 0, 0);
+    for (int i = 0; i < 6; ++i) CHECK(dig_step(&d, g, &h, true, 0.1f) != DIG_BROKE);
+
+    // So does looking at another block, or at nothing.
+    world_set_block(16, 60, 10, SOFT);
+    voxel_hit other = hit_at(16, 60, 10, 0, 1, 0), miss = {0};
+    CHECK(dig_step(&d, g, &other, true, 0.1f) == DIG_PROGRESS); CHECK_NEAR(d.progress, 0.1f, 1e-4);
+    CHECK(dig_step(&d, g, &miss, true, 0.1f) == DIG_NONE); CHECK_NEAR(d.progress, 0, 0);
+
+    // Tier gate: the shovel can't dig stone; the drill takes 2.0 / 1.6 = 1.25 s.
+    h = hit_at(12, 30, 10, 0, 1, 0); d = (dig_state){0};
+    for (int i = 0; i < 50; ++i) CHECK(dig_step(&d, g, &h, true, 0.1f) == DIG_NONE);
+    CHECK_NEAR(d.progress, 0, 0);
+    g->tool_tier = 1; d = (dig_state){0};
+    int broke_at = steps_to_break(&d, g, &h, 20);
+    CHECK(broke_at == 13 || broke_at == 14);
+    world_set_block(17, 30, 10, HARD); h = hit_at(17, 30, 10, 0, 1, 0);
+    CHECK(dig_step(&d, g, &h, true, 0.1f) == DIG_NONE);
+    g->tool_tier = 2; // 3.5 / 2.4 = 1.46 s
+    broke_at = steps_to_break(&d, g, &h, 20);
+    CHECK(broke_at == 15 || broke_at == 16);
+
+    // Boundary rock and the machine never break, whatever the tool.
+    for (block_type b = BOUNDARY; b < BLOCK_COUNT; ++b) {
+        if (b != BOUNDARY && !block_is_machine(b)) continue;
+        world_set_block(13, 30, 10, b); h = hit_at(13, 30, 10, 0, 1, 0); d = (dig_state){0};
+        for (int i = 0; i < 100; ++i) CHECK(dig_step(&d, g, &h, true, 0.1f) == DIG_NONE);
+        CHECK(world_get_block(13, 30, 10) == b);
+    }
+    g->tool_tier = 0;
+}
+
+static void test_agate(game_state *g) {
+    // At y = 60 the rock tier is 0, at y = 30 it's 1, at y = 8 it's 2.
+    dig_state d = {0};
+    world_set_block(14, 60, 10, AGATE); voxel_hit h = hit_at(14, 60, 10, 0, 1, 0);
+    CHECK_INT(steps_to_break(&d, g, &h, 20) > 0, 1);
+    CHECK_INT(g->carried, 1);
+    for (int over = 0; over < 2; ++over) { // exactly full, and over capacity
+        g->carried = game_capacity(g) + over;
+        world_set_block(15, 60, 10, AGATE); h = hit_at(15, 60, 10, 0, 1, 0); d = (dig_state){0};
+        for (int i = 0; i < 20; ++i) CHECK(dig_step(&d, g, &h, true, 0.1f) == DIG_NONE);
+        CHECK(world_get_block(15, 60, 10) == AGATE);
+    }
+    // A full pack doesn't stop plain rock.
+    world_set_block(18, 60, 10, SOFT); h = hit_at(18, 60, 10, 0, 1, 0);
+    CHECK(dig_step(&d, g, &h, true, 0.1f) == DIG_PROGRESS);
+
+    g->carried = 0;
+    world_set_block(14, 30, 10, AGATE); world_set_block(14, 8, 10, AGATE);
+    CHECK_NEAR(dig_hardness(14, 60, 10), -1, 0); // dug out above
+    CHECK_NEAR(dig_hardness(15, 60, 10), 1.0f, 0); CHECK_INT(dig_required_tier(15, 60, 10), 0);
+    CHECK_NEAR(dig_hardness(14, 30, 10), 2.0f, 0); CHECK_INT(dig_required_tier(14, 30, 10), 1);
+    CHECK_NEAR(dig_hardness(14, 8, 10), 3.5f, 0);  CHECK_INT(dig_required_tier(14, 8, 10), 2);
+    h = hit_at(14, 30, 10, 0, 1, 0);
+    CHECK(dig_step(&d, g, &h, true, 0.1f) == DIG_NONE);
+}
+
+static void test_lamps(game_state *g) {
+    g->lamps = 1; world_set_block(20, 30, 10, AIR); world_set_block(21, 30, 10, AIR);
+    light_block_changed(21, 30, 10);
+    voxel_hit h = hit_at(20, 29, 10, 0, 1, 0); // floor below, place on top
+    CHECK(place_lamp(g, &h)); CHECK_INT(g->lamps, 0); CHECK(world_get_block(20, 30, 10) == LAMP);
+    CHECK_INT(light_get(LIGHT_FIXED, 20, 30, 10), 14); CHECK_INT(light_get(LIGHT_FIXED, 21, 30, 10), 13);
+
+    // Digging rock beside a lamp lets its light in.
+    dig_state d = {0};
+    world_set_block(19, 30, 10, SOFT); h = hit_at(19, 30, 10, 1, 0, 0);
+    CHECK_INT(light_get(LIGHT_FIXED, 19, 30, 10), 0);
+    CHECK(steps_to_break(&d, g, &h, 12) > 0);
+    CHECK_INT(light_get(LIGHT_FIXED, 19, 30, 10), 13);
+
+    h = hit_at(20, 30, 10, 0, 1, 0);
+    CHECK(steps_to_break(&d, g, &h, 3) > 0);
+    CHECK_INT(g->lamps, 1); CHECK(world_get_block(20, 30, 10) == AIR);
+    CHECK_INT(light_get(LIGHT_FIXED, 21, 30, 10), 0);
+}
+
+static void test_refused_placements(game_state *g) {
+    voxel_hit floor = hit_at(20, 29, 10, 0, 1, 0); // the air cell above it took a lamp before
+    g->lamps = 0; check_refused(g, floor);
+    g->lamps = 3;
+    check_refused(g, hit_at(20, 30, 10, 0, 0, 0));  // no face, and the cell itself is air
+    check_refused(g, hit_at(60, 30, 10, 0, 1, 0));  // solid rock
+    check_refused(g, hit_at(511, 30, 10, 1, 0, 0)); // outside the world
+    check_refused(g, hit_at(20, 63, 10, 0, 1, 0));
+    check_refused(g, (voxel_hit){0});
+    CHECK(place_lamp(g, &floor));
+    check_refused(g, floor); // now onto a lamp
+
+    world_set_block(40, 30, 10, AIR); world_set_block(40, 31, 10, AIR);
+    player_spawn((vec3s){ 40, 29.501f, 10 });
+    voxel_hit under = hit_at(40, 29, 10, 0, 1, 0);
+    check_refused(g, under);
+    // The debug stone follows the same rules.
+    CHECK(!place_block(&under, STONE)); CHECK(world_get_block(40, 30, 10) == AIR);
+    CHECK(!place_block(&floor, STONE)); CHECK(world_get_block(20, 30, 10) == LAMP);
+    player_spawn((vec3s){ 400, 30, 400 });
+    CHECK(place_block(&under, STONE)); CHECK(world_get_block(40, 30, 10) == STONE);
+    CHECK_INT(g->lamps, 2);
+}
+
+static void test_caches(game_state *g) {
+    int at[3];
+    world_set_block(30, 30, 10, AIR); CHECK(cache_drop(30, 30, 10, 5, at));
+    CHECK_INT(at[0], 30); CHECK_INT(at[1], 30); CHECK_INT(at[2], 10);
+    CHECK(world_get_block(30, 30, 10) == CACHE);
+    check_caches_match_blocks();
+
+    // Partly taken: full at 10, and 2 units stay behind.
+    g->carried = 7; voxel_hit h = hit_at(30, 30, 10, 0, 1, 0); dig_state d = {0};
+    dig_result r = DIG_NONE;
+    for (int i = 0; i < 5 && g->carried == 7; ++i) r = dig_step(&d, g, &h, true, 0.1f);
+    CHECK(r == DIG_PROGRESS); CHECK_NEAR(d.progress, 0, 0);
+    CHECK(dig_step(&d, g, &h, true, 0.1f) == DIG_NONE); // the pack is full now
+    CHECK_INT(g->carried, 10); CHECK(world_get_block(30, 30, 10) == CACHE);
+    CHECK_INT(caches.items[caches.count - 1].units, 2);
+    check_caches_match_blocks();
+
+    // Two drops at one spot: the second goes next to the first.
+    world_set_block(30, 31, 10, AIR);
+    CHECK(cache_drop(30, 30, 10, 4, at)); CHECK_INT(at[1], 31);
+    CHECK_INT(caches.count, 2); CHECK_INT(cached_units(), 6);
+    check_caches_match_blocks();
+    CHECK(!cache_drop(30, 30, 10, 4, at)); // no air left in range
+    CHECK_INT(at[1], 31); CHECK_INT(cached_units(), 6);
+
+    // Empty the older entry first, then the other.
+    g->carried = 0; d = (dig_state){0};
+    CHECK(steps_to_break(&d, g, &h, 5) > 0);
+    CHECK_INT(g->carried, 2); CHECK(world_get_block(30, 30, 10) == AIR);
+    check_caches_match_blocks();
+    h = hit_at(30, 31, 10, 0, 1, 0);
+    CHECK(steps_to_break(&d, g, &h, 5) > 0);
+    CHECK_INT(g->carried, 6); CHECK_INT(caches.count, 0);
+    check_caches_match_blocks();
+    CHECK_INT(cache_take(30, 31, 10, 5), 0);
+
+    CHECK(!cache_drop(30, 30, 10, 0, at)); CHECK(!cache_drop(30, 30, 10, -1, at));
+    CHECK(world_get_block(30, 30, 10) == AIR);
+
+    // Never onto a lamp, only next to it.
+    world_set_block(50, 30, 10, LAMP); world_set_block(50, 31, 10, AIR); world_set_block(52, 30, 10, AIR);
+    CHECK(cache_drop(50, 30, 10, 3, at));
+    CHECK(world_get_block(50, 30, 10) == LAMP); CHECK_INT(light_get(LIGHT_FIXED, 50, 30, 10), 14);
+    CHECK_INT(at[0], 50); CHECK_INT(at[1], 31); CHECK_INT(at[2], 10);
+    CHECK(world_get_block(50, 31, 10) == CACHE);
+
+    // Cells outside the world read as AIR but can't hold a cache.
+    CHECK(!cache_drop(0, 30, 10, 3, at)); CHECK(!cache_drop(511, 63, 511, 3, at));
+    world_set_block(2, 30, 10, AIR);
+    CHECK(cache_drop(0, 30, 10, 3, at)); CHECK_INT(at[0], 2);
+    check_caches_match_blocks();
+}
+
+static void test_debug_flag(void) {
+    unsetenv("CAVEDIVE_DEBUG"); on_key_down(SDL_SCANCODE_F); CHECK(!player.flying);
+    setenv("CAVEDIVE_DEBUG", "0", 1); on_key_down(SDL_SCANCODE_F); CHECK(!player.flying);
+    setenv("CAVEDIVE_DEBUG", "1", 1); on_key_down(SDL_SCANCODE_F); CHECK(player.flying);
+    on_key_down(SDL_SCANCODE_F); CHECK(!player.flying);
+}
+
+int main(void) {
+    game_state g;
+    world_fill(STONE); light_init(); game_new(&g);
+    player_spawn((vec3s){ 400, 30, 400 });
+    test_rock(&g);
+    test_agate(&g);
+    test_lamps(&g);
+    test_refused_placements(&g);
+    test_caches(&g);
+    test_debug_flag();
+    PROBE_END();
+}
