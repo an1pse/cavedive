@@ -31,6 +31,10 @@ enum {
     BLOCK_COUNT
 };
 
+static inline bool block_solid(block_type b) {
+    return b != AIR && b != LAMP && b != CACHE;
+}
+
 #define BLOCK_INDEX(x, y, z) ((x) + CHUNK_SIZE * ((y) + CHUNK_SIZE * (z)))
 
 typedef struct {
@@ -39,12 +43,14 @@ typedef struct {
 } vx_bounding_box;
 
 typedef struct {
+    float *items;
+    size_t count;
+    size_t capacity;
+} vx_mesh;
+
+typedef struct {
     block_type blocks[CHUNK_VOLUME];
-    struct {
-        float *items;
-        size_t count;
-        size_t capacity;
-    } mesh; // CPU-side vertices; freed once uploaded
+    vx_mesh mesh; // CPU-side vertices; released once uploaded
     vx_bounding_box bounding_box;
     GLuint VAO, VBO;
     GLsizei vertex_count;
@@ -133,7 +139,6 @@ extern int gen_tier_at(int x, int y, int z);
 
 extern void world_init_chunks(void);
 extern void world_fill(block_type b);
-extern bool block_solid(block_type b);
 extern bool block_is_machine(block_type b);
 extern block_type world_get_block(int x, int y, int z);
 extern bool world_solid_at(int x, int y, int z); // everything outside the world is solid
@@ -151,6 +156,7 @@ extern uint8_t light_claimed(int x, int y, int z); // never counts the player's 
 extern bool light_take_dirty(int lo[3], int hi[3]); // inclusive box of changes since the last call
 
 extern void chunk_mesh(vx_chunk *chunk);
+extern void chunk_mesh_release(vx_chunk *chunk); // empties chunk->mesh and keeps its buffer for the next chunk_mesh
 extern void chunk_upload(vx_chunk *chunk);
 extern void chunk_rebuild_around(int x, int z); // re-mesh and upload every chunk a block change there affects
 

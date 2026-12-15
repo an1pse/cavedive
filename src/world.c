@@ -26,10 +26,6 @@ extern void world_fill(block_type b) {
         memset(wrld.chunks[i].blocks, b, sizeof wrld.chunks[i].blocks);
 }
 
-extern bool block_solid(block_type b) {
-    return b != AIR && b != LAMP && b != CACHE;
-}
-
 extern bool block_is_machine(block_type b) {
     return b >= MACHINE_BODY && b <= MACHINE_KEYS;
 }

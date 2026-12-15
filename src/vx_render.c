@@ -8,7 +8,7 @@
 #define FLICKER_FAST_SPEED  23.7f
 #define FLICKER_FAST_PHASE  1.3f
 
-// Uploads chunk->mesh to the GPU, creating the chunk's buffers on first use, then frees the CPU copy.
+// Uploads chunk->mesh to the GPU, creating the chunk's buffers on first use, then releases the CPU copy.
 extern void chunk_upload(vx_chunk *chunk) {
     if (!chunk->VAO) {
         glGenVertexArrays(1, &chunk->VAO);
@@ -34,9 +34,7 @@ extern void chunk_upload(vx_chunk *chunk) {
             chunk->mesh.items, GL_STATIC_DRAW);
 
     chunk->vertex_count = (GLsizei)(chunk->mesh.count / VERTEX_FLOATS);
-    da_free(chunk->mesh);
-    chunk->mesh.items = NULL;
-    chunk->mesh.count = chunk->mesh.capacity = 0;
+    chunk_mesh_release(chunk);
 }
 
 static bool planes_bb_check(vec4s *planes, vx_bounding_box bb) {
