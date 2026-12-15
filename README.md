@@ -39,9 +39,12 @@ The build defaults to RelWithDebInfo. Run the app with `open build/cavedive.app`
 
 The window is resizable; use the green button or Ctrl+Cmd+F for fullscreen. The title bar shows the frame rate.
 
+The bottom left of the screen shows your lamp's fuel and how much you carry.
+
 ### Debugging
 - `CAVEDIVE_SHOT=out.ppm` renders 30 frames, saves the last one as a PPM image and exits.
 - `CAVEDIVE_CAMERA="x,y,z,yaw,pitch"` overrides the spawn camera.
+- `CAVEDIVE_DARK=<0..1>` starts a `CAVEDIVE_SHOT` capture with no fuel and the dark meter at that value.
 - `CAVEDIVE_DEBUG=1` turns on the debug controls: F toggles flying (Space goes up, Left Ctrl goes down), and middle click places a stone block.
 
 ### Notes

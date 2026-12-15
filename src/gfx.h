@@ -6,9 +6,23 @@
 
 extern GLuint atlas_load(void);
 
+// Centre of the atlas's opaque white texel, for drawing untextured shapes.
+#define ATLAS_WHITE_UV ((vec2s){ 127.5f / ATLAS_SIZE, 63.5f / ATLAS_SIZE })
+
 // The GPU copy of light.c's grids: red is warm light (placed and carried lamps), green the machine's.
 extern void light_texture_init(void); // uploads everything; later calls reuse the texture
 extern void light_texture_sync(void); // uploads what changed since the last upload
 extern GLuint light_texture(void);
+
+// 2D drawing in one batch: ui_begin, then rects and text in back-to-front order, then ui_end.
+// Units are screen pixels from the top left, rounded to whole ones. Colours are 0-1, alpha not premultiplied.
+extern void ui_init(GLuint atlas_texture);
+extern void ui_begin(int px_w, int px_h);
+extern void ui_rect(float x, float y, float w, float h, vec4s rgba);
+extern void ui_text(float x, float y, float scale, const char *s, vec4s rgba); // 8 px cells times scale
+extern float ui_text_width(const char *s, float scale);
+extern void ui_end(int crt); // draws the batch; non-zero darkens every third pixel row
+
+extern void hud_draw(const game_state *g, int px_w, int px_h);
 
 #endif // GFX_H

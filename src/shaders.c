@@ -66,20 +66,36 @@ static const char *voxel_fragment_source =
 "   frag_color = vec4(texel.rgb * light, 1.0f);\n"
 "}\n";
 
-static const char *crosshair_vertex_source =
+static const char *ui_vertex_source =
 "#version 410 core\n"
-"layout (location = 0) in vec2 line;\n"
+"layout (location = 0) in vec2 pixel;\n" // origin at the top left, y down
+"layout (location = 1) in vec2 atlas_uv;\n"
+"layout (location = 2) in vec4 vertex_color;\n"
+"out vec2 uv;\n"
+"out vec4 color;\n"
+"uniform vec2 screen_size;\n"
 
 "void main() {\n"
-"   gl_Position = vec4(line, 0.0f, 1.0f);\n"
+"   vec2 p = pixel / screen_size * 2.0f - 1.0f;\n"
+"   gl_Position = vec4(p.x, -p.y, 0.0f, 1.0f);\n"
+"   uv = atlas_uv;\n"
+"   color = vertex_color;\n"
 "}\n";
 
-static const char *crosshair_fragment_source =
+static const char *ui_fragment_source =
 "#version 410 core\n"
 "out vec4 frag_color;\n"
 
+"in vec2 uv;\n"
+"in vec4 color;\n"
+"uniform sampler2D atlas;\n"
+"uniform bool crt;\n"
+
+"const float SCANLINE = 0.6f;\n" // brightness of every third pixel row on the CRT screen
+
 "void main() {\n"
-"   frag_color = vec4(1.0f, 1.0f, 1.0f, 1.0f);\n"
+"   frag_color = color * texture(atlas, uv);\n"
+"   if (crt && int(gl_FragCoord.y) % 3 == 0) frag_color.rgb *= SCANLINE;\n"
 "}\n";
 
 static GLuint shader_stage_compile(GLenum stage, const char *source) {
@@ -143,6 +159,12 @@ extern void voxel_shader_create(shader_interface *shader_interface) {
     glUniform1i(light_tex, 1);
 }
 
-extern GLuint crosshair_shader_create(void) {
-    return shader_program_compile(crosshair_vertex_source, crosshair_fragment_source);
+extern GLuint ui_shader_create(void) {
+    GLuint shader = shader_program_compile(ui_vertex_source, ui_fragment_source);
+
+    glUseProgram(shader);
+    GLint atlas = glGetUniformLocation(shader, "atlas");
+    assert(atlas > -1);
+    glUniform1i(atlas, 0);
+    return shader;
 }

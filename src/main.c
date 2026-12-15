@@ -8,6 +8,7 @@
 // Debug aids:
 //   CAVEDIVE_SHOT=out.ppm              save the back buffer after 30 frames and exit
 //   CAVEDIVE_CAMERA="x,y,z,yaw,pitch"  override the spawn camera
+//   CAVEDIVE_DARK=<0..1>               with CAVEDIVE_SHOT: no fuel, and the dark meter at this value
 //   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone
 static void write_screenshot(const char *path) {
     GLint vp[4];
@@ -43,11 +44,22 @@ int main(void) {
     shader_interface shader_interface = {0};
     voxel_shader_create(&shader_interface);
     shader_interface.atlas = atlas_load();
-    crosshair_init();
+    ui_init(shader_interface.atlas);
 
     printf("Building Chunks...\n");
     world_generate(WORLD_SEED);
     game_new(&game);
+    const char *dark_override = getenv("CAVEDIVE_DARK");
+    if (shot_path && dark_override) {
+        char *end;
+        float dark = strtof(dark_override, &end);
+        if (end == dark_override || *end || !(dark >= 0 && dark <= 1)) {
+            fprintf(stderr, "CAVEDIVE_DARK must be a number from 0 to 1\n");
+            return 1;
+        }
+        game.fuel = 0;
+        game.dark = dark;
+    }
     light_init();
     light_rebuild_all();
     light_texture_init();
@@ -87,6 +99,9 @@ int main(void) {
         light_texture_sync();
 
         draw(&shader_interface, game.game_time);
+        int px_w, px_h;
+        window_pixel_size(&px_w, &px_h);
+        hud_draw(&game, px_w, px_h);
         if (shot_path && ++frame == 30) {
             write_screenshot(shot_path);
             break;

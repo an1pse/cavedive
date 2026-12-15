@@ -8,37 +8,6 @@
 #define FLICKER_FAST_SPEED  23.7f
 #define FLICKER_FAST_PHASE  1.3f
 
-static const float crosshair[] = {
-    0.03f, 0.0f,
-   -0.03f, 0.0f,
-    0.0f,  0.03f,
-    0.0f, -0.03f
-};
-
-static GLuint xh_vao;
-static GLuint xh_vbo;
-static GLuint xh_shader;
-
-extern void crosshair_init(void) {
-    xh_shader = crosshair_shader_create();
-
-    glGenVertexArrays(1, &xh_vao);
-    glGenBuffers(1, &xh_vbo);
-
-    glBindVertexArray(xh_vao);
-    glBindBuffer(GL_ARRAY_BUFFER, xh_vbo);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(crosshair), crosshair, GL_STATIC_DRAW);
-
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void*)0);
-}
-
-static void crosshair_draw(void) {
-    glUseProgram(xh_shader);
-    glBindVertexArray(xh_vao);
-    glDrawArrays(GL_LINES, 0, 4);
-}
-
 // Uploads chunk->mesh to the GPU, creating the chunk's buffers on first use, then frees the CPU copy.
 extern void chunk_upload(vx_chunk *chunk) {
     if (!chunk->VAO) {
@@ -129,8 +98,4 @@ extern void draw(shader_interface *shader_interface, float game_time) {
             glDrawArrays(GL_TRIANGLES, 0, wrld.chunks[i].vertex_count);
         }
     }
-
-    // The crosshair is an overlay: drawn last, never hidden by terrain.
-    glDisable(GL_DEPTH_TEST);
-    crosshair_draw();
 }

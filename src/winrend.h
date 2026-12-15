@@ -76,14 +76,14 @@ extern void timer_update(timer *timer);
 extern int window_setup(void);
 extern int window_should_close(void);
 extern float window_aspect(void);
+extern void window_pixel_size(int *w, int *h);
 extern void event_poll(void);
 extern void window_swap(void);
 extern void close_window(void);
 
 extern void voxel_shader_create(shader_interface *shader_interface);
-extern GLuint crosshair_shader_create(void);
+extern GLuint ui_shader_create(void);
 
-extern void crosshair_init(void);
 extern void draw(shader_interface *shader_interface, float game_time);
 extern void on_mouse_button(Uint8 button);
 extern void on_key_down(SDL_Scancode key);

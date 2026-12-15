@@ -17,6 +17,7 @@ FONT_Y = 64
 LIT = 255
 EMISSIVE = 200
 EDGE_SHADE = 0.8
+WHITE_TEXEL = 127, 63  # for drawing untextured shapes; ATLAS_WHITE_UV in gfx.h
 
 # 16 glyphs per row, 5x7 each, in ASCII order from the space (32) to the underscore (95).
 FONT = [
@@ -177,7 +178,7 @@ def main():
                     if bit == "#":
                         put(col * CELL + 1 + x, FONT_Y + row * CELL + y, 255, 255, 255)
 
-    put(SIZE - 1, SIZE - 1, 255, 255, 255)  # for drawing untextured shapes
+    put(*WHITE_TEXEL, 255, 255, 255)
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     write_png(os.path.join(root, "assets", "atlas.png"), SIZE, SIZE, bytes(pixels))

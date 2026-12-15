@@ -19,7 +19,7 @@ Dependencies are all in-tree: SDL 3.4.14 source in `vendored/SDL` (built by `add
 
 There is no full test suite (`tests/` is gitignored), but headless probes run under CTest, and captures cover rendering:
 
-- **Frame captures.** `CAVEDIVE_SHOT=out.ppm` renders 30 frames at a fixed 1/60 s frame time, writes the back buffer and exits. `CAVEDIVE_CAMERA="x,y,z,yaw,pitch"` places a flying player with its eye at that point. Captures are byte-deterministic, so `cmp` before and after a change is a regression check. Use these instead of screenshots: macOS screen capture misses the game window.
+- **Frame captures.** `CAVEDIVE_SHOT=out.ppm` renders 30 frames at a fixed 1/60 s frame time, writes the back buffer and exits. `CAVEDIVE_CAMERA="x,y,z,yaw,pitch"` places a flying player with its eye at that point. `CAVEDIVE_DARK=<0..1>` starts with no fuel and the dark meter at that value; it only works together with `CAVEDIVE_SHOT`, and anything but a number from 0 to 1 stops the program with an error. Captures are byte-deterministic, so `cmp` before and after a change is a regression check. Use these instead of screenshots: macOS screen capture misses the game window.
 - **Headless probes.** `probes/probe_<name>.c` files test world, generation, raycast, meshing, light, physics, digging and game rules without a window. CMake builds each as `probe_<name>` (same warning flags as the game, no SDL or glad linked) and CTest runs them:
   ```console
   cmake --build build && ctest --test-dir build --output-on-failure
@@ -31,11 +31,11 @@ For frame-rate checks, launch with `open`. A window started from the terminal st
 
 ## Architecture
 
-**Three headers, one direction.** `winrend.h` holds the window, GL, camera, timer and shader types. `vixx.h` holds world, chunk, mesh, raycast and player types, and includes `winrend.h`, so source files include `vixx.h`. `gfx.h` holds GL-side declarations (the atlas loader and the light texture) and includes `vixx.h`; only GL code includes it. The globals are `camera` (camera.c), `wrld` (world.c), `player` (player.c), `game` (game.c) and `caches` (dig.c).
+**Three headers, one direction.** `winrend.h` holds the window, GL, camera, timer and shader types. `vixx.h` holds world, chunk, mesh, raycast, player, light, game, dig and cache types, plus the atlas layout that meshing needs, and includes `winrend.h`, so source files include `vixx.h`. `gfx.h` holds GL-side declarations (the atlas loader, the light texture, the UI batcher and the HUD) and includes `vixx.h`; only GL code includes it. The globals are `camera` (camera.c), `wrld` (world.c), `player` (player.c), `game` (game.c) and `caches` (dig.c).
 
 **Callbacks.** `winrend.h` declares `draw`, `on_mouse_button` and `on_key_down`. `windowing.c` calls them from the event loop, and the world side implements them in `vx_render.c`, `edit.c` and `player.c`. Escape and window resize are handled in `windowing.c` itself. Clicks that place something go through `on_mouse_button`; digging needs the button held, so `edit_update` polls the mouse every frame instead. `CAVEDIVE_DEBUG=1` (`debug_enabled`) turns on F for flying and middle click for placing stone.
 
-**Frame order** (`main.c`): `event_poll` → `timer_update` → `camera_point` (mouse look) → `player_update` (input and physics, then sets `camera.position` to feet + eye height) → `edit_update` (digging) → `light_set_player` (the carried lamp, at the eye's block) → `light_texture_sync` → `draw` → swap. Placing happens inside `event_poll` and digging in `edit_update`, both before `light_texture_sync`, so their light reaches the GPU in the same frame. `game.game_time` adds up the frame times.
+**Frame order** (`main.c`): `event_poll` → `timer_update` → `camera_point` (mouse look) → `player_update` (input and physics, then sets `camera.position` to feet + eye height) → `edit_update` (digging) → `light_set_player` (the carried lamp, at the eye's block) → `light_texture_sync` → `draw` (the world) → `hud_draw` → swap. Placing happens inside `event_poll` and digging in `edit_update`, both before `light_texture_sync`, so their light reaches the GPU in the same frame. `game.game_time` adds up the frame times.
 
 **Coordinates.** Blocks are unit cubes centred on integer coordinates. Block `i` spans `[i - 0.5, i + 0.5]`, so world-to-block is `floorf(v + 0.5f)`. Raycasting, collision and bounding boxes all depend on this convention.
 
@@ -52,7 +52,7 @@ For frame-rate checks, launch with `open`. A window started from the terminal st
 **Atlas.** `assets/atlas.png` is 128×128 RGBA, drawn by `python3 tools/gen_atlas.py`; running it again overwrites any repainting by hand. CMake copies it into the bundle's Resources, and `atlas_load` exits if it's missing. UV (0, 0) is the top-left pixel and v grows downward. The layout:
 - Top half: 16 px tiles, 8 per row. The tile of block `b` is `b - 1`, so the tiles follow the `block_type` enum from `SOFT`. A block shows its own tile on every face, except that `MACHINE_SCREEN` and `MACHINE_KEYS` show theirs only on the machine's front (+Z) and the `MACHINE_BODY` tile elsewhere (`face_tile` in `vx_meshing.c`). `atlas_tile_origin` gives a tile's UV. Tiles must be opaque: alpha 255 is lit, alpha 200 is emissive (drawn at full brightness).
 - From y = 64: the font, ASCII 32–95 in 8×8 cells, 16 per row. Glyphs are 5×7, white on transparent, in columns 1–5 and rows 0–6 of the cell.
-- Pixel (127, 127): opaque white, for drawing untextured shapes.
+- Pixel (127, 63): opaque white, for drawing untextured shapes (`ATLAS_WHITE_UV` in `gfx.h`, `WHITE_TEXEL` in `gen_atlas.py`). It sits in the corner of the last tile, so that tile must stay unused.
 
 Tiles touch each other, so the mesher insets UVs by 1/32 texel. Without that, rounding at face edges picks up pixels of the next tile.
 
@@ -62,9 +62,13 @@ The rules live in `dig.c`, which is GL-free: it changes blocks and light, and `e
 
 A `CACHE` block holds dropped mineral, and its units are in `caches`. Block and entry always exist together, so create and empty them only through `cache_drop` and `cache_take`. `cache_drop` picks the nearest air cell within 2 blocks on each axis, or returns false. Its caller must re-mesh around the returned cell. `world_generate` doesn't clear `caches`. `probes/probe_dig.c` covers all of this.
 
-**Rendering.** `draw` binds the voxel program, sets the uniforms, binds the light texture to unit 1 and the atlas to unit 0 (left active), frustum-culls each chunk against its bounding box, draws with back-face culling on, and draws the crosshair last with depth testing off. The near plane must stay small (0.1). With 1.0, walls within reach were clipped, and culling then removed the back faces behind them, so the player saw through walls.
+**Rendering.** `draw` binds the voxel program, sets the uniforms, binds the light texture to unit 1 and the atlas to unit 0 (left active), frustum-culls each chunk against its bounding box, and draws with depth testing and back-face culling on. It turns both on every frame but expects blending to be off already. The near plane must stay small (0.1). With 1.0, walls within reach were clipped, and culling then removed the back faces behind them, so the player saw through walls.
 
 Block light is the only light. The voxel fragment shader samples the light texture level with the centre of the cell the face looks into, snapping to that centre along the normal only. For a full block that's the next cell; for the small `LAMP` and `CACHE` cubes it's their own. Along the face, filtering blends in the solid blocks beside it, which hold 0, and that darkens corners without separate ambient occlusion. The look is set by the constants at the top of the fragment shader in `shaders.c` (`WARM_STRENGTH`, `GREEN_LIGHT`, `AMBIENT`, `FALLOFF`), tuned against captures. Warm light flickers with the game time passed to `draw`, never wall clock, so captures stay deterministic. A capture with the eye inside rock is black: the carried lamp can't light from a solid block.
+
+**UI.** `ui.c` batches flat rects and font text into one draw call: `ui_begin(px_w, px_h)`, then `ui_rect` and `ui_text` from back to front, then `ui_end(crt)`. Coordinates are window pixels (`window_pixel_size`) from the top left, and quad edges are rounded to whole pixels. Glyphs are crisp only at a whole-number `scale`. Text is drawn in uppercase, and characters that the font lacks leave a blank cell. `ui_end(1)` darkens every third pixel row for the CRT screens. `ui_end` sets the GL state it needs and turns blending off again afterwards.
+
+**HUD.** `hud.c` draws the whole HUD through the batcher: fuel cells and the carried count at the bottom left, the crosshair, and the `DARK` meter only while fuel is empty and `dark` is below 1. It stays that small on purpose: the owner rejected an Infiniminer-style HUD. Its layout constants are in font pixels, scaled by `max(2, px_h / 270)`.
 
 **Game rules.** `game.c` is GL-free and owns the `game` state (credits, stake, tiers, lamps, carried units, fuel, dark meter) and every rule on it: selling, buying, survival drain and refill, and the cost of losing. Prices, tier tables, rates and drain speeds are named constants at the top of `game.c`. `survival_step` clamps `dt` to 0.1 s so a frame hitch can't kill the player, and ignores `dt <= 0`. `probes/probe_game.c` covers it.
 

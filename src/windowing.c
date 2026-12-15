@@ -88,6 +88,11 @@ extern float window_aspect(void) {
     return pixel_height > 0 ? (float)pixel_width / pixel_height : 1.0f;
 }
 
+extern void window_pixel_size(int *w, int *h) {
+    *w = pixel_width;
+    *h = pixel_height;
+}
+
 extern void timer_update(timer *timer) {
     timer->current_frame = GET_SECONDS;
     timer->delta_time = timer->current_frame - timer->last_frame;
