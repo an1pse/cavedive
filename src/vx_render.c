@@ -1,6 +1,13 @@
 #include <math.h>
 #include "gfx.h"
 
+// Warm light wavers as the sum of two sine waves. Speeds are in radians per second.
+#define FLICKER_SLOW_AMOUNT 0.025f
+#define FLICKER_SLOW_SPEED  10.3f
+#define FLICKER_FAST_AMOUNT 0.02f
+#define FLICKER_FAST_SPEED  23.7f
+#define FLICKER_FAST_PHASE  1.3f
+
 static const float crosshair[] = {
     0.03f, 0.0f,
    -0.03f, 0.0f,
@@ -79,9 +86,10 @@ static bool planes_bb_check(vec4s *planes, vx_bounding_box bb) {
     return true;
 }
 
-// Warm light wavers by a few percent. Game time, not wall clock, keeps captures repeatable.
+// Takes game time, not wall clock, so captures are repeatable.
 static float lamp_flicker(float t) {
-    return 1.0f + 0.025f * sinf(t * 10.3f) + 0.02f * sinf(t * 23.7f + 1.3f);
+    return 1.0f + FLICKER_SLOW_AMOUNT * sinf(t * FLICKER_SLOW_SPEED)
+                + FLICKER_FAST_AMOUNT * sinf(t * FLICKER_FAST_SPEED + FLICKER_FAST_PHASE);
 }
 
 extern void draw(shader_interface *shader_interface, float game_time) {
