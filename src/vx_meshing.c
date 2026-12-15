@@ -20,6 +20,13 @@ static const struct { int normal[3], right[3], up[3]; } cube_faces[6] = {
 // Two counter-clockwise triangles, as positions along (right, up).
 static const int face_corners[6][2] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { 1, 1 }, { -1, 1 }, { -1, -1 } };
 
+// The machine's screen and keys are only on its front, +Z; their other faces are plain chassis.
+static int face_tile(block_type b, int face) {
+    bool front = cube_faces[face].normal[2] > 0;
+    if ((b == MACHINE_SCREEN || b == MACHINE_KEYS) && !front) b = MACHINE_BODY;
+    return b - 1;
+}
+
 // Appends one face of a cube centred on chunk-local (x, y, z).
 static void emit_face(vx_chunk *chunk, int x, int y, int z, int face, float half, vec2s tile) {
     const int *n = cube_faces[face].normal, *r = cube_faces[face].right, *u = cube_faces[face].up;
@@ -53,11 +60,10 @@ extern void chunk_mesh(vx_chunk *chunk) {
                 // Lamps and caches are small cubes: no neighbour ever hides a face.
                 bool full = block_solid(b);
                 float half = full ? BLOCK_HALF : b == LAMP ? LAMP_HALF : CACHE_HALF;
-                vec2s tile = atlas_tile_origin(b - 1);
                 for (int f = 0; f < 6; ++f) {
                     const int *n = cube_faces[f].normal;
                     if (full && world_solid_at(ox + x + n[0], oy + y + n[1], oz + z + n[2])) continue;
-                    emit_face(chunk, x, y, z, f, half, tile);
+                    emit_face(chunk, x, y, z, f, half, atlas_tile_origin(face_tile(b, f)));
                 }
             }
         }

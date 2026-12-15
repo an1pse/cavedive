@@ -22,10 +22,17 @@ static void cross(const float a[3], const float b[3], float out[3]) {
     out[2] = a[0]*b[1] - a[1]*b[0];
 }
 
+// The block whose tile a face shows: the machine's screen and keys are only on its front (+Z).
+static block_type shown_on(block_type b, const float n[3]) {
+    if (b == MACHINE_SCREEN || b == MACHINE_KEYS) return n[2] == 1 ? b : MACHINE_BODY;
+    return b;
+}
+
 // One quad of a cube centred on (5, 5, 5): size, winding, and the tile shown whole, upright and unmirrored.
 static void check_face(const float *face, block_type b, float half) {
     const float *n = face + 3;
-    const float u0 = ((b - 1) % 8) / 8.0f, v0 = ((b - 1) / 8) / 8.0f;
+    const int tile = shown_on(b, n) - 1;
+    const float u0 = (tile % 8) / 8.0f, v0 = (tile / 8) / 8.0f;
     float umin = 1, umax = 0, vmin = 1, vmax = 0;
 
     CHECK_NEAR(dot(n, n), 1, 1e-6);
