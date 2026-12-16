@@ -13,22 +13,18 @@
 // Any change to this needs a new VERSION.
 #define MAGIC "CDSV"
 #define VERSION 2
+#define FIXED_BYTES 78 // everything before the first edit, their count included
+#define COUNT_BYTES 4
 #define EDIT_BYTES 5
 #define CACHE_BYTES 16
 
-_Static_assert(sizeof(game_state) == 48, "game_state changed: save and load the new field, and raise VERSION");
+_Static_assert(sizeof(game_state) == 48, "game_state changed: save and load the new field, and raise VERSION and FIXED_BYTES");
 
+// Bytes being written, in scratch memory. It has room for all of them from the start.
 typedef struct {
     uint8_t *items;
     size_t count;
-    size_t capacity;
 } byte_list;
-
-typedef struct {
-    int32_t *items;
-    size_t count;
-    size_t capacity;
-} index_list;
 
 // A parsed file. `edits` and `caches` point at the raw entries.
 typedef struct {
@@ -42,7 +38,7 @@ typedef struct {
 
 // --- Writing
 
-static void put_u8(byte_list *out, uint8_t v) { nob_da_append(out, v); }
+static void put_u8(byte_list *out, uint8_t v) { out->items[out->count++] = v; }
 static void put_u32(byte_list *out, uint32_t v) { for (int i = 0; i < 4; ++i) put_u8(out, (uint8_t)(v >> 8 * i)); }
 static void put_i32(byte_list *out, int32_t v) { put_u32(out, (uint32_t)v); }
 
@@ -64,20 +60,22 @@ static void index_to_cell(int32_t index, int cell[3]) {
 }
 
 // The world already holds the last write to each cell, so the log only has to say which cells changed.
+// That makes at most one entry per logged edit, and one cache entry per cache.
 static void put_edits(byte_list *out, byte_list *cache_blocks) {
-    index_list cells = {0};
-    for (size_t i = 0; i < world_edits.count; ++i) nob_da_append(&cells, world_edits.items[i].index);
-    if (cells.count) qsort(cells.items, cells.count, sizeof *cells.items, compare_indexes);
+    arena_mark mark = scratch_begin();
+    int32_t *cells = arena_alloc(&scratch, world_edits.count, sizeof *cells);
+    for (size_t i = 0; i < world_edits.count; ++i) cells[i] = world_edits.items[i].index;
+    qsort(cells, world_edits.count, sizeof *cells, compare_indexes);
     size_t n = 0;
-    for (size_t i = 0; i < cells.count; ++i)
-        if (!n || cells.items[i] != cells.items[n - 1]) cells.items[n++] = cells.items[i];
+    for (size_t i = 0; i < world_edits.count; ++i)
+        if (!n || cells[i] != cells[n - 1]) cells[n++] = cells[i];
 
     put_u32(out, (uint32_t)n);
     for (size_t i = 0; i < n; ++i) {
         int c[3];
-        index_to_cell(cells.items[i], c);
+        index_to_cell(cells[i], c);
         block_type b = world_get_block(c[0], c[1], c[2]);
-        put_i32(out, cells.items[i]);
+        put_i32(out, cells[i]);
         put_u8(out, b);
         for (size_t k = 0; b == CACHE && k < caches.count; ++k) {
             const mineral_cache *m = &caches.items[k];
@@ -86,7 +84,7 @@ static void put_edits(byte_list *out, byte_list *cache_blocks) {
             put_i32(cache_blocks, m->units);
         }
     }
-    free(cells.items);
+    scratch_end(mark);
 }
 
 static void put_game(byte_list *out, const game_state *g) {
@@ -113,11 +111,12 @@ static void put_save(byte_list *out, vec3s feet, float yaw, float pitch) {
     put_f32(out, yaw);
     put_f32(out, pitch);
 
-    byte_list cache_entries = {0};
+    arena_mark mark = scratch_begin();
+    byte_list cache_entries = { .items = arena_alloc(&scratch, caches.count, CACHE_BYTES) };
     put_edits(out, &cache_entries);
     put_u32(out, (uint32_t)caches.count);
     for (size_t i = 0; i < cache_entries.count; ++i) put_u8(out, cache_entries.items[i]);
-    free(cache_entries.items);
+    scratch_end(mark);
 }
 
 // --- Reading
@@ -234,7 +233,7 @@ static bool parse(const uint8_t *bytes, size_t size, save_data *s) {
     return r.ok && r.left == 0 && edits_and_caches_valid(s);
 }
 
-// The whole file in memory, or NULL. The caller frees it.
+// The whole file in scratch memory, or NULL. The caller takes a mark before and ends it when done with the bytes.
 static uint8_t *read_file(const char *path, size_t *size) {
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
@@ -242,12 +241,10 @@ static uint8_t *read_file(const char *path, size_t *size) {
     long end = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
     // A folder can be opened too, and then claims an enormous size.
     const long most = 1024 + (long)WORLD_BLOCKS * CHUNK_SIZE * WORLD_BLOCKS * (EDIT_BYTES + CACHE_BYTES);
-    if (end > 0 && end <= most && fseek(f, 0, SEEK_SET) == 0 && (bytes = malloc((size_t)end))) {
+    if (end > 0 && end <= most && fseek(f, 0, SEEK_SET) == 0) {
         *size = (size_t)end;
-        if (fread(bytes, 1, *size, f) != *size) {
-            free(bytes);
-            bytes = NULL;
-        }
+        bytes = arena_alloc(&scratch, *size, 1);
+        if (fread(bytes, 1, *size, f) != *size) bytes = NULL;
     }
     fclose(f);
     return bytes;
@@ -274,15 +271,17 @@ static void apply(const save_data *s) {
 }
 
 extern bool save_valid(const char *path) {
+    arena_mark mark = scratch_begin();
     size_t size;
     uint8_t *bytes = read_file(path, &size);
     save_data s;
     bool ok = bytes && parse(bytes, size, &s);
-    free(bytes);
+    scratch_end(mark);
     return ok;
 }
 
 extern bool save_read(const char *path, vec3s *feet, float *yaw, float *pitch) {
+    arena_mark mark = scratch_begin();
     size_t size;
     uint8_t *bytes = read_file(path, &size);
     save_data s;
@@ -293,7 +292,7 @@ extern bool save_read(const char *path, vec3s *feet, float *yaw, float *pitch) {
         *yaw   = s.yaw;
         *pitch = s.pitch;
     }
-    free(bytes);
+    scratch_end(mark);
     return ok;
 }
 
@@ -327,11 +326,8 @@ static bool write_file(const char *path, const byte_list *bytes) {
 // On Windows, rename() refuses to replace a file: a port needs MoveFileEx here.
 static bool replace_file(const char *path, const byte_list *bytes) {
     size_t n = strlen(path) + sizeof ".tmp";
-    char *tmp = malloc(n);
-    if (!tmp) {
-        perror(path);
-        return false;
-    }
+    arena_mark mark = scratch_begin();
+    char *tmp = arena_alloc(&scratch, n, 1);
     snprintf(tmp, n, "%s.tmp", path);
     bool ok = write_file(tmp, bytes);
     if (ok && rename(tmp, path) != 0) {
@@ -339,18 +335,20 @@ static bool replace_file(const char *path, const byte_list *bytes) {
         remove(tmp);
         ok = false;
     }
-    free(tmp);
+    scratch_end(mark);
     return ok;
 }
 
 extern bool save_write(const char *path, vec3s feet, float yaw, float pitch) {
-    byte_list bytes = {0};
+    arena_mark mark = scratch_begin();
+    size_t most = FIXED_BYTES + world_edits.count * EDIT_BYTES + COUNT_BYTES + caches.count * CACHE_BYTES;
+    byte_list bytes = { .items = arena_alloc(&scratch, most, 1) };
     put_save(&bytes, feet, yaw, pitch);
     // Never replace a good save with one that couldn't be loaded.
     save_data s;
     bool ok = parse(bytes.items, bytes.count, &s);
     if (ok) ok = replace_file(path, &bytes);
     else fprintf(stderr, "%s: the game's state isn't valid, so it wasn't saved\n", path);
-    free(bytes.items);
+    scratch_end(mark);
     return ok;
 }

@@ -261,6 +261,14 @@ static void check_local_equals_rebuild(void) {
     for (int ch = 0; ch < LIGHT_CHANNELS; ++ch) CHECK(changed[ch] > 1000); // the series exercised every channel
 }
 
+// The world and its light are allocated once, however many games are started.
+static void check_memory(void) {
+    size_t before = arena_used(&permanent);
+    CHECK(before >= GRID_AREA * sizeof(vx_chunk) + 3 * (size_t)WORLD_BLOCKS * CHUNK_SIZE * WORLD_BLOCKS);
+    for (int i = 0; i < 3; ++i) { world_generate(WORLD_SEED + i); light_init(); light_rebuild_all(); }
+    CHECK_INT(arena_used(&permanent), before);
+}
+
 int main(void) {
     world_fill(STONE);
     wrld.has_machine = false;
@@ -275,5 +283,6 @@ int main(void) {
     check_borders();
     check_init_again();
     check_local_equals_rebuild();
+    check_memory();
     PROBE_END();
 }

@@ -1,4 +1,3 @@
-#include <stdlib.h>
 #include "gfx.h"
 
 #define LEVEL_TO_BYTE 17 // 15 * 17 = 255
@@ -10,7 +9,8 @@ static void upload_box(const int lo[3], const int hi[3]) {
     int size[3];
     for (int i = 0; i < 3; ++i) size[i] = hi[i] - lo[i] + 1;
 
-    uint8_t *texels = malloc((size_t)size[0] * size[1] * size[2] * 2), *t = texels;
+    arena_mark mark = scratch_begin();
+    uint8_t *texels = arena_alloc(&scratch, (size_t)size[0] * size[1] * size[2], 2), *t = texels;
     for (int z = lo[2]; z <= hi[2]; ++z)
         for (int y = lo[1]; y <= hi[1]; ++y)
             for (int x = lo[0]; x <= hi[0]; ++x) {
@@ -26,7 +26,7 @@ static void upload_box(const int lo[3], const int hi[3]) {
     glTexSubImage3D(GL_TEXTURE_3D, 0, lo[0], lo[1], lo[2], size[0], size[1], size[2],
             GL_RG, GL_UNSIGNED_BYTE, texels);
     glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
-    free(texels);
+    scratch_end(mark);
 }
 
 extern void light_texture_init(void) {

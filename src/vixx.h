@@ -4,6 +4,9 @@
 #include <math.h>
 #include <stdint.h>
 #include "winrend.h"
+#include "mem.h"
+// nob checks realloc only with assert, which the default build turns off.
+#define NOB_REALLOC mem_realloc
 #include "nob.h"
 
 #define CHUNK_SIZE 64

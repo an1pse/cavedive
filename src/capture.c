@@ -28,17 +28,18 @@ static void write_screenshot(const char *path) {
     GLint vp[4];
     glGetIntegerv(GL_VIEWPORT, vp);
     int w = vp[2], h = vp[3];
-    unsigned char *pixels = malloc((size_t)w * h * 3);
+    arena_mark mark = scratch_begin();
+    unsigned char *pixels = arena_alloc(&scratch, (size_t)w * h, 3);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, pixels);
 
     FILE *f = fopen(path, "wb");
-    if (!f) { perror(path); free(pixels); return; }
+    if (!f) { perror(path); scratch_end(mark); return; }
     fprintf(f, "P6\n%d %d\n255\n", w, h);
     for (int y = h - 1; y >= 0; --y)
         fwrite(pixels + (size_t)y * w * 3, 1, (size_t)w * 3, f);
     fclose(f);
-    free(pixels);
+    scratch_end(mark);
 }
 
 // Sets up the state that a capture asks for. A value that makes no sense is reported, and returns false.

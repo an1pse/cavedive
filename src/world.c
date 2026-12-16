@@ -1,5 +1,4 @@
 #include <math.h>
-#include <stdlib.h>
 #include <string.h>
 #include "vixx.h"
 
@@ -8,7 +7,7 @@ world_edit_list world_edits;
 
 // Allocates the chunks on first use and sets their positions and bounding boxes.
 extern void world_init_chunks(void) {
-    if (!wrld.chunks) wrld.chunks = calloc(GRID_AREA, sizeof(vx_chunk));
+    if (!wrld.chunks) wrld.chunks = arena_alloc_zeroed(&permanent, GRID_AREA, sizeof(vx_chunk));
 
     for (int cz = 0; cz < WORLD_SIZE; ++cz) {
         for (int cx = 0; cx < WORLD_SIZE; ++cx) {

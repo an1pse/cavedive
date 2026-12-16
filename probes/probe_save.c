@@ -168,6 +168,12 @@ static bool state_is_valid(vec3s feet, float yaw, float pitch) {
     return ok;
 }
 
+// Saving and loading, whether they work or fail, give back all the scratch memory they took.
+static void check_scratch_empty(void) {
+    CHECK_INT(arena_used(&scratch), 0);
+    CHECK(arena_reserved(&scratch) <= SCRATCH_KEEP);
+}
+
 // --- Tests
 
 static void test_edit_log(void) {
@@ -223,6 +229,7 @@ static void test_round_trip(void) {
     write_image(path, NULL, 0); CHECK(refused());
     remove(path); CHECK(refused());
     CHECK_INT(game.credits, 999); CHECK(world_get_block(256, 46, 256) == LAMP);
+    check_scratch_empty();
 }
 
 // A file that an earlier build wrote. Never write it again: if this fails, players' saves are broken.
@@ -314,9 +321,10 @@ static void test_play_on(void) {
     CHECK_INT((int)caches.count, 1); CHECK(world_get_block(64, 10, 63) == AIR);
 }
 
+// More bytes than one ordinary scratch block holds.
 static void test_large_save(void) {
     fresh_game();
-    for (int z = 100; z < 160; ++z) for (int y = 10; y < 50; ++y) for (int x = 40; x < 100; ++x) world_set_block(x, y, z, AIR);
+    for (int z = 100; z < 190; ++z) for (int y = 10; y < 50; ++y) for (int x = 40; x < 100; ++x) world_set_block(x, y, z, AIR);
     light_rebuild_all();
     snapshot saved = full_snapshot();
     vec3s f; float y, p;
@@ -324,7 +332,8 @@ static void test_large_save(void) {
     CHECK(save_read(path, &f, &y, &p));
     snapshot loaded = full_snapshot();
     CHECK(loaded.blocks == saved.blocks && loaded.light == saved.light);
-    CHECK_INT((int)world_edits.count, 60 * 40 * 60);
+    CHECK_INT((int)world_edits.count, 90 * 40 * 60);
+    check_scratch_empty();
 }
 
 // One rule at a time: a single field set to a value that breaks it, or sits just inside it.
@@ -458,6 +467,7 @@ static void test_damage(bool load_all) {
         CHECK(ok);
     }
     printf("damage: %zu cut short, %zu refused, %zu still valid\n", good.size, n_refused, n_passed);
+    check_scratch_empty();
 }
 
 // Whatever stops a save, the one already there stays, and no temporary file does.
@@ -516,6 +526,7 @@ static void test_write_failures(void) {
     CHECK(save_read(path, &f, &y, &p)); CHECK_INT(game.credits, 321);
     CHECK(exists(tmp_path));
     CHECK(save_write(path, feet, -90, 5)); CHECK_KEPT();
+    check_scratch_empty();
 }
 
 int main(int argc, char **argv) {

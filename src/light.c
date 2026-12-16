@@ -1,5 +1,4 @@
 #include <math.h>
-#include <stdlib.h>
 #include <string.h>
 #include "vixx.h"
 
@@ -141,7 +140,7 @@ static void relight(light_channel ch, const light_box *b) {
 extern void light_init(void) {
     for (int ch = 0; ch < LIGHT_CHANNELS; ++ch) {
         if (grids[ch]) memset(grids[ch], 0, LIGHT_VOLUME);
-        else grids[ch] = calloc(LIGHT_VOLUME, 1);
+        else grids[ch] = arena_alloc_zeroed(&permanent, LIGHT_VOLUME, 1);
     }
     player_light.level = 0;
     light_box all = whole_world();
