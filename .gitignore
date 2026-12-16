@@ -1,6 +1,7 @@
 build/
-tests/
 nob
 nob.c
 nob.old
 .DS_Store
+vendored/SDL/VisualC/tests/
+vendored/SDL/VisualC-GDK/tests/
