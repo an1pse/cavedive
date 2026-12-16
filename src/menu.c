@@ -4,13 +4,11 @@
 
 #define MINERAL_NAME "RED" // placeholder; in capitals, like every line
 
-enum { SELL, TOOL, LAMP_TIER, PACK, BUY_LAMP, STAKE, CLOSE, MACHINE_ITEMS };
+enum { SELL, TOOL, LANTERN, PACK, BUY_LAMP, STAKE, CLOSE, MACHINE_ITEMS };
 enum { RESUME, SAVE_QUIT, NEW_GAME, PAUSE_ITEMS };
 
 static const char *const TOOL_NAME[] = { "SHOVEL", "DRILL", "HEAVY DRILL" };
-static const char *const LAMP_NAME[] = { "DIM", "BASIC", "GOOD", "BRIGHT" };
 _Static_assert(sizeof TOOL_NAME / sizeof *TOOL_NAME == TOOL_TIERS, "one name per tool tier");
-_Static_assert(sizeof LAMP_NAME / sizeof *LAMP_NAME == LAMP_TIERS, "one name per lamp tier");
 
 static const char RULE[] = "-----------------------------------------------";
 static const char DOTS[] = "...............................................";
@@ -31,9 +29,7 @@ static menu_action machine_activate(int item, game_state *g) {
     switch (item) {
     case SELL:     econ_sell(g); break;
     case TOOL:     econ_buy_tool(g); break;
-    case LAMP_TIER:
-        if (econ_buy_lamp_tier(g)) g->fuel = game_fuel_max(g); // fuel refills at the machine
-        break;
+    case LANTERN:  econ_buy_lantern(g); break;
     case PACK:     econ_buy_pack(g); break;
     case BUY_LAMP: econ_buy_lamp(g); break;
     case STAKE:    econ_buy_stake(g); break;
@@ -89,7 +85,7 @@ static void priced_line(char out[MENU_COLS], const char *label, int cost) {
 // In credits, for %g, which writes 5, 5.2 or 25.
 static double shown_rate(const game_state *g) { return econ_rate_hundredths(g->stake) / 100.0; }
 
-// An upgrade's line names the tier on sale, or the one owned once it is maxed.
+// The line of a tool or pack names the tier on sale, or the one owned once it is maxed.
 static void machine_item_line(char out[MENU_COLS], int item, const game_state *g) {
     char label[MENU_COLS];
     int cost;
@@ -102,10 +98,9 @@ static void machine_item_line(char out[MENU_COLS], int item, const game_state *g
         cost = econ_next_cost(ECON_TOOL, g);
         priced_line(out, TOOL_NAME[g->tool_tier + (cost >= 0)], cost);
         break;
-    case LAMP_TIER:
-        cost = econ_next_cost(ECON_LAMP_TIER, g);
-        snprintf(label, sizeof label, "YOUR LAMP: %s", LAMP_NAME[g->lamp_tier + (cost >= 0)]);
-        priced_line(out, label, cost);
+    case LANTERN:
+        if (g->has_lantern) snprintf(out, MENU_COLS, "LANTERN: OWNED");
+        else priced_line(out, "LANTERN", econ_next_cost(ECON_LANTERN, g));
         break;
     case PACK: {
         cost = econ_next_cost(ECON_PACK, g);

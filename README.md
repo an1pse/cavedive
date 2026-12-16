@@ -1,5 +1,5 @@
 # cavedive
-A first-person mining game in a dark voxel cave, written in C and OpenGL. Dig up agate, sell it to the machine, and spend the credits on better gear or on a stake in the machine itself, until you own it. Your lamp burns fuel, so get back to the light before it runs out.
+A first-person mining game in a dark voxel cave, written in C and OpenGL. Dig up agate, sell it to the machine, and spend the credits on better gear or on a stake in the machine itself, until you own it. You see only by the light you bring, so don't get caught in the dark without any.
 
 <div align="center">
     <img src="assets/cdgif.gif" />
@@ -34,15 +34,15 @@ The build defaults to RelWithDebInfo. Run the app with `open build/cavedive.app`
 
 - Mouse Movement: Look Around.
 - Hold Left Click: Dig the block under the crosshair (reach: 6 blocks). A ring around the crosshair fills as you dig. Letting go or looking away starts over. If the crosshair turns red, you need a better tool, your pack is full, or the block can't be dug at all. The shovel digs soft rock only; the machine sells drills. Agate needs the same tool as the rock around it, and its rim shows which rock that is.
-- Right Click: Place a lamp against the face under the crosshair, if you have any. Dig a lamp to pick it up again.
+- Right Click: Place a lamp against the face under the crosshair, if you have any. Dig a lamp to pick it up again. You hold either a lamp or your tool, and with a lamp in hand you can dig nothing but placed lamps. You start with one lamp, in hand; placing your last one puts the tool in your hand.
 - E: Use the machine, when you look at it from within reach. E or Escape closes its screen.
 - Escape: Pause (resume, save and quit, new game). The game also pauses when you switch to another window.
 
-In the machine's screen and the pause screen, W/S or the arrow keys move and Enter or Space selects. At the machine you sell what you carry, buy better gear and lamps to place, and buy a stake in the machine, which raises the price it pays. Using it also refills your lamp. Own all of it and the machine is yours.
+In the machine's screen and the pause screen, W/S or the arrow keys move and Enter or Space selects. At the machine you sell what you carry, buy better gear, a lantern and lamps to place, and buy a stake in the machine, which raises the price it pays. Using it also refills your lantern. Own all of it and the machine is yours.
 
 The window is resizable; use the green button or Ctrl+Cmd+F for fullscreen. The title bar shows the frame rate.
 
-The bottom left of the screen shows your lamp's fuel and how much you carry.
+The bottom left of the screen shows your lantern's fuel and how much you carry.
 
 ### Saving
 - The game saves when you close the machine's screen and when you quit, whether with "Save and quit", the window's close button or Cmd+Q. The next launch continues from there.
@@ -51,9 +51,10 @@ The bottom left of the screen shows your lamp's fuel and how much you carry.
 - If a save can't be read, the game renames it to `save.bad` (then `save.bad.2` and so on) in the same folder and starts a new game.
 
 ### Staying out of the dark
-- Your lamp burns fuel, two minutes' worth at first. Close to the machine, or well inside the light of a lamp you placed, it burns none. Using the machine refills it.
-- Without fuel your lamp goes out and the DARK meter starts to drain. As it falls, the view turns grey, cold and dark from the edges inward. It lasts 30 seconds, and refills in the light of the machine or a placed lamp.
-- When the meter is empty, you lose: you wake up at the machine with a full lamp, and the machine keeps a quarter of your credits. Your stake, gear and lamps are safe.
+- A lamp in your hand lights your way and burns no fuel, but you can't dig with it. Put it down and dig in its light.
+- The lantern, sold by the machine, is worn: it shines brighter, whatever you hold. It burns fuel, five minutes' worth. Close to the machine, or well inside the light of a lamp you placed, it burns none. Using the machine refills it.
+- Away from those lights, with the tool in hand and no burning lantern, the DARK meter drains. As it falls, the view turns grey, cold and dark from the edges inward. It lasts 30 seconds, and refills in the light of the machine or a placed lamp.
+- When the meter is empty, you lose: you wake up at the machine with your lantern full, if you have one, and the machine keeps a quarter of your credits. Your stake, gear and lamps are safe.
 - What you carried stays in a cache where you fell. Dig the cache to get it back.
 
 ### Debugging

@@ -268,7 +268,7 @@ static void check_crosshair(game_state g, voxel_hit h, crosshair_kind want) {
 
 static void test_crosshair(void) {
     const voxel_hit rock = hit_at(70, 60, 10, 0, 1, 0), deep = hit_at(70, 30, 10, 0, 1, 0);
-    game_state g; game_new(&g);
+    game_state g; game_new(&g); game_select(&g, HELD_TOOL);
     check_crosshair(g, (voxel_hit){0}, CROSSHAIR_IDLE);
 
     world_set_block(70, 60, 10, SOFT); check_crosshair(g, rock, CROSSHAIR_DIGGING);
@@ -298,6 +298,100 @@ static void test_crosshair(void) {
     }
 }
 
+// A lamp in hand digs only placed lamps, whatever the tool, and the crosshair never turns red.
+static void test_lamp_in_hand(void) {
+    const voxel_hit h = hit_at(60, 60, 10, 0, 1, 0);
+    for (int tool = 0; tool < TOOL_TIERS; ++tool)
+        for (block_type b = SOFT; b < BLOCK_COUNT; ++b) {
+            game_state g; game_new(&g); g.tool_tier = tool;
+            world_set_block(60, 60, 10, b);
+            check_crosshair(g, h, b == LAMP ? CROSSHAIR_DIGGING : CROSSHAIR_IDLE);
+            if (b == LAMP) continue;
+            dig_state d = {0};
+            for (int i = 0; i < 40; ++i) CHECK(dig_step(&d, &g, &h, true, 0.1f) == DIG_NONE);
+            CHECK_NEAR(d.progress, 0, 0); CHECK(!d.active);
+            CHECK_INT(world_get_block(60, 60, 10), b);
+        }
+
+    // Picking one up adds it to the stock and keeps the lamp in hand, with a full pack too.
+    game_state g; game_new(&g); g.carried = game_capacity(&g);
+    world_set_block(60, 60, 10, LAMP); light_block_changed(60, 60, 10);
+    dig_state d = {0};
+    CHECK(steps_to_break(&d, &g, &h, 3) > 0);
+    CHECK_INT(g.lamps, 2); CHECK(g.held == HELD_LAMP); CHECK(world_get_block(60, 60, 10) == AIR);
+}
+
+static void test_last_lamp(void) {
+    const voxel_hit floor = hit_at(61, 29, 10, 0, 1, 0), lamp = hit_at(61, 30, 10, 0, 1, 0);
+    world_set_block(61, 30, 10, AIR);
+    for (int lantern = 0; lantern < 2; ++lantern) {
+        game_state g; game_new(&g);
+        g.has_lantern = lantern; g.fuel = game_fuel_max(&g);
+        CHECK(place_lamp(&g, &floor)); CHECK_INT(g.lamps, 0); CHECK(g.held == HELD_TOOL);
+        CHECK_INT(game_light_level(&g), lantern ? 15 : 0); CHECK(game_valid(&g));
+        // Picking it up keeps the tool in hand.
+        dig_state d = {0};
+        CHECK(steps_to_break(&d, &g, &lamp, 3) > 0);
+        CHECK_INT(g.lamps, 1); CHECK(g.held == HELD_TOOL); CHECK(game_valid(&g));
+    }
+
+    // With more in stock the lamp stays in hand, and so it does if the last one can't be placed.
+    game_state g; game_new(&g); g.lamps = 2;
+    CHECK(place_lamp(&g, &floor)); CHECK_INT(g.lamps, 1); CHECK(g.held == HELD_LAMP);
+    CHECK(!place_lamp(&g, &floor)); CHECK_INT(g.lamps, 1); CHECK(g.held == HELD_LAMP);
+}
+
+static void test_switch_while_digging(void) {
+    game_state g; game_new(&g); game_select(&g, HELD_TOOL);
+    world_set_block(62, 60, 10, SOFT); voxel_hit h = hit_at(62, 60, 10, 0, 1, 0); dig_state d = {0};
+    for (int i = 0; i < 5; ++i) dig_step(&d, &g, &h, true, 0.1f);
+    CHECK_NEAR(d.progress, 0.5f, 1e-4);
+    game_select(&g, HELD_LAMP); CHECK(dig_step(&d, &g, &h, true, 0.1f) == DIG_NONE); CHECK_NEAR(d.progress, 0, 1e-6);
+    game_select(&g, HELD_TOOL);
+    for (int i = 0; i < 8; ++i) CHECK(dig_step(&d, &g, &h, true, 0.1f) == DIG_PROGRESS);
+    CHECK(world_get_block(62, 60, 10) == SOFT);
+}
+
+// Whatever order the rules are applied in, the state stays one that can be saved.
+static void test_play_stays_valid(void) {
+    const voxel_hit floor = hit_at(64, 29, 10, 0, 1, 0), lamp = hit_at(64, 30, 10, 0, 1, 0);
+    world_set_block(64, 30, 10, AIR);
+    game_state g; game_new(&g);
+    menu_state m = {0};
+    uint32_t random = 1;
+    int losses = 0, lifelines = 0, lanterns = 0, emptied = 0, out_of_fuel = 0;
+    for (int i = 0; i < 20000; ++i) {
+        random = random * 1664525u + 1013904223u;
+        int n = random >> 20;
+        switch ((random >> 16) % 14) {
+        case 0: game_toggle_held(&g); break;
+        case 1: game_select(&g, n % 2 ? HELD_LAMP : HELD_TOOL); break;
+        case 2: if (place_lamp(&g, &floor)) emptied += !g.lamps; break;
+        case 3: { dig_state d = {0}; steps_to_break(&d, &g, &lamp, 3); break; }
+        case 4: if (g.carried < game_capacity(&g)) g.carried += 1; break;
+        case 5: econ_sell(&g); break;
+        case 6: econ_buy_lamp(&g); break;
+        case 7: if (n % 8 == 0) lanterns += econ_buy_lantern(&g); break;
+        case 8: if (n % 8 == 0) { econ_buy_tool(&g); econ_buy_pack(&g); } break;
+        case 9: if (n % 4 == 0) econ_buy_stake(&g); break;
+        case 10: if (n % 8 == 0) menu_open(&m, MENU_MACHINE, &g); break;
+        case 11: lifelines += game_lifeline(&g); break;
+        case 12: case 13:
+            for (int s = n % 400; s > 0 && !survival_lost(&g); --s) {
+                bool lit = g.fuel > 0;
+                survival_step(&g, n % 5 == 0, 0.1f);
+                out_of_fuel += lit && g.fuel <= 0;
+                CHECK(game_valid(&g));
+            }
+            if (survival_lost(&g)) { game_apply_loss(&g); ++losses; }
+            break;
+        }
+        if (i % 2500 == 2499) g.credits += 1500; // a good vein
+        if (!game_valid(&g)) { printf("invalid after step %d\n", i); CHECK(false); return; }
+    }
+    CHECK(losses > 0); CHECK(lifelines > 0); CHECK_INT(lanterns, 1); CHECK(emptied > 0); CHECK(out_of_fuel > 0);
+}
+
 static void test_debug_flag(void) {
     unsetenv("CAVEDIVE_DEBUG"); player_toggle_flying(); CHECK(!player.flying);
     setenv("CAVEDIVE_DEBUG", "0", 1); player_toggle_flying(); CHECK(!player.flying);
@@ -307,7 +401,7 @@ static void test_debug_flag(void) {
 
 int main(void) {
     game_state g;
-    world_fill(STONE); light_init(); game_new(&g);
+    world_fill(STONE); light_init(); game_new(&g); game_select(&g, HELD_TOOL);
     player_spawn((vec3s){ 400, 30, 400 });
     test_rock(&g);
     test_agate(&g);
@@ -316,6 +410,10 @@ int main(void) {
     test_caches(&g);
     test_spawn_floor();
     test_crosshair();
+    test_lamp_in_hand();
+    test_last_lamp();
+    test_switch_while_digging();
+    test_play_stays_valid();
     test_debug_flag();
     PROBE_END();
 }

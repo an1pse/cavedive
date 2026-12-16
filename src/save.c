@@ -7,16 +7,16 @@
 #endif
 #include "vixx.h"
 
-// The file, little-endian: magic, u32 version, u32 seed, the fields of game_state in order (i32, f32, u8 for bool),
+// The file, little-endian: magic, u32 version, u32 seed, the fields of game_state in order (i32, enums too; f32; u8 for bool),
 // feet (3 f32), yaw, pitch, u32 count and the edits (i32 index, u8 type), u32 count and the caches (i32 x, y, z, units).
 // Edits are in ascending order of index, one per cell. Caches follow the order of their CACHE blocks' edits.
 // Any change to this needs a new VERSION.
 #define MAGIC "CDSV"
-#define VERSION 1
+#define VERSION 2
 #define EDIT_BYTES 5
 #define CACHE_BYTES 16
 
-_Static_assert(sizeof(game_state) == 44, "game_state changed: save and load the new field, and raise VERSION");
+_Static_assert(sizeof(game_state) == 48, "game_state changed: save and load the new field, and raise VERSION");
 
 typedef struct {
     uint8_t *items;
@@ -93,9 +93,10 @@ static void put_game(byte_list *out, const game_state *g) {
     put_i32(out, g->credits);
     put_i32(out, g->stake);
     put_i32(out, g->tool_tier);
-    put_i32(out, g->lamp_tier);
+    put_u8(out, g->has_lantern);
     put_i32(out, g->pack_tier);
     put_i32(out, g->lamps);
+    put_i32(out, g->held);
     put_i32(out, g->carried);
     put_f32(out, g->fuel);
     put_f32(out, g->dark);
@@ -160,16 +161,18 @@ static bool take_game(reader *r, game_state *g) {
     g->credits   = take_i32(r);
     g->stake     = take_i32(r);
     g->tool_tier = take_i32(r);
-    g->lamp_tier = take_i32(r);
+    uint8_t lantern = *take(r, 1);
+    g->has_lantern = lantern;
     g->pack_tier = take_i32(r);
     g->lamps     = take_i32(r);
+    g->held      = (held_item)take_i32(r);
     g->carried   = take_i32(r);
     g->fuel      = take_f32(r);
     g->dark      = take_f32(r);
     uint8_t owned = *take(r, 1);
     g->machine_owned = owned;
     g->game_time = take_f32(r);
-    return owned <= 1 && game_valid(g);
+    return lantern <= 1 && owned <= 1 && game_valid(g);
 }
 
 // A count, then that many entries. Dividing keeps a huge count from overflowing.

@@ -78,10 +78,10 @@ static ivec3s block_at(vec3s p) {
     return (ivec3s){ (int)floorf(p.x + 0.5f), (int)floorf(p.y + 0.5f), (int)floorf(p.z + 0.5f) };
 }
 
-// The carried lamp shines from the block the eye is in, while there is fuel.
+// The player's own light shines from the block the eye is in.
 static void carry_lamp(void) {
     ivec3s eye = block_at(camera.position);
-    light_set_player(eye.x, eye.y, eye.z, game.fuel > 0 ? game_lamp_level(&game) : 0);
+    light_set_player(eye.x, eye.y, eye.z, game_light_level(&game));
 }
 
 // Puts the player at the spawn point, facing the machine, with a floor to stand on.

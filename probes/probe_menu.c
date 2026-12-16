@@ -6,7 +6,8 @@
 
 static void test_machine_and_pause(void) {
     game_state g; game_new(&g); menu_state m = {0};
-    g.fuel = 3; menu_open(&m, MENU_MACHINE, &g); CHECK_NEAR(g.fuel, game_fuel_max(&g), 1e-4);
+    menu_open(&m, MENU_MACHINE, &g); CHECK_NEAR(g.fuel, 0, 0); // no lantern to fill
+    g.has_lantern = true; g.fuel = 3; menu_open(&m, MENU_MACHINE, &g); CHECK_NEAR(g.fuel, 300, 1e-4);
     char L[MAX_LINES][MENU_COLS]; int hl; int n = menu_lines(&m, &g, L, MAX_LINES, &hl);
     CHECK(n >= 9); CHECK(strstr(L[0], "ASSAY") != NULL); CHECK(strstr(L[hl], "SELL") != NULL);
     g.carried = 4; CHECK(menu_key(&m, &g, SDL_SCANCODE_RETURN) == ACT_NONE); CHECK_INT(g.credits, 20);
@@ -30,21 +31,22 @@ static void test_machine_and_pause(void) {
 
 // Each purchase through the keys: refused one credit short, then bought for exactly its price.
 static void test_purchases(void) {
-    static const int price[] = { 0, 400, 250, 200, 40, 50 };
+    static const int price[] = { 0, 400, 1000, 200, 40, 50 };
     for (int item = 1; item <= 5; ++item) {
         game_state g; game_new(&g); menu_state m = {0};
         menu_open(&m, MENU_MACHINE, &g);
         for (int i = 0; i < item; ++i) CHECK(menu_key(&m, &g, i % 2 ? SDL_SCANCODE_S : SDL_SCANCODE_DOWN) == ACT_NONE);
         CHECK_INT(m.selected, item);
-        int *bought = item == 1 ? &g.tool_tier : item == 2 ? &g.lamp_tier : item == 3 ? &g.pack_tier
-                    : item == 4 ? &g.lamps : &g.stake;
-        g.fuel = 3;
+        g.lamps = 0; g.held = HELD_TOOL;
         g.credits = price[item] - 1; CHECK(menu_key(&m, &g, SDL_SCANCODE_SPACE) == ACT_NONE);
-        CHECK_INT(*bought, 0); CHECK_INT(g.credits, price[item] - 1); CHECK_NEAR(g.fuel, 3, 1e-6);
+        CHECK_INT(g.tool_tier + g.has_lantern + g.pack_tier + g.lamps + g.stake, 0);
+        CHECK_INT(g.credits, price[item] - 1); CHECK_NEAR(g.fuel, 0, 0);
         g.credits = price[item]; CHECK(menu_key(&m, &g, SDL_SCANCODE_SPACE) == ACT_NONE);
-        CHECK_INT(*bought, 1); CHECK_INT(g.credits, 0);
-        CHECK_INT(g.tool_tier + g.lamp_tier + g.pack_tier + g.lamps + g.stake, 1);
-        CHECK_NEAR(g.fuel, item == 2 ? 180 : 3, 1e-4); // a new lamp comes full
+        CHECK_INT(item == 1 ? g.tool_tier : item == 2 ? g.has_lantern : item == 3 ? g.pack_tier
+                : item == 4 ? g.lamps : g.stake, 1);
+        CHECK_INT(g.credits, 0);
+        CHECK_INT(g.tool_tier + g.has_lantern + g.pack_tier + g.lamps + g.stake, 1);
+        CHECK_NEAR(g.fuel, item == 2 ? 300 : 0, 1e-4); // the lantern comes full
     }
 }
 
@@ -91,17 +93,17 @@ static void check_lines(const menu_state *m, const game_state *g) {
         for (const char *c = L[i]; *c; ++c) CHECK(*c >= ' ' && *c <= '_');
     }
     if (m->open != MENU_MACHINE) return;
-    CHECK(ends_with(L[hl], m->selected == 0 ? "CR" : m->selected == 6 ? "CLOSE"
+    CHECK(ends_with(L[hl], m->selected == 2 && g->has_lantern ? "LANTERN: OWNED" : m->selected == 0 ? "CR" : m->selected == 6 ? "CLOSE"
                   : econ_next_cost(m->selected - 1, g) < 0 ? " MAXED" : "CR"));
 }
 
 // Upgrades show the tier on sale, then the last one once maxed.
-static void check_upgrade_lines(const game_state *g, const char *tool, const char *lamp, const char *pack) {
+static void check_upgrade_lines(const game_state *g, const char *tool, const char *lantern, const char *pack) {
     menu_state m = { .open = MENU_MACHINE };
     char L[MAX_LINES][MENU_COLS]; int hl;
     menu_lines(&m, g, L, MAX_LINES, &hl);
     CHECK(strncmp(L[hl + 1], tool, strlen(tool)) == 0);
-    CHECK(strncmp(L[hl + 2], lamp, strlen(lamp)) == 0);
+    CHECK(strncmp(L[hl + 2], lantern, strlen(lantern)) == 0);
     CHECK(strncmp(L[hl + 3], pack, strlen(pack)) == 0);
 }
 
@@ -119,20 +121,20 @@ static void test_lines(void) {
     g.stake = 0;
     CHECK(has_line(&m, &g, "SELL 9 RED @ 5CR = 45CR")); CHECK(has_line(&m, &g, "CREDITS 312   RATE 5CR"));
 
-    check_upgrade_lines(&g, "DRILL .", "YOUR LAMP: BASIC .", "PACK: CARRY 20 .");
+    check_upgrade_lines(&g, "DRILL .", "LANTERN .", "PACK: CARRY 20 .");
 
     static const int credits[] = { 0, 9999999 }, carried[] = { 0, 60 }, stake[] = { 0, 99, 100 }, lamps[] = { 0, 249999 };
     for (int i = 0; i < 2 * 2 * 3 * 2 * 4; ++i) {
         int tier = i / 24;
         g.credits = credits[i % 2]; g.carried = carried[i / 2 % 2]; g.stake = stake[i / 4 % 3]; g.lamps = lamps[i / 12 % 2];
         g.machine_owned = g.stake == 100;
-        g.tool_tier = tier < 2 ? tier : 2; g.lamp_tier = g.pack_tier = tier;
+        g.tool_tier = tier < 2 ? tier : 2; g.pack_tier = tier; g.has_lantern = tier == 3;
         for (m.selected = 0; m.selected < 7; ++m.selected) check_lines(&m, &g);
     }
     // The last state was the longest: everything maxed.
     CHECK(has_line(&m, &g, "SELL 60 RED @ 25CR = 1500CR"));
     CHECK(has_line(&m, &g, "CREDITS 9999999   RATE 25CR"));
-    check_upgrade_lines(&g, "HEAVY DRILL .", "YOUR LAMP: BRIGHT .", "PACK: CARRY 60 .");
+    check_upgrade_lines(&g, "HEAVY DRILL .", "LANTERN: OWNED", "PACK: CARRY 60 .");
 
     menu_open(&m, MENU_PAUSE, &g);
     for (m.selected = 0; m.selected < 3; ++m.selected) check_lines(&m, &g);

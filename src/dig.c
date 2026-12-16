@@ -36,6 +36,7 @@ extern float dig_hardness(int x, int y, int z) {
 static bool can_dig(const game_state *g, int x, int y, int z) {
     if (dig_hardness(x, y, z) < 0 || g->tool_tier < dig_required_tier(x, y, z)) return false;
     block_type b = world_get_block(x, y, z);
+    if (g->held == HELD_LAMP && b != LAMP) return false; // a lamp in hand only picks up lamps
     return (!block_is_agate(b) && b != CACHE) || g->carried < game_capacity(g);
 }
 
@@ -73,7 +74,8 @@ extern dig_result dig_step(dig_state *d, game_state *g, const voxel_hit *hit, bo
 
 extern crosshair_kind dig_crosshair(const game_state *g, const voxel_hit *hit, bool held) {
     if (!held || !hit->hit) return CROSSHAIR_IDLE;
-    return can_dig(g, hit->block[0], hit->block[1], hit->block[2]) ? CROSSHAIR_DIGGING : CROSSHAIR_BLOCKED;
+    if (can_dig(g, hit->block[0], hit->block[1], hit->block[2])) return CROSSHAIR_DIGGING;
+    return g->held == HELD_LAMP ? CROSSHAIR_IDLE : CROSSHAIR_BLOCKED; // red means the tool in hand fails
 }
 
 extern bool place_block(const voxel_hit *hit, block_type b) {
@@ -87,7 +89,7 @@ extern bool place_block(const voxel_hit *hit, block_type b) {
 
 extern bool place_lamp(game_state *g, const voxel_hit *hit) {
     if (g->lamps <= 0 || !place_block(hit, LAMP)) return false;
-    --g->lamps;
+    if (--g->lamps == 0) g->held = HELD_TOOL;
     return true;
 }
 

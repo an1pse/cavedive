@@ -84,7 +84,8 @@ extern void hud_draw(const game_state *g, crosshair_state crosshair, int px_w, i
     ui_begin(px_w, px_h);
 
     int x = INSET * s, y = px_h - (INSET + CELL_H) * s;
-    cells_draw(x, y, s, FUEL_CELLS, g->fuel / game_fuel_max(g), FUEL_COLOR);
+    float fuel_max = game_fuel_max(g); // 0 without the lantern
+    cells_draw(x, y, s, FUEL_CELLS, fuel_max > 0 ? g->fuel / fuel_max : 0, FUEL_COLOR);
     char count[32];
     snprintf(count, sizeof count, "%d/%d", g->carried, game_capacity(g));
     ui_text(x + (FUEL_CELLS * CELL_STEP + COUNT_GAP) * s, y, s, count, COUNT_COLOR);

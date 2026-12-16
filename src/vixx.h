@@ -116,25 +116,31 @@ typedef struct {
     bool flying;
 } player_state;
 
-// LIGHT_FIXED: placed lamps. LIGHT_GREEN: the machine. LIGHT_PLAYER: the lamp the player carries.
+// LIGHT_FIXED: placed lamps. LIGHT_GREEN: the machine. LIGHT_PLAYER: the lantern or the lamp in hand.
 typedef enum { LIGHT_FIXED, LIGHT_GREEN, LIGHT_PLAYER, LIGHT_CHANNELS } light_channel;
 
 #define LIGHT_INDEX(x, y, z) ((x) + WORLD_BLOCKS * ((y) + CHUNK_SIZE * (z)))
-#define LAMP_LEVEL 14
+#define LAMP_LEVEL 14 // placed
+#define HELD_LAMP_LEVEL 10
+#define LANTERN_LEVEL 15
 #define MACHINE_LEVEL 11
 #define CLAIM_LEVEL 8 // light_claimed at or above this is safe territory
 
-// How many tiers each upgrade has. The numbers are in game.c, and the names of tools and lamps in menu.c.
+// How many tiers each upgrade has. The numbers are in game.c, and the names of tools in menu.c.
 #define TOOL_TIERS 3
-#define LAMP_TIERS 4
 #define PACK_TIERS 4
+
+typedef enum { HELD_TOOL, HELD_LAMP } held_item;
 
 typedef struct {
     int credits, stake; // stake: percent of the machine owned, 0..100
-    int tool_tier, lamp_tier, pack_tier;
-    int lamps; // placeable lamps in stock
+    int tool_tier;
+    bool has_lantern; // worn, and lit while there is fuel
+    int pack_tier;
+    int lamps; // placeable lamps in stock, the one in hand included
+    held_item held; // HELD_LAMP only while lamps > 0
     int carried;
-    float fuel; // seconds of lamp left
+    float fuel; // seconds of lantern left
     float dark; // 1 full .. 0 lost
     bool machine_owned;
     float game_time;
@@ -176,7 +182,7 @@ typedef struct {
     bool confirming; // NEW GAME was pressed once
 } menu_state;
 
-typedef enum { ECON_TOOL, ECON_LAMP_TIER, ECON_PACK, ECON_LAMP, ECON_STAKE } econ_kind;
+typedef enum { ECON_TOOL, ECON_LANTERN, ECON_PACK, ECON_LAMP, ECON_STAKE } econ_kind;
 
 extern vx_world wrld;
 extern world_edit_list world_edits; // every player edit since world_generate, in order
@@ -212,21 +218,24 @@ extern bool light_take_dirty(int lo[3], int hi[3]); // inclusive box of changes 
 extern void chunk_mesh(vx_chunk *chunk);
 extern void chunk_mesh_release(vx_chunk *chunk); // empties chunk->mesh and keeps its buffer for the next chunk_mesh
 
-extern void game_new(game_state *g); // fuel full, dark full, everything else zero
+extern void game_new(game_state *g); // one lamp, in hand; dark full, everything else zero
 extern int econ_rate_hundredths(int stake); // what a carried unit sells for, in hundredths of a credit
 extern int econ_sale_total(const game_state *g); // credits for all carried units, rounded down once
 extern int econ_stake_cost(int stake); // price of the next percent
 extern bool econ_sell(game_state *g);
 extern bool econ_buy_stake(game_state *g);
 extern bool econ_buy_tool(game_state *g);
-extern bool econ_buy_lamp_tier(game_state *g);
+extern bool econ_buy_lantern(game_state *g); // it comes full
 extern bool econ_buy_pack(game_state *g);
 extern bool econ_buy_lamp(game_state *g);
 extern int econ_next_cost(econ_kind kind, const game_state *g); // -1 when maxed
 extern bool game_valid(const game_state *g); // a state that play can reach; loading accepts no other
 extern int game_capacity(const game_state *g);
-extern float game_fuel_max(const game_state *g);
-extern int game_lamp_level(const game_state *g);
+extern float game_fuel_max(const game_state *g); // 0 without the lantern
+extern int game_light_level(const game_state *g); // what the player shines with, 0 for nothing
+extern bool game_select(game_state *g, held_item h); // false if there is no lamp to take in hand
+extern void game_toggle_held(game_state *g);
+extern bool game_lifeline(game_state *g); // a free lamp for a player with none and too poor to buy one
 extern float game_tool_speed(const game_state *g);
 extern void survival_step(game_state *g, bool claimed, float dt);
 extern bool survival_lost(const game_state *g);
@@ -238,7 +247,7 @@ extern int dig_required_tier(int x, int y, int z);
 extern dig_result dig_step(dig_state *d, game_state *g, const voxel_hit *hit, bool held, float dt);
 extern crosshair_kind dig_crosshair(const game_state *g, const voxel_hit *hit, bool held); // ask before dig_step, which may remove the block
 extern bool place_block(const voxel_hit *hit, block_type b); // only into air inside the world, clear of the player
-extern bool place_lamp(game_state *g, const voxel_hit *hit);
+extern bool place_lamp(game_state *g, const voxel_hit *hit); // the last one leaves the tool in hand
 extern bool spawn_floor_mend(int out[3]); // puts rock back under the spawn point if there is only air, and returns where
 extern bool cache_drop(int x, int y, int z, int units, int out[3]); // into the nearest air cell, returned in out
 extern int cache_take(int x, int y, int z, int max_units); // units taken; an emptied cache disappears

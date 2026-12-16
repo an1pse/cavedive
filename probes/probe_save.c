@@ -11,9 +11,9 @@ static char dir[512], path[600], tmp_path[600];
 
 // Where the fields sit in a file. This is the format players have on disk, so it's spelled out here.
 enum {
-    AT_MAGIC = 0, AT_VERSION = 4, AT_SEED = 8, AT_CREDITS = 12, AT_STAKE = 16, AT_TOOL = 20, AT_LAMP_TIER = 24,
-    AT_PACK = 28, AT_LAMPS = 32, AT_CARRIED = 36, AT_FUEL = 40, AT_DARK = 44, AT_OWNED = 48, AT_TIME = 49,
-    AT_FEET = 53, AT_YAW = 65, AT_PITCH = 69, AT_N_EDITS = 73, AT_EDITS = 77
+    AT_MAGIC = 0, AT_VERSION = 4, AT_SEED = 8, AT_CREDITS = 12, AT_STAKE = 16, AT_TOOL = 20, AT_LANTERN = 24,
+    AT_PACK = 25, AT_LAMPS = 29, AT_HELD = 33, AT_CARRIED = 37, AT_FUEL = 41, AT_DARK = 45, AT_OWNED = 49, AT_TIME = 50,
+    AT_FEET = 54, AT_YAW = 66, AT_PITCH = 70, AT_N_EDITS = 74, AT_EDITS = 78
 };
 
 typedef struct { uint8_t bytes[4096]; size_t size; } file_image;
@@ -64,8 +64,8 @@ static void small_game(void) {
     change(258, 45, 256, AIR); CHECK(cache_drop(258, 45, 256, 4, at));
     change(90, 20, 300, AIR); CHECK(cache_drop(90, 20, 300, 9, at));
     change(64, 10, 63, AIR);
-    game = (game_state){ .credits = 321, .stake = 7, .tool_tier = 1, .lamp_tier = 2, .pack_tier = 1, .lamps = 2,
-        .carried = 13, .fuel = 33.5f, .dark = 0.75f, .game_time = 12.25f };
+    game = (game_state){ .credits = 321, .stake = 7, .tool_tier = 1, .has_lantern = true, .pack_tier = 1, .lamps = 2,
+        .held = HELD_LAMP, .carried = 13, .fuel = 33.5f, .dark = 0.75f, .game_time = 12.25f };
 }
 
 // --- Everything save_read may change, to tell whether it did.
@@ -109,7 +109,7 @@ static snapshot full_snapshot(void) {
 
 static bool same_game(const game_state *a, const game_state *b) {
     return a->credits == b->credits && a->stake == b->stake && a->tool_tier == b->tool_tier
-        && a->lamp_tier == b->lamp_tier && a->pack_tier == b->pack_tier && a->lamps == b->lamps
+        && a->has_lantern == b->has_lantern && a->pack_tier == b->pack_tier && a->lamps == b->lamps && a->held == b->held
         && a->carried == b->carried && a->machine_owned == b->machine_owned
         && float_bits(a->fuel) == float_bits(b->fuel) && float_bits(a->dark) == float_bits(b->dark)
         && float_bits(a->game_time) == float_bits(b->game_time);
@@ -134,7 +134,7 @@ static bool refused(void) {
 static bool state_is_valid(vec3s feet, float yaw, float pitch) {
     const game_state *g = &game;
     bool ok = g->credits >= 0 && g->stake >= 0 && g->stake <= 100 && g->lamps >= 0
-        && g->tool_tier >= 0 && g->tool_tier < 3 && g->lamp_tier >= 0 && g->lamp_tier < 4
+        && g->tool_tier >= 0 && g->tool_tier < 3 && (g->held == HELD_TOOL || (g->held == HELD_LAMP && g->lamps > 0))
         && g->pack_tier >= 0 && g->pack_tier < 4;
     if (!ok) return false; // the tiers index tables below
     ok = g->carried >= 0 && g->carried <= game_capacity(g) && g->fuel >= 0 && g->fuel <= game_fuel_max(g)
@@ -198,7 +198,7 @@ static void test_round_trip(void) {
     fresh_game();
     world_set_block(256, 46, 256, LAMP); world_set_block(100, 30, 100, AIR); world_set_block(100, 30, 100, STONE);
     int at[3]; world_set_block(258, 45, 256, AIR); cache_drop(258, 45, 256, 4, at);
-    game.credits = 321; game.stake = 7; game.tool_tier = 1; game.lamps = 2; game.fuel = 33.5f; game.machine_owned = false;
+    game.credits = 321; game.stake = 7; game.tool_tier = 1; game.lamps = 2; game.has_lantern = true; game.fuel = 33.5f; game.machine_owned = false;
     CHECK(save_write(path, (vec3s){256, 44.501f, 259}, -90, 5));
     CHECK(!exists(tmp_path));
 
@@ -216,7 +216,7 @@ static void test_round_trip(void) {
     file_image good = read_image(path), bad;
     write_image(path, good.bytes, good.size / 2); CHECK(refused());
     bad = good; bad.bytes[0] ^= 1; write_image(path, bad.bytes, bad.size); CHECK(refused());
-    bad = good; bad.bytes[AT_VERSION] = 2; write_image(path, bad.bytes, bad.size); CHECK(refused());
+    bad = good; bad.bytes[AT_VERSION] = 1; write_image(path, bad.bytes, bad.size); CHECK(refused());
     write_image(path, NULL, 0); CHECK(refused());
     remove(path); CHECK(refused());
     CHECK_INT(game.credits, 999); CHECK(world_get_block(256, 46, 256) == LAMP);
@@ -228,9 +228,10 @@ static void test_format(void) {
     CHECK(save_write(path, (vec3s){ 256, 44.501f, 259 }, -90, 5));
     file_image f = read_image(path);
     const uint8_t *b = f.bytes;
-    CHECK(memcmp(b, "CDSV\1\0\0\0", 8) == 0); CHECK_INT(get32(b + AT_SEED), WORLD_SEED);
+    CHECK(memcmp(b, "CDSV\2\0\0\0", 8) == 0); CHECK_INT(get32(b + AT_SEED), WORLD_SEED);
     CHECK_INT(get32(b + AT_CREDITS), 321); CHECK_INT(get32(b + AT_STAKE), 7); CHECK_INT(get32(b + AT_TOOL), 1);
-    CHECK_INT(get32(b + AT_LAMP_TIER), 2); CHECK_INT(get32(b + AT_PACK), 1); CHECK_INT(get32(b + AT_LAMPS), 2);
+    CHECK_INT(b[AT_LANTERN], 1); CHECK_INT(get32(b + AT_PACK), 1); CHECK_INT(get32(b + AT_LAMPS), 2);
+    CHECK_INT(get32(b + AT_HELD), 1); // the lamp
     CHECK_INT(get32(b + AT_CARRIED), 13); CHECK_INT(get32(b + AT_FUEL), float_bits(33.5f));
     CHECK_INT(get32(b + AT_DARK), float_bits(0.75f)); CHECK_INT(b[AT_OWNED], 0);
     CHECK_INT(get32(b + AT_TIME), float_bits(12.25f)); CHECK_INT(get32(b + AT_FEET + 8), float_bits(259));
@@ -275,7 +276,7 @@ static void test_exact_state(void) {
     small_game(); check_exact(feet, 725.5f, -88.9f);
     game.fuel = 0; game.dark = 0.31f; check_exact(feet, -1234.5f, 0); // in the dark, lamp out
     game.fuel = 0; game.dark = 1; check_exact(feet, 0, 0);
-    game.credits = INT32_MAX; game.stake = 100; game.machine_owned = true; game.tool_tier = 2; game.lamp_tier = 3;
+    game.credits = INT32_MAX; game.stake = 100; game.machine_owned = true; game.tool_tier = 2;
     game.pack_tier = 3; game.carried = 60; game.lamps = INT32_MAX; game.fuel = game_fuel_max(&game);
     check_exact(feet, 0, 89);
     fresh_game(); check_exact(world_spawn_point(), -90, 0); // nothing edited yet
@@ -327,11 +328,11 @@ static void test_rules(void) {
         { AT_CREDITS, -1u, 0 }, { AT_CREDITS, 0, 1 },
         { AT_STAKE, -1u, 0 }, { AT_STAKE, 101, 0 }, { AT_STAKE, 99, 1 }, { AT_STAKE, 100, 0 }, // not marked as owned
         { AT_TOOL, -1u, 0 }, { AT_TOOL, 3, 0 }, { AT_TOOL, 2, 1 },
-        { AT_LAMP_TIER, -1u, 0 }, { AT_LAMP_TIER, 4, 0 }, { AT_LAMP_TIER, 3, 1 },
         { AT_PACK, -1u, 0 }, { AT_PACK, 4, 0 }, { AT_PACK, 3, 1 }, { AT_PACK, 0, 0 }, // carries 13 of 10
-        { AT_LAMPS, -1u, 0 }, { AT_LAMPS, 0, 1 },
+        { AT_LAMPS, -1u, 0 }, { AT_LAMPS, 0, 0 }, { AT_LAMPS, 1, 1 }, // one is in hand
+        { AT_HELD, -1u, 0 }, { AT_HELD, 2, 0 }, { AT_HELD, 0x101, 0 }, { AT_HELD, 0, 1 },
         { AT_CARRIED, -1u, 0 }, { AT_CARRIED, 20, 1 }, { AT_CARRIED, 21, 0 },
-        { AT_FUEL, float_bits(-1), 0 }, { AT_FUEL, float_bits(270), 1 }, { AT_FUEL, float_bits(270.5f), 0 },
+        { AT_FUEL, float_bits(-1), 0 }, { AT_FUEL, float_bits(300), 1 }, { AT_FUEL, float_bits(300.5f), 0 },
         { AT_FUEL, nan, 0 }, { AT_FUEL, inf, 0 }, { AT_FUEL, 0, 1 },
         { AT_DARK, float_bits(-0.1f), 0 }, { AT_DARK, float_bits(1.1f), 0 }, { AT_DARK, nan, 0 },
         { AT_TIME, nan, 0 }, { AT_TIME, inf, 0 }, { AT_TIME, float_bits(-1), 0 }, { AT_TIME, float_bits(3e38f), 0 },
@@ -368,6 +369,7 @@ static void test_rules(void) {
 
     const struct { size_t at; uint8_t value; bool ok; } set8[] = {
         { AT_OWNED, 1, 0 }, { AT_OWNED, 2, 0 }, { AT_OWNED, 0xFF, 0 },
+        { AT_LANTERN, 0, 0 }, { AT_LANTERN, 2, 0 }, { AT_LANTERN, 0xFF, 0 }, // 0: fuel without a lantern
         { lamp_edit + 4, AIR, 1 }, { lamp_edit + 4, AGATE_SOFT, 1 }, { lamp_edit + 4, AGATE_HARD, 1 }, { lamp_edit + 4, BLOCK_COUNT, 0 }, { lamp_edit + 4, 0xFF, 0 },
         { lamp_edit + 4, BOUNDARY, 0 }, { lamp_edit + 4, MACHINE_BODY, 0 }, { lamp_edit + 4, MACHINE_KEYS, 0 },
         { lamp_edit + 4, CACHE, 0 }, { last_edit + 4, AIR, 0 }, // a block without its entry, and the reverse
@@ -493,7 +495,7 @@ static void test_write_failures(void) {
     caches.count = 0; CHECK(!save_write(path, feet, -90, 5)); CHECK_KEPT();
 
     // What an interrupted save leaves behind is ignored by loading and replaced by the next save.
-    write_image(tmp_path, "CDSV\1", 5);
+    write_image(tmp_path, "CDSV\2", 5);
     CHECK(save_read(path, &f, &y, &p)); CHECK_INT(game.credits, 321);
     CHECK(exists(tmp_path));
     CHECK(save_write(path, feet, -90, 5)); CHECK_KEPT();
