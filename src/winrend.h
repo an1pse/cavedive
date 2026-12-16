@@ -18,15 +18,15 @@
 
 #define PI 3.141592f
 #define to_radian(angle) (angle * PI/180.0f)
-#define GET_SECONDS ((float)SDL_GetTicks()/1000.0f)
 
 #define BLACK 0.0f, 0.0f, 0.0f, 1.0f
 
+// Times are SDL_GetTicksNS(), and only their differences become float seconds: a float that holds the seconds since
+// launch is exact to only 1 to 2 ms after 4.5 hours, which makes motion uneven.
 typedef struct {
-    float current_frame;
-    float delta_time;
-    float last_frame;
-    float fps_window_start; // fps is counted over one-second windows
+    Uint64 last_frame;
+    Uint64 fps_window_start; // fps is counted over one-second windows
+    float delta_time;        // seconds
     int fps_frames;
 } timer;
 

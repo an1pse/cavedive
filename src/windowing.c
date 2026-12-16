@@ -117,17 +117,17 @@ extern void window_pixel_size(int *w, int *h) {
 }
 
 extern void timer_update(timer *timer) {
-    timer->current_frame = GET_SECONDS;
-    timer->delta_time = timer->current_frame - timer->last_frame;
-    timer->last_frame = timer->current_frame;
+    Uint64 current_frame = SDL_GetTicksNS();
+    timer->delta_time = (float)(current_frame - timer->last_frame) / SDL_NS_PER_SECOND;
+    timer->last_frame = current_frame;
 
     ++timer->fps_frames;
-    float elapsed = timer->current_frame - timer->fps_window_start;
-    if (elapsed >= 1.0f) {
+    Uint64 elapsed = current_frame - timer->fps_window_start;
+    if (elapsed >= SDL_NS_PER_SECOND) {
         char title[64];
-        snprintf(title, sizeof(title), "cavedive - %.0f fps", timer->fps_frames / elapsed);
+        snprintf(title, sizeof(title), "cavedive - %.0f fps", timer->fps_frames / ((float)elapsed / SDL_NS_PER_SECOND));
         SDL_SetWindowTitle(window, title);
-        timer->fps_window_start = timer->current_frame;
+        timer->fps_window_start = current_frame;
         timer->fps_frames = 0;
     }
 }

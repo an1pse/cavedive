@@ -50,7 +50,8 @@ extern int app_run(void) {
     in_hand_reset();
     upload_world();
 
-    timer timer = { .last_frame = GET_SECONDS, .fps_window_start = GET_SECONDS };
+    Uint64 now = SDL_GetTicksNS();
+    timer timer = { .last_frame = now, .fps_window_start = now };
     while (!window_should_close()) {
         event_poll();
         timer_update(&timer);
