@@ -38,7 +38,7 @@ The build defaults to RelWithDebInfo. Run the app with `open build/cavedive.app`
 - E: Use the machine, when you look at it from within reach. E or Escape closes its screen.
 - Escape: Pause (resume, save and quit, new game). The game also pauses when you switch to another window.
 
-In the machine's screen and the pause screen, W/S or the arrow keys move and Enter or Space selects. At the machine you sell what you carry, buy better gear, a lantern and lamps to place, and buy a stake in the machine, which raises the price it pays. Using it also refills your lantern. Own all of it and the machine is yours.
+In the machine's screen and the pause screen, W/S or the arrow keys move and Enter or Space selects. At the machine you sell what you carry, buy better gear, a lantern and lamps to place, and buy a stake in the machine, which raises the price it pays. Using it also refills your lantern. If you have no lamp and can't afford one, it spares you a free lamp each time its screen opens. Own all of it and the machine is yours.
 
 The window is resizable; use the green button or Ctrl+Cmd+F for fullscreen. The title bar shows the frame rate.
 

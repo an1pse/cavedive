@@ -198,16 +198,18 @@ static void test_round_trip(void) {
     fresh_game();
     world_set_block(256, 46, 256, LAMP); world_set_block(100, 30, 100, AIR); world_set_block(100, 30, 100, STONE);
     int at[3]; world_set_block(258, 45, 256, AIR); cache_drop(258, 45, 256, 4, at);
-    game.credits = 321; game.stake = 7; game.tool_tier = 1; game.lamps = 2; game.has_lantern = true; game.fuel = 33.5f; game.machine_owned = false;
+    game.credits = 321; game.stake = 7; game.tool_tier = 1; game.lamps = 2; game.has_lantern = true; game.fuel = 120; game.held = HELD_LAMP; game.machine_owned = false;
     CHECK(save_write(path, (vec3s){256, 44.501f, 259}, -90, 5));
     CHECK(!exists(tmp_path));
 
     world_generate(WORLD_SEED); game_new(&game); caches.count = 0;
+    game.held = HELD_TOOL; // so that a loaded `held` can't be a leftover
     vec3s feet; float yaw, pitch;
     CHECK(save_read(path, &feet, &yaw, &pitch));
     CHECK(world_get_block(256, 46, 256) == LAMP); CHECK(world_get_block(100, 30, 100) == STONE);
     CHECK_INT(game.credits, 321); CHECK_INT(game.stake, 7); CHECK_INT(game.tool_tier, 1); CHECK_INT(game.lamps, 2);
-    CHECK_NEAR(game.fuel, 33.5f, 1e-6); CHECK_NEAR(feet.x, 256, 1e-6); CHECK_NEAR(feet.y, 44.501f, 1e-6);
+    CHECK(game.has_lantern); CHECK_NEAR(game.fuel, 120, 1e-6); CHECK_INT(game.held, HELD_LAMP);
+    CHECK_NEAR(feet.x, 256, 1e-6); CHECK_NEAR(feet.y, 44.501f, 1e-6);
     CHECK_NEAR(feet.z, 259, 1e-6); CHECK_NEAR(yaw, -90, 1e-6); CHECK_NEAR(pitch, 5, 1e-6);
     CHECK_INT((int)caches.count, 1); CHECK_INT(caches.items[0].units, 4);
     CHECK_INT(light_get(LIGHT_FIXED, 256, 46, 256), 14);
@@ -216,7 +218,8 @@ static void test_round_trip(void) {
     file_image good = read_image(path), bad;
     write_image(path, good.bytes, good.size / 2); CHECK(refused());
     bad = good; bad.bytes[0] ^= 1; write_image(path, bad.bytes, bad.size); CHECK(refused());
-    bad = good; bad.bytes[AT_VERSION] = 1; write_image(path, bad.bytes, bad.size); CHECK(refused());
+    bad = good; bad.bytes[AT_VERSION] = 1; write_image(path, bad.bytes, bad.size);
+    CHECK(!save_valid(path)); CHECK(refused()); // a version-1 save, otherwise whole
     write_image(path, NULL, 0); CHECK(refused());
     remove(path); CHECK(refused());
     CHECK_INT(game.credits, 999); CHECK(world_get_block(256, 46, 256) == LAMP);

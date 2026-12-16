@@ -151,6 +151,36 @@ static void test_lines(void) {
     m.open = MENU_NONE; CHECK_INT(menu_lines(&m, &g, L, 3, &hl), 0);
 }
 
+// A player with no lamp and too few credits gets one when the machine opens, and the screen says so.
+static void test_spared(void) {
+    game_state g; game_new(&g); menu_state m = {0};
+    menu_open(&m, MENU_MACHINE, &g); CHECK(!m.spared); CHECK_INT(g.lamps, 1);
+    CHECK(!has_line(&m, &g, "THE MACHINE SPARES YOU A LAMP"));
+
+    g.lamps = 0; g.held = HELD_TOOL; g.credits = 10;
+    menu_open(&m, MENU_MACHINE, &g); CHECK(m.spared); CHECK_INT(g.lamps, 1);
+    char L[MAX_LINES][MENU_COLS]; int hl;
+    menu_lines(&m, &g, L, MAX_LINES, &hl);
+    CHECK(strstr(L[0], "ASSAY") != NULL); CHECK(strcmp(L[1], "THE MACHINE SPARES YOU A LAMP") == 0);
+    CHECK(L[2][0] == '-'); CHECK(strstr(L[hl], "SELL") != NULL); // under the title, above the rule
+    for (m.selected = 0; m.selected < 7; ++m.selected) check_lines(&m, &g);
+
+    // It stays while buying, and for the owned machine, where the title is double size.
+    g.credits = 1000; m.selected = 2; menu_key(&m, &g, SDL_SCANCODE_RETURN);
+    CHECK(g.has_lantern); CHECK_NEAR(g.fuel, 300, 1e-4);
+    CHECK(m.spared); CHECK(has_line(&m, &g, "THE MACHINE SPARES YOU A LAMP")); CHECK(has_line(&m, &g, "LANTERN: OWNED"));
+    g.machine_owned = true; g.stake = 100;
+    CHECK(has_line(&m, &g, "THE MACHINE SPARES YOU A LAMP")); CHECK(has_line(&m, &g, "THIS MACHINE IS YOURS"));
+    for (m.selected = 0; m.selected < 7; ++m.selected) check_lines(&m, &g);
+
+    // The next opening decides afresh; the pause screen never says it.
+    g.machine_owned = false; g.stake = 0; g.credits = 100;
+    menu_open(&m, MENU_MACHINE, &g); CHECK(!m.spared); CHECK_INT(g.lamps, 1);
+    g.lamps = 0; g.credits = 0; menu_open(&m, MENU_MACHINE, &g); CHECK(m.spared);
+    menu_open(&m, MENU_PAUSE, &g); CHECK(!m.spared); CHECK(!has_line(&m, &g, "THE MACHINE SPARES YOU A LAMP"));
+    m.open = MENU_MACHINE; CHECK(!has_line(&m, &g, "THE MACHINE SPARES YOU A LAMP"));
+}
+
 // At every stake, the sale pays exactly what its line says.
 static void test_sale_pays_what_it_says(void) {
     for (int stake = 0; stake <= 100; ++stake)
@@ -213,6 +243,7 @@ int main(void) {
     test_purchases();
     test_navigation();
     test_lines();
+    test_spared();
     test_sale_pays_what_it_says();
     test_player_in_menu();
     PROBE_END();

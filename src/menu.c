@@ -3,6 +3,7 @@
 #include "vixx.h"
 
 #define MINERAL_NAME "RED" // placeholder; in capitals, like every line
+#define SPARED_LINE "THE MACHINE SPARES YOU A LAMP"
 
 enum { SELL, TOOL, LANTERN, PACK, BUY_LAMP, STAKE, CLOSE, MACHINE_ITEMS };
 enum { RESUME, SAVE_QUIT, NEW_GAME, PAUSE_ITEMS };
@@ -22,7 +23,10 @@ static int item_count(menu_kind k) {
 
 extern void menu_open(menu_state *m, menu_kind k, game_state *g) {
     *m = (menu_state){ .open = k };
-    if (k == MENU_MACHINE) g->fuel = game_fuel_max(g);
+    if (k == MENU_MACHINE) {
+        g->fuel = game_fuel_max(g);
+        m->spared = game_lifeline(g);
+    }
 }
 
 static menu_action machine_activate(int item, game_state *g) {
@@ -139,6 +143,7 @@ extern int menu_lines(const menu_state *m, const game_state *g, char lines[][MEN
     if (!machine) snprintf(all[n++], MENU_COLS, "PAUSED");
     else if (g->machine_owned) snprintf(all[n++], MENU_COLS, "THIS MACHINE IS YOURS");
     else snprintf(all[n++], MENU_COLS, "ASSAY & EXCHANGE  STAKE %d%%", g->stake);
+    if (machine && m->spared) snprintf(all[n++], MENU_COLS, "%s", SPARED_LINE);
     snprintf(all[n++], MENU_COLS, "%s", RULE);
 
     *highlight = n + m->selected;

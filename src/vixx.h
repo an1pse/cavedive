@@ -180,6 +180,7 @@ typedef struct {
     menu_kind open;
     int selected;
     bool confirming; // NEW GAME was pressed once
+    bool spared;     // the machine gave a free lamp as its screen opened
 } menu_state;
 
 typedef enum { ECON_TOOL, ECON_LANTERN, ECON_PACK, ECON_LAMP, ECON_STAKE } econ_kind;
@@ -259,7 +260,7 @@ extern bool save_read(const char *path, vec3s *feet, float *yaw, float *pitch);
 // Whether save_read would accept the file. Only probe_save needs it: a real load rebuilds the world, which is slow.
 extern bool save_valid(const char *path);
 
-extern void menu_open(menu_state *m, menu_kind k, game_state *g); // the machine also refills the fuel
+extern void menu_open(menu_state *m, menu_kind k, game_state *g); // the machine also refills the fuel and may spare a lamp
 // Buys and sells by itself. The rest is returned for the caller to do, closing the menu included.
 extern menu_action menu_key(menu_state *m, game_state *g, SDL_Scancode key);
 // Returns the line count, at most max. The selected item is on line *highlight.
