@@ -58,9 +58,32 @@ static void check_small_cube(block_type b, float half) {
     check_hit(h, behind.block[0], behind.block[1], behind.block[2], behind.normal[0], behind.normal[1], behind.normal[2]);
 }
 
+// Three kinds of agate, one per rock tier.
+static void check_agate_types(void) {
+    static const block_type rocks[3] = { SOFT, STONE, HARD }, agates[3] = { AGATE_SOFT, AGATE_STONE, AGATE_HARD };
+    for (int tier = 0; tier < 3; ++tier) {
+        CHECK_INT(block_rock_tier(rocks[tier]), tier); CHECK_INT(block_rock_tier(agates[tier]), tier);
+        CHECK_INT(agate_for_rock(rocks[tier]), agates[tier]);
+    }
+    int kinds = 0;
+    for (int b = AIR; b < BLOCK_COUNT; ++b) {
+        bool rock = b == SOFT || b == STONE || b == HARD;
+        bool agate = b == AGATE_SOFT || b == AGATE_STONE || b == AGATE_HARD;
+        CHECK_INT(block_is_agate(b), agate);
+        kinds += agate;
+        if (!rock) CHECK_INT(agate_for_rock(b), AIR); // agate included: it never turns into another kind
+        if (!rock && !agate) CHECK_INT(block_rock_tier(b), -1);
+        if (agate) { CHECK(block_solid(b)); CHECK(!block_is_machine(b)); CHECK_NEAR(block_half(b), 0.5f, 0); }
+    }
+    CHECK_INT(kinds, 3);
+    // The tile is the block's number less one, so these places are the atlas's layout.
+    CHECK_INT(AGATE_SOFT, 4); CHECK_INT(AGATE_STONE, 12); CHECK_INT(AGATE_HARD, 13);
+}
+
 int main(void) {
+    check_agate_types();
     CHECK(!block_solid(AIR)); CHECK(!block_solid(LAMP)); CHECK(!block_solid(CACHE));
-    CHECK(block_solid(SOFT)); CHECK(block_solid(AGATE)); CHECK(block_solid(BOUNDARY)); CHECK(block_solid(MACHINE_SCREEN));
+    CHECK(block_solid(SOFT)); CHECK(block_solid(BOUNDARY)); CHECK(block_solid(MACHINE_SCREEN));
     CHECK(block_is_machine(MACHINE_KEYS)); CHECK(!block_is_machine(STONE));
     world_fill(STONE);
     world_set_block(10, 10, 10, AIR);

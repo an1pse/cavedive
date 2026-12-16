@@ -368,7 +368,7 @@ static void test_rules(void) {
 
     const struct { size_t at; uint8_t value; bool ok; } set8[] = {
         { AT_OWNED, 1, 0 }, { AT_OWNED, 2, 0 }, { AT_OWNED, 0xFF, 0 },
-        { lamp_edit + 4, AIR, 1 }, { lamp_edit + 4, AGATE, 1 }, { lamp_edit + 4, BLOCK_COUNT, 0 }, { lamp_edit + 4, 0xFF, 0 },
+        { lamp_edit + 4, AIR, 1 }, { lamp_edit + 4, AGATE_SOFT, 1 }, { lamp_edit + 4, AGATE_HARD, 1 }, { lamp_edit + 4, BLOCK_COUNT, 0 }, { lamp_edit + 4, 0xFF, 0 },
         { lamp_edit + 4, BOUNDARY, 0 }, { lamp_edit + 4, MACHINE_BODY, 0 }, { lamp_edit + 4, MACHINE_KEYS, 0 },
         { lamp_edit + 4, CACHE, 0 }, { last_edit + 4, AIR, 0 }, // a block without its entry, and the reverse
     };

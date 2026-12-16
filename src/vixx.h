@@ -26,13 +26,38 @@ static inline vec2s atlas_tile_origin(int tile) {
 
 typedef uint8_t block_type;
 enum {
-    AIR, SOFT, STONE, HARD, AGATE, BOUNDARY, LAMP, CACHE,
+    AIR, SOFT, STONE, HARD, AGATE_SOFT, BOUNDARY, LAMP, CACHE,
     MACHINE_BODY, MACHINE_SCREEN, MACHINE_PANEL, MACHINE_KEYS,
+    AGATE_STONE, AGATE_HARD,
     BLOCK_COUNT
 };
 
 static inline bool block_solid(block_type b) {
     return b != AIR && b != LAMP && b != CACHE;
+}
+
+static inline bool block_is_agate(block_type b) {
+    return b == AGATE_SOFT || b == AGATE_STONE || b == AGATE_HARD;
+}
+
+// The hardness tier of rock, and of agate by the rock it sits in: 0 soft, 1 stone, 2 hard. -1 for any other block.
+static inline int block_rock_tier(block_type b) {
+    switch (b) {
+    case SOFT:  case AGATE_SOFT:  return 0;
+    case STONE: case AGATE_STONE: return 1;
+    case HARD:  case AGATE_HARD:  return 2;
+    default: return -1;
+    }
+}
+
+// The kind of agate that sits in this rock; AIR if it isn't rock.
+static inline block_type agate_for_rock(block_type rock) {
+    switch (rock) {
+    case SOFT:  return AGATE_SOFT;
+    case STONE: return AGATE_STONE;
+    case HARD:  return AGATE_HARD;
+    default: return AIR;
+    }
 }
 
 // Half the width of the cube a block is drawn as, centred in its cell. Aiming hits the same cube.

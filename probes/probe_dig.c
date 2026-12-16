@@ -93,30 +93,45 @@ static void test_rock(game_state *g) {
     g->tool_tier = 0;
 }
 
+// The kind of agate decides the tool and the time, wherever the block is.
 static void test_agate(game_state *g) {
-    // At y = 60 the rock tier is 0, at y = 30 it's 1, at y = 8 it's 2.
-    dig_state d = {0};
-    world_set_block(14, 60, 10, AGATE); voxel_hit h = hit_at(14, 60, 10, 0, 1, 0);
-    CHECK_INT(steps_to_break(&d, g, &h, 20) > 0, 1);
-    CHECK_INT(g->carried, 1);
-    for (int over = 0; over < 2; ++over) { // exactly full, and over capacity
-        g->carried = game_capacity(g) + over;
-        world_set_block(15, 60, 10, AGATE); h = hit_at(15, 60, 10, 0, 1, 0); d = (dig_state){0};
-        for (int i = 0; i < 20; ++i) CHECK(dig_step(&d, g, &h, true, 0.1f) == DIG_NONE);
-        CHECK(world_get_block(15, 60, 10) == AGATE);
-    }
-    // A full pack doesn't stop plain rock.
-    world_set_block(18, 60, 10, SOFT); h = hit_at(18, 60, 10, 0, 1, 0);
-    CHECK(dig_step(&d, g, &h, true, 0.1f) == DIG_PROGRESS);
+    static const block_type kinds[3] = { AGATE_SOFT, AGATE_STONE, AGATE_HARD };
+    static const float hardness[3] = { 1.0f, 2.0f, 3.5f }; // the same as the rock of that tier
+    static const int heights[3] = { 60, 30, 5 };           // soft, stone and hard country
+    for (int kind = 0; kind < 3; ++kind) for (int i = 0; i < 3; ++i) {
+        int y = heights[i];
+        voxel_hit h = hit_at(14, y, 10, 0, 1, 0);
+        world_set_block(14, y, 10, kinds[kind]);
+        CHECK_INT(dig_required_tier(14, y, 10), kind); CHECK_NEAR(dig_hardness(14, y, 10), hardness[kind], 1e-6);
+        for (g->tool_tier = 0; g->tool_tier < kind; ++g->tool_tier) { // every tool too weak for it
+            dig_state d = {0};
+            for (int s = 0; s < 50; ++s) CHECK(dig_step(&d, g, &h, true, 0.1f) == DIG_NONE);
+            CHECK_NEAR(d.progress, 0, 0); CHECK(world_get_block(14, y, 10) == kinds[kind]);
+        }
 
+        // A full pack stops all three kinds, exactly full or over capacity.
+        dig_state d = {0};
+        for (int over = 0; over < 2; ++over) {
+            g->carried = game_capacity(g) + over;
+            for (int s = 0; s < 20; ++s) CHECK(dig_step(&d, g, &h, true, 0.1f) == DIG_NONE);
+        }
+        CHECK(world_get_block(14, y, 10) == kinds[kind]);
+
+        g->carried = 0;
+        int steps = (int)ceilf(hardness[kind] / game_tool_speed(g) / 0.1f);
+        int broke_at = steps_to_break(&d, g, &h, 40);
+        CHECK(broke_at == steps || broke_at == steps + 1); // rounding may cost one more
+        CHECK_INT(g->carried, 1); CHECK(world_get_block(14, y, 10) == AIR);
+        CHECK_NEAR(dig_hardness(14, y, 10), -1, 0);
+    }
+    g->tool_tier = 0;
+
+    // A full pack doesn't stop plain rock.
+    g->carried = game_capacity(g);
+    world_set_block(18, 60, 10, SOFT); voxel_hit h = hit_at(18, 60, 10, 0, 1, 0);
+    dig_state d = {0};
+    CHECK(dig_step(&d, g, &h, true, 0.1f) == DIG_PROGRESS);
     g->carried = 0;
-    world_set_block(14, 30, 10, AGATE); world_set_block(14, 8, 10, AGATE);
-    CHECK_NEAR(dig_hardness(14, 60, 10), -1, 0); // dug out above
-    CHECK_NEAR(dig_hardness(15, 60, 10), 1.0f, 0); CHECK_INT(dig_required_tier(15, 60, 10), 0);
-    CHECK_NEAR(dig_hardness(14, 30, 10), 2.0f, 0); CHECK_INT(dig_required_tier(14, 30, 10), 1);
-    CHECK_NEAR(dig_hardness(14, 8, 10), 3.5f, 0);  CHECK_INT(dig_required_tier(14, 8, 10), 2);
-    h = hit_at(14, 30, 10, 0, 1, 0);
-    CHECK(dig_step(&d, g, &h, true, 0.1f) == DIG_NONE);
 }
 
 static void test_lamps(game_state *g) {
@@ -219,7 +234,7 @@ static void test_caches(game_state *g) {
 static void test_spawn_floor(void) {
     int at[3] = { -1, -1, -1 };
     size_t edits = world_edits.count;
-    static const block_type kept[] = { SOFT, STONE, AGATE, LAMP, CACHE };
+    static const block_type kept[] = { SOFT, STONE, AGATE_SOFT, LAMP, CACHE };
     for (int i = 0; i < 5; ++i) {
         world_write_block(256, 44, 256, kept[i]);
         CHECK(!spawn_floor_mend(at)); CHECK_INT(at[1], -1);
@@ -266,14 +281,20 @@ static void test_crosshair(void) {
         world_set_block(70, 60, 10, b); check_crosshair(g, rock, CROSSHAIR_BLOCKED);
     }
 
-    // Agate needs the tool of the rock around it. A full pack stops agate and caches, and nothing else.
-    g.tool_tier = 0;
-    world_set_block(70, 30, 10, AGATE); check_crosshair(g, deep, CROSSHAIR_BLOCKED);
-    static const block_type kinds[] = { AGATE, CACHE, SOFT, LAMP };
-    for (int i = 0; i < 4; ++i) {
+    // Agate needs the tool of the rock it shows, at any depth.
+    for (g.tool_tier = 0; g.tool_tier < TOOL_TIERS; ++g.tool_tier) {
+        world_set_block(70, 60, 10, AGATE_STONE); check_crosshair(g, rock, g.tool_tier >= 1 ? CROSSHAIR_DIGGING : CROSSHAIR_BLOCKED);
+        world_set_block(70, 60, 10, AGATE_HARD); check_crosshair(g, rock, g.tool_tier >= 2 ? CROSSHAIR_DIGGING : CROSSHAIR_BLOCKED);
+        world_set_block(70, 30, 10, AGATE_SOFT); check_crosshair(g, deep, CROSSHAIR_DIGGING);
+    }
+
+    // A full pack stops agate and caches, and nothing else.
+    g.tool_tier = 2;
+    static const block_type kinds[] = { AGATE_SOFT, AGATE_STONE, AGATE_HARD, CACHE, SOFT, LAMP };
+    for (int i = 0; i < 6; ++i) {
         world_set_block(70, 60, 10, kinds[i]);
         g.carried = game_capacity(&g) - 1; check_crosshair(g, rock, CROSSHAIR_DIGGING);
-        g.carried = game_capacity(&g); check_crosshair(g, rock, i < 2 ? CROSSHAIR_BLOCKED : CROSSHAIR_DIGGING);
+        g.carried = game_capacity(&g); check_crosshair(g, rock, i < 4 ? CROSSHAIR_BLOCKED : CROSSHAIR_DIGGING);
     }
 }
 

@@ -60,6 +60,14 @@ FONT = [
 ]
 
 rng = random.Random(1337)
+# The rims of agate have their own generator: one more draw from `rng` would change every tile after it.
+rim_rng = random.Random(1339)
+SOFT_RIM_CRUMBS = 0.25  # share of rock in the 2 px inside the soft rim
+STONE_FRAME = 2
+STONE_SEAM = 0.55, 0.55, 0.6  # the rock's colour times this
+HARD_FRAME = 3
+HARD_CORNER = 6  # size of the corner wedges, measured along both edges together
+HARD_GRAIN = 150, 155, 165
 
 
 def speckle(dark_share, dark, base, spread, light):
@@ -95,6 +103,48 @@ def agate(x, y):
         return 255, 205, 190
     t = (math.sin((x * 0.7 + y * 0.35 + 3 * math.sin(y * 0.4 + x * 0.2)) * 1.3) + 1) / 2
     return 70 + 155 * t, 8 + 40 * t, 12 + 20 * t
+
+
+def soft_rim(x, y, rock):
+    """Crumbles in unevenly, with stray bits further in."""
+    width = 1 + (2 if (x * 7 + y * 13) % 5 == 0 else 1 if (x * 3 + y * 5) % 3 == 0 else 0)
+    depth = edge_distance(x, y)
+    if depth < width or depth < width + 2 and rim_rng.random() < SOFT_RIM_CRUMBS:
+        return rock
+    return None
+
+
+def stone_rim(x, y, rock):
+    """An even frame with a dark seam just inside it."""
+    depth = edge_distance(x, y)
+    if depth < STONE_FRAME:
+        return rock
+    if depth == STONE_FRAME:
+        return tuple(c * k for c, k in zip(rock, STONE_SEAM))
+    return None
+
+
+def hard_rim(x, y, rock):
+    """A thick frame with heavy corners and a few grains of metal."""
+    depth = edge_distance(x, y)
+    if depth >= HARD_FRAME and min(x, TILE - 1 - x) + min(y, TILE - 1 - y) >= HARD_CORNER:
+        return None
+    return HARD_GRAIN if (x + y) % 5 == 0 and depth < 2 else rock
+
+
+def edge_distance(x, y):
+    return min(x, y, TILE - 1 - x, TILE - 1 - y)
+
+
+drawn = {}  # every pixel drawn so far by (draw, x, y), before the darker edge
+
+
+def agate_in(rock, rim):
+    """Agate with a rim made of the pixels of `rock`, whose tile must come earlier in TILES."""
+    def draw(x, y):
+        inside = agate(x, y)
+        return rim(x, y, drawn[rock, x, y]) or inside
+    return draw
 
 
 def boundary(x, y):
@@ -148,9 +198,10 @@ def machine_keys(x, y):
 
 # (draw, has the darker edge), in block_type order from SOFT: the tile of block b is b - 1.
 TILES = [
-    (soft, True), (stone, True), (hard, True), (agate, True), (boundary, True),
+    (soft, True), (stone, True), (hard, True), (agate_in(soft, soft_rim), True), (boundary, True),
     (lamp, False), (cache, False),
     (machine_body, True), (machine_screen, True), (machine_panel, True), (machine_keys, True),
+    (agate_in(stone, stone_rim), True), (agate_in(hard, hard_rim), True),
 ]
 
 
@@ -165,7 +216,7 @@ def main():
         left, top = tile % TILES_PER_ROW * TILE, tile // TILES_PER_ROW * TILE
         for y in range(TILE):
             for x in range(TILE):
-                r, g, b, *alpha = draw(x, y)
+                r, g, b, *alpha = drawn[draw, x, y] = draw(x, y)
                 k = EDGE_SHADE if edged and (x in (0, TILE - 1) or y in (0, TILE - 1)) else 1
                 put(left + x, top + y, r * k, g * k, b * k, *alpha)
 

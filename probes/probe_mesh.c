@@ -97,7 +97,7 @@ static void check_neighbours(void) {
 
     world_fill(AIR);
     world_set_block(5, 5, 5, STONE);
-    world_set_block(6, 5, 5, AGATE);
+    world_set_block(6, 5, 5, AGATE_HARD);
     CHECK_INT(mesh_floats(c), 10 * FACE_FLOATS); // the two touching faces are hidden
 }
 

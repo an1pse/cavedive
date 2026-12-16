@@ -3,7 +3,7 @@
 #include "vixx.h"
 
 // Hardness is the seconds a block takes at tool speed 1.
-static const float ROCK_HARDNESS[3] = { 1.0f, 2.0f, 3.5f }; // by rock tier
+static const float ROCK_HARDNESS[3] = { 1.0f, 2.0f, 3.5f }; // by rock tier, agate included
 #define OBJECT_HARDNESS 0.2f // lamps and caches
 #define UNDIGGABLE      -1.0f
 
@@ -22,26 +22,21 @@ static void change_block(int x, int y, int z, block_type b) {
 }
 
 extern int dig_required_tier(int x, int y, int z) {
-    switch (world_get_block(x, y, z)) {
-    case STONE: return 1;
-    case HARD:  return 2;
-    case AGATE: return gen_tier_at(x, y, z);
-    default:    return 0;
-    }
+    int tier = block_rock_tier(world_get_block(x, y, z));
+    return tier < 0 ? 0 : tier;
 }
 
 extern float dig_hardness(int x, int y, int z) {
-    switch (world_get_block(x, y, z)) {
-    case SOFT: case STONE: case HARD: case AGATE: return ROCK_HARDNESS[dig_required_tier(x, y, z)];
-    case LAMP: case CACHE: return OBJECT_HARDNESS;
-    default: return UNDIGGABLE;
-    }
+    block_type b = world_get_block(x, y, z);
+    int tier = block_rock_tier(b);
+    if (tier >= 0) return ROCK_HARDNESS[tier];
+    return b == LAMP || b == CACHE ? OBJECT_HARDNESS : UNDIGGABLE;
 }
 
 static bool can_dig(const game_state *g, int x, int y, int z) {
     if (dig_hardness(x, y, z) < 0 || g->tool_tier < dig_required_tier(x, y, z)) return false;
     block_type b = world_get_block(x, y, z);
-    return (b != AGATE && b != CACHE) || g->carried < game_capacity(g);
+    return (!block_is_agate(b) && b != CACHE) || g->carried < game_capacity(g);
 }
 
 // Finishes digging a block: pays out what it holds and removes it. False if a cache still has units left.
@@ -50,7 +45,7 @@ static bool collect(game_state *g, int x, int y, int z) {
     case CACHE:
         g->carried += cache_take(x, y, z, game_capacity(g) - g->carried);
         return world_get_block(x, y, z) != CACHE;
-    case AGATE: ++g->carried; break;
+    case AGATE_SOFT: case AGATE_STONE: case AGATE_HARD: ++g->carried; break;
     case LAMP:  ++g->lamps; break;
     default: break;
     }

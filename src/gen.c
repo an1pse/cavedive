@@ -113,13 +113,17 @@ static void fill_chunk(vx_chunk *chunk, const noise_offsets *o) {
 
 static bool is_rock(block_type b) { return b == SOFT || b == STONE || b == HARD; }
 
+// Turns the rock in a ball into agate, each block into the kind for the rock it replaces.
 static void agate_ball(const int c[3], float radius) {
     int r = (int)radius;
     for (int dz = -r; dz <= r; ++dz)
         for (int dy = -r; dy <= r; ++dy)
             for (int dx = -r; dx <= r; ++dx)
-                if (dx*dx + dy*dy + dz*dz <= radius * radius && is_rock(world_get_block(c[0] + dx, c[1] + dy, c[2] + dz)))
-                    world_write_block(c[0] + dx, c[1] + dy, c[2] + dz, AGATE);
+                if (dx*dx + dy*dy + dz*dz <= radius * radius) {
+                    int x = c[0] + dx, y = c[1] + dy, z = c[2] + dz;
+                    block_type agate = agate_for_rock(world_get_block(x, y, z));
+                    if (agate != AIR) world_write_block(x, y, z, agate);
+                }
 }
 
 static void place_agate(const vx_chunk *chunk, const noise_offsets *o, uint32_t *rng) {

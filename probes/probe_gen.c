@@ -20,7 +20,7 @@ static int outside(int v, int lo, int hi) { return v < lo ? lo - v : v > hi ? v 
 static void check_starting_agate(void) {
     int near32 = 0, near64 = 0;
     for (int z = 250 - 64; z <= 262 + 64; ++z) for (int y = 1; y < CHUNK_SIZE-1; ++y) for (int x = 250 - 64; x <= 262 + 64; ++x) {
-        if (world_get_block(x, y, z) != AGATE || gen_tier_at(x, y, z) != 0 || !touches_air(x, y, z)) continue;
+        if (world_get_block(x, y, z) != AGATE_SOFT || !touches_air(x, y, z)) continue;
         int dx = outside(x, 250, 262), dy = outside(y, 45, 49), dz = outside(z, 250, 262);
         int d2 = dx*dx + dy*dy + dz*dz;
         near32 += d2 <= 32*32;
@@ -33,13 +33,19 @@ static void check_starting_agate(void) {
 
 static void check_blocks(void) {
     long rock[3] = {0}, agate[3] = {0};
-    long air = 0, inner = 0, agate_top = 0, agate_bottom = 0, bad_edge = 0, bad_rock = 0, machine = 0;
+    long air = 0, inner = 0, agate_top = 0, agate_bottom = 0, bad_edge = 0, bad_rock = 0, bad_agate = 0, machine = 0;
     for (int z = 0; z < WORLD_BLOCKS; ++z) for (int y = 0; y < CHUNK_SIZE; ++y) for (int x = 0; x < WORLD_BLOCKS; ++x) {
         block_type b = world_get_block(x, y, z);
         if (is_edge(x, y, z)) { bad_edge += b != BOUNDARY; continue; }
         ++inner;
         if (b == AIR) ++air;
-        else if (b == AGATE) { ++agate[gen_tier_at(x, y, z)]; if (y >= 43) ++agate_top; if (y < 21) ++agate_bottom; }
+        else if (block_is_agate(b)) {
+            int tier = gen_tier_at(x, y, z);
+            ++agate[tier];
+            bad_agate += block_rock_tier(b) != tier;
+            if (y >= 43) ++agate_top;
+            if (y < 21) ++agate_bottom;
+        }
         else if (block_is_machine(b)) ++machine;
         else {
             int tier = gen_tier_at(x, y, z);
@@ -56,6 +62,8 @@ static void check_blocks(void) {
     CHECK(share[2] < 0.03);
     CHECK_INT(bad_edge, 0);
     CHECK_INT(bad_rock, 0);                          // the fill agrees with gen_tier_at
+    CHECK_INT(bad_agate, 0);                         // and so does the kind of every agate block
+    CHECK(agate[0] > 0 && agate[1] > 0 && agate[2] > 0);
     CHECK_INT(machine, 27);
     CHECK(f > 0.08 && f < 0.25);                     // mostly rock
     CHECK(agate_bottom > agate_top);                 // richer lower
