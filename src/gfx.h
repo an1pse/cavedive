@@ -12,7 +12,7 @@ extern GLuint atlas_load(void);
 extern void chunk_upload(vx_chunk *chunk); // sends chunk->mesh to the GPU and releases it
 extern void chunk_rebuild_around(int x, int z); // re-mesh and upload every chunk a block change there affects
 
-// The GPU copy of light.c's grids: red is warm light (placed and carried lamps), green the machine's.
+// The GPU copy of light.c's grids: red is warm light (placed lamps, the lantern, the lamp in hand), green the machine's.
 extern void light_texture_init(void); // uploads everything; later calls reuse the texture
 extern void light_texture_sync(void); // uploads what changed since the last upload
 extern GLuint light_texture(void);

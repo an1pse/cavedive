@@ -1,6 +1,8 @@
 #include <stdio.h>
 #include "gfx.h"
 
+#define WHEEL_BURST_GAP (150 * SDL_NS_PER_MS) // wheel events closer together than this are one burst
+
 static SDL_Window *window;
 static SDL_GLContext context;
 static int window_exit = 0;
@@ -55,6 +57,18 @@ extern void window_request_close(void) {
     window_exit = 1;
 }
 
+// One swipe on a trackpad, or one spin of a smooth wheel, sends dozens of events and goes on by momentum.
+// Such a burst is passed on once. Event times tell bursts apart, so a slow frame can't split or join them.
+static void wheel_turned(const SDL_MouseWheelEvent *wheel) {
+    static Uint64 last;
+    static bool passed_on;
+    if (wheel->timestamp >= last + WHEEL_BURST_GAP) passed_on = false;
+    last = wheel->timestamp;
+    if (passed_on || wheel->y == 0) return;
+    passed_on = true;
+    on_mouse_wheel(wheel->y);
+}
+
 extern void event_poll(void) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
@@ -75,6 +89,9 @@ extern void event_poll(void) {
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
                 on_mouse_button(event.button.button);
+                break;
+            case SDL_EVENT_MOUSE_WHEEL:
+                wheel_turned(&event.wheel);
                 break;
             case SDL_EVENT_MOUSE_MOTION:
                 camera.mouse_dx += event.motion.xrel;

@@ -88,6 +88,7 @@ extern GLuint post_shader_create(void);
 
 extern void draw(shader_interface *shader_interface, float game_time);
 extern void on_mouse_button(Uint8 button);
+extern void on_mouse_wheel(float y); // once per burst of scrolling, with its first vertical step; y is never 0
 extern void on_key_down(SDL_Scancode key);
 extern void on_focus_lost(void);
 

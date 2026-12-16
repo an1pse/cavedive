@@ -213,7 +213,7 @@ extern void light_rebuild_all(void);
 extern void light_block_changed(int x, int y, int z); // call after every world_set_block
 extern void light_set_player(int x, int y, int z, uint8_t level); // level 0 turns it off
 extern uint8_t light_get(light_channel ch, int x, int y, int z);
-extern uint8_t light_claimed(int x, int y, int z); // never counts the player's own lamp
+extern uint8_t light_claimed(int x, int y, int z); // never counts the player's own light, lantern or lamp in hand
 extern bool light_take_dirty(int lo[3], int hi[3]); // inclusive box of changes since the last call
 
 extern void chunk_mesh(vx_chunk *chunk);

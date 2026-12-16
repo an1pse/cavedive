@@ -42,12 +42,13 @@ extern void edit_update(float dt) {
         chunk_rebuild_around(hit.block[0], hit.block[2]);
 }
 
-// Right click places a lamp against the face under the crosshair; with the debug switch, middle click places stone.
+// Right click places the lamp in hand against the face under the crosshair, and does nothing with the tool.
+// With the debug switch, middle click places stone.
 extern void on_mouse_button(Uint8 button) {
     if (menu.open != MENU_NONE) return;
     voxel_hit hit = aim();
     bool placed = false;
-    if (button == SDL_BUTTON_RIGHT) placed = place_lamp(&game, &hit);
+    if (button == SDL_BUTTON_RIGHT && game.held == HELD_LAMP) placed = place_lamp(&game, &hit);
     else if (button == SDL_BUTTON_MIDDLE && debug_enabled()) placed = place_block(&hit, STONE);
     if (placed) chunk_rebuild_around(hit.block[0] + hit.normal[0], hit.block[2] + hit.normal[2]);
 }

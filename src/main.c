@@ -10,9 +10,13 @@
 // Debug aids:
 //   CAVEDIVE_SHOT=out.ppm              save the back buffer after 30 frames and exit
 //   CAVEDIVE_CAMERA="x,y,z,yaw,pitch"  override the spawn camera
-//   CAVEDIVE_DARK=<0..1>               with CAVEDIVE_SHOT: no fuel, and the dark meter at this value
+//   CAVEDIVE_DARK=<0..1>               with CAVEDIVE_SHOT: tool in hand, no lantern, and the dark meter at this value
+//   CAVEDIVE_HELD=tool|lamp            with CAVEDIVE_SHOT: what is in hand
+//   CAVEDIVE_TOOL=0|1|2                with CAVEDIVE_SHOT: the tool's tier
+//   CAVEDIVE_LANTERN=1                 with CAVEDIVE_SHOT: wear the lantern, full
 //   CAVEDIVE_MENU=machine|pause        with CAVEDIVE_SHOT: start with that screen open
 //   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone
+// CAVEDIVE_DARK applies first, then HELD, TOOL and LANTERN change what they name, so they combine.
 // Runs with CAVEDIVE_SHOT or CAVEDIVE_CAMERA never load or write a save.
 static void write_screenshot(const char *path) {
     GLint vp[4];
@@ -102,7 +106,8 @@ static void lose(void) {
     else game.carried = units; // no room for a cache: the player keeps the mineral
 }
 
-// Burns fuel, then the dark meter, unless the eye is in claimed light.
+// In claimed light at the eye the dark meter refills. Elsewhere the lantern burns fuel, and without any light of
+// the player's own the meter drains.
 static void survival_update(float dt) {
     ivec3s eye = block_at(camera.position);
     survival_step(&game, light_claimed(eye.x, eye.y, eye.z) >= CLAIM_LEVEL, dt);
@@ -181,6 +186,19 @@ static void menu_act(menu_action action) {
     drop_mouse_motion(); // what arrived this frame, before the key that closed the menu
 }
 
+// What is in hand decides what can be dug, so a switch ends the dig in progress. Keeping the same item doesn't.
+static void hold(held_item item) {
+    if (item != game.held && game_select(&game, item)) edit_cancel_dig();
+}
+
+extern void on_mouse_wheel(float y) {
+    (void)y; // with two items, both directions lead to the other one
+    if (menu.open != MENU_NONE) return;
+    held_item before = game.held;
+    game_toggle_held(&game);
+    if (game.held != before) edit_cancel_dig();
+}
+
 extern void on_key_down(SDL_Scancode key) {
     if (menu.open != MENU_NONE) {
         menu_act(menu_key(&menu, &game, key));
@@ -189,6 +207,8 @@ extern void on_key_down(SDL_Scancode key) {
     switch (key) {
     case SDL_SCANCODE_ESCAPE: open_menu(MENU_PAUSE); break;
     case SDL_SCANCODE_E: if (edit_aims_at_machine()) open_menu(MENU_MACHINE); break;
+    case SDL_SCANCODE_1: hold(HELD_TOOL); break;
+    case SDL_SCANCODE_2: hold(HELD_LAMP); break;
     case SDL_SCANCODE_F: player_toggle_flying(); break;
     default: break;
     }
@@ -197,6 +217,56 @@ extern void on_key_down(SDL_Scancode key) {
 // Nobody is watching the fuel while another window has the focus. Captures go on: they must not depend on focus.
 extern void on_focus_lost(void) {
     if (menu.open == MENU_NONE && !getenv("CAVEDIVE_SHOT")) open_menu(MENU_PAUSE);
+}
+
+// Sets up the state that a capture asks for. A value that makes no sense is reported, and returns false.
+static bool capture_aids_apply(void) {
+    const char *dark = getenv("CAVEDIVE_DARK"), *held = getenv("CAVEDIVE_HELD"), *tool = getenv("CAVEDIVE_TOOL");
+    const char *lantern = getenv("CAVEDIVE_LANTERN"), *screen = getenv("CAVEDIVE_MENU");
+    if (dark) {
+        char *end;
+        float value = strtof(dark, &end);
+        if (end == dark || *end || !(value >= 0 && value <= 1)) {
+            fprintf(stderr, "CAVEDIVE_DARK must be a number from 0 to 1\n");
+            return false;
+        }
+        game.held = HELD_TOOL;
+        game.has_lantern = false;
+        game.fuel = 0;
+        game.dark = value;
+    }
+    if (held) {
+        if (strcmp(held, "tool") == 0) game_select(&game, HELD_TOOL);
+        else if (strcmp(held, "lamp") == 0) game_select(&game, HELD_LAMP); // a new game has one
+        else {
+            fprintf(stderr, "CAVEDIVE_HELD must be tool or lamp\n");
+            return false;
+        }
+    }
+    if (tool) {
+        if (tool[0] < '0' || tool[0] >= '0' + TOOL_TIERS || tool[1]) {
+            fprintf(stderr, "CAVEDIVE_TOOL must be a whole number from 0 to %d\n", TOOL_TIERS - 1);
+            return false;
+        }
+        game.tool_tier = tool[0] - '0';
+    }
+    if (lantern) {
+        if (strcmp(lantern, "1") != 0) {
+            fprintf(stderr, "CAVEDIVE_LANTERN must be 1\n");
+            return false;
+        }
+        game.has_lantern = true;
+        game.fuel = game_fuel_max(&game);
+    }
+    if (screen) {
+        if (strcmp(screen, "machine") == 0) open_menu(MENU_MACHINE);
+        else if (strcmp(screen, "pause") == 0) open_menu(MENU_PAUSE);
+        else {
+            fprintf(stderr, "CAVEDIVE_MENU must be machine or pause\n");
+            return false;
+        }
+    }
+    return true;
 }
 
 int main(void) {
@@ -218,26 +288,7 @@ int main(void) {
     light_init();
     find_save_path();
     if (!load_game()) new_game();
-    const char *dark_override = getenv("CAVEDIVE_DARK");
-    if (shot_path && dark_override) {
-        char *end;
-        float dark = strtof(dark_override, &end);
-        if (end == dark_override || *end || !(dark >= 0 && dark <= 1)) {
-            fprintf(stderr, "CAVEDIVE_DARK must be a number from 0 to 1\n");
-            return 1;
-        }
-        game.fuel = 0;
-        game.dark = dark;
-    }
-    const char *menu_override = getenv("CAVEDIVE_MENU");
-    if (shot_path && menu_override) {
-        if (strcmp(menu_override, "machine") == 0) open_menu(MENU_MACHINE);
-        else if (strcmp(menu_override, "pause") == 0) open_menu(MENU_PAUSE);
-        else {
-            fprintf(stderr, "CAVEDIVE_MENU must be machine or pause\n");
-            return 1;
-        }
-    }
+    if (shot_path && !capture_aids_apply()) return 1;
 
     const char *camera_override = getenv("CAVEDIVE_CAMERA");
     if (camera_override) {
@@ -270,7 +321,7 @@ int main(void) {
 
         post_begin();
         draw(&shader_interface, game.game_time);
-        post_end(game.fuel <= 0 ? 1 - game.dark : 0);
+        post_end(1.0f - game.dark);
         window_pixel_size(&px_w, &px_h);
         if (menu.open == MENU_NONE) hud_draw(&game, edit_crosshair(), px_w, px_h);
         else screen_draw(&menu, &game, px_w, px_h);
