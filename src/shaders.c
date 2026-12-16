@@ -103,6 +103,7 @@ static const char *ui_fragment_source =
 "   vec4 texel = texture(atlas, uv);\n"
 "   frag_color = color * texel;\n"
 // Emissive texels have alpha 200/255, and no glyph or rect does. They keep their own colour, and only the tint's alpha fades them.
+// The test relies on the atlas being sampled with nearest filtering: linear would blend edge alphas into the range.
 "   if (texel.a > 0.5f && texel.a < 0.9f) frag_color = vec4(texel.rgb, color.a);\n"
 "   if (crt && int(gl_FragCoord.y) % 3 == 0) frag_color.rgb *= SCANLINE;\n"
 "}\n";
