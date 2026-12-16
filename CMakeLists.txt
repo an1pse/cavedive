@@ -14,6 +14,7 @@ target_include_directories(glad SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/inclu
 
 # GL-free sources shared by the game and the headless probes.
 set(CAVEDIVE_CORE
+    src/mem.c
     src/world.c
     src/gen.c
     src/light.c
@@ -78,7 +79,8 @@ cavedive_probe(game)
 cavedive_probe(dig)
 cavedive_probe(menu)
 cavedive_probe(viewmodel)
-if(NOT WIN32) # it uses POSIX calls to make writing fail
+if(NOT WIN32) # they use POSIX calls to make writing and allocating fail
+    cavedive_probe(mem)
     cavedive_probe(save)
     target_compile_definitions(probe_save PRIVATE FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/probes/fixtures")
 endif()
