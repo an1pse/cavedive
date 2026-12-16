@@ -1,45 +1,16 @@
 #include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <SDL3/SDL_filesystem.h>
-#include "gfx.h"
+#include "app.h"
 
 #define MAX_FRAME_TIME 0.1f // longest frame the game believes, so a hitch costs at most this much fuel and digging
-
-// Debug aids:
-//   CAVEDIVE_SHOT=out.ppm              save the back buffer after 30 frames and exit
-//   CAVEDIVE_CAMERA="x,y,z,yaw,pitch"  override the spawn camera
-//   CAVEDIVE_DARK=<0..1>               with CAVEDIVE_SHOT: tool in hand, no lantern, and the dark meter at this value
-//   CAVEDIVE_HELD=tool|lamp            with CAVEDIVE_SHOT: what is in hand
-//   CAVEDIVE_TOOL=0|1|2                with CAVEDIVE_SHOT: the tool's tier
-//   CAVEDIVE_LANTERN=1                 with CAVEDIVE_SHOT: wear the lantern, full
-//   CAVEDIVE_MENU=machine|pause        with CAVEDIVE_SHOT: start with that screen open
-//   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone
-// CAVEDIVE_DARK applies first, then HELD, TOOL and LANTERN change what they name, so they combine.
-// Runs with CAVEDIVE_SHOT or CAVEDIVE_CAMERA never load or write a save.
-static void write_screenshot(const char *path) {
-    GLint vp[4];
-    glGetIntegerv(GL_VIEWPORT, vp);
-    int w = vp[2], h = vp[3];
-    unsigned char *pixels = malloc((size_t)w * h * 3);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, pixels);
-
-    FILE *f = fopen(path, "wb");
-    if (!f) { perror(path); free(pixels); return; }
-    fprintf(f, "P6\n%d %d\n255\n", w, h);
-    for (int y = h - 1; y >= 0; --y)
-        fwrite(pixels + (size_t)y * w * 3, 1, (size_t)w * 3, f);
-    fclose(f);
-    free(pixels);
-}
 
 static char *save_path; // NULL in a run that doesn't save
 
 // Captures and placed cameras never read or write a save, so they don't even look for the folder.
 static void find_save_path(void) {
-    if (getenv("CAVEDIVE_SHOT") || getenv("CAVEDIVE_CAMERA")) return;
+    if (!run_may_save()) return;
     char *folder = SDL_GetPrefPath("an1pse", "cavedive");
     // On macOS the path comes back even if the folder couldn't be created.
     if (!folder || !SDL_GetPathInfo(folder, NULL) || SDL_asprintf(&save_path, "%ssave.bin", folder) < 0) {
@@ -180,7 +151,7 @@ static void drop_mouse_motion(void) {
     camera.mouse_dx = camera.mouse_dy = 0.0f;
 }
 
-static void open_menu(menu_kind kind) {
+extern void open_menu(menu_kind kind) {
     edit_cancel_dig();
     menu_open(&menu, kind, &game);
 }
@@ -238,63 +209,10 @@ extern void on_key_down(SDL_Scancode key) {
 
 // Nobody is watching the fuel while another window has the focus. Captures go on: they must not depend on focus.
 extern void on_focus_lost(void) {
-    if (menu.open == MENU_NONE && !getenv("CAVEDIVE_SHOT")) open_menu(MENU_PAUSE);
-}
-
-// Sets up the state that a capture asks for. A value that makes no sense is reported, and returns false.
-static bool capture_aids_apply(void) {
-    const char *dark = getenv("CAVEDIVE_DARK"), *held = getenv("CAVEDIVE_HELD"), *tool = getenv("CAVEDIVE_TOOL");
-    const char *lantern = getenv("CAVEDIVE_LANTERN"), *screen = getenv("CAVEDIVE_MENU");
-    if (dark) {
-        char *end;
-        float value = strtof(dark, &end);
-        if (end == dark || *end || !(value >= 0 && value <= 1)) {
-            fprintf(stderr, "CAVEDIVE_DARK must be a number from 0 to 1\n");
-            return false;
-        }
-        game.held = HELD_TOOL;
-        game.has_lantern = false;
-        game.fuel = 0;
-        game.dark = value;
-    }
-    if (held) {
-        if (strcmp(held, "tool") == 0) game_select(&game, HELD_TOOL);
-        else if (strcmp(held, "lamp") == 0) game_select(&game, HELD_LAMP); // a new game has one
-        else {
-            fprintf(stderr, "CAVEDIVE_HELD must be tool or lamp\n");
-            return false;
-        }
-    }
-    if (tool) {
-        if (tool[0] < '0' || tool[0] >= '0' + TOOL_TIERS || tool[1]) {
-            fprintf(stderr, "CAVEDIVE_TOOL must be a whole number from 0 to %d\n", TOOL_TIERS - 1);
-            return false;
-        }
-        game.tool_tier = tool[0] - '0';
-    }
-    if (lantern) {
-        if (strcmp(lantern, "1") != 0) {
-            fprintf(stderr, "CAVEDIVE_LANTERN must be 1\n");
-            return false;
-        }
-        game.has_lantern = true;
-        game.fuel = game_fuel_max(&game);
-    }
-    if (screen) {
-        if (strcmp(screen, "machine") == 0) open_menu(MENU_MACHINE);
-        else if (strcmp(screen, "pause") == 0) open_menu(MENU_PAUSE);
-        else {
-            fprintf(stderr, "CAVEDIVE_MENU must be machine or pause\n");
-            return false;
-        }
-    }
-    return true;
+    if (menu.open == MENU_NONE && !capture_active()) open_menu(MENU_PAUSE);
 }
 
 int main(void) {
-    const char *shot_path = getenv("CAVEDIVE_SHOT");
-    int frame = 0;
-
     if (window_setup()) 
         return 1;
 
@@ -310,17 +228,7 @@ int main(void) {
     light_init();
     find_save_path();
     if (!load_game()) new_game();
-    if (shot_path && !capture_aids_apply()) return 1;
-
-    const char *camera_override = getenv("CAVEDIVE_CAMERA");
-    if (camera_override) {
-        vec3s eye;
-        if (sscanf(camera_override, "%f,%f,%f,%f,%f", &eye.x, &eye.y, &eye.z, &camera.yaw, &camera.pitch) != 5) {
-            fprintf(stderr, "CAVEDIVE_CAMERA must be \"x,y,z,yaw,pitch\"\n");
-            return 1;
-        }
-        player_place_eye(eye);
-    }
+    if (!capture_setup()) return 1;
     in_hand_reset();
     upload_world();
 
@@ -329,7 +237,7 @@ int main(void) {
         event_poll();
         timer_update(&timer);
         // Captures must not depend on frame timing.
-        float dt = shot_path ? 1.0f / 60.0f : fminf(timer.delta_time, MAX_FRAME_TIME);
+        float dt = capture_active() ? 1.0f / 60.0f : fminf(timer.delta_time, MAX_FRAME_TIME);
 
         if (menu.open != MENU_NONE) drop_mouse_motion();
         camera_point();
@@ -352,10 +260,7 @@ int main(void) {
         } else {
             screen_draw(&menu, &game, px_w, px_h);
         }
-        if (shot_path && ++frame == 30) {
-            write_screenshot(shot_path);
-            break;
-        }
+        if (capture_frame()) break;
         window_swap();
     }
 
