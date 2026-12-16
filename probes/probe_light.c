@@ -15,10 +15,44 @@ static void change_block(int x, int y, int z, block_type b) {
     light_block_changed(x, y, z);
 }
 
+static void check_tint_near(vec3s actual, double x, double y, double z) {
+    CHECK_NEAR(actual.x, x, 1e-4);
+    CHECK_NEAR(actual.y, y, 1e-4);
+    CHECK_NEAR(actual.z, z, 1e-4);
+}
+
+// With the lamp of check_fixed at (10, 10, 10), in its corridor along x.
+static void check_tint(void) {
+    check_tint_near(light_tint_at(30, 30, 30, 1.0f), AMBIENT_R, AMBIENT_G, AMBIENT_B); // inside rock, unlit
+    check_tint_near(light_tint_at(-5, 10, 10, 1.0f), AMBIENT_R, AMBIENT_G, AMBIENT_B); // outside the world
+    vec3s lit = light_tint_at(10, 10, 10, 1.0f); // level 14
+    CHECK(lit.x > lit.y && lit.y > lit.z && lit.x > 1.0f); // warm, and bright enough to clamp
+    for (int x = 11; x <= 24; ++x) {
+        vec3s next = light_tint_at(x, 10, 10, 1.0f);
+        CHECK(next.x < lit.x && next.y < lit.y && next.z < lit.z);
+        lit = next;
+    }
+
+    // the brightest warm light is at full strength, and only the brighter of the two warm sources counts
+    light_set_player(10, 10, 10, 15);
+    check_tint_near(light_tint_at(10, 10, 10, 1.0f),
+                    3.5 + AMBIENT_R, 3.5 * 0.88 + AMBIENT_G, 3.5 * 0.70 + AMBIENT_B);
+    light_set_player(10, 10, 10, 3);
+    vec3s both = light_tint_at(10, 10, 10, 1.0f);
+    light_set_player(10, 10, 10, 0);
+    vec3s lamp = light_tint_at(10, 10, 10, 1.0f);
+    check_tint_near(both, lamp.x, lamp.y, lamp.z);
+    CHECK(light_tint_at(10, 10, 10, 0.9f).x < lamp.x);
+
+    // the flicker wavers a little around 1, never more than the sum of its two waves
+    for (int i = 0; i < 1000; ++i) CHECK_NEAR(light_flicker(i * 0.037f), 1, 0.0451);
+}
+
 static void check_fixed(void) {
     // spreads and stops at rock
     world_set_block(10, 10, 10, LAMP);
     light_rebuild_all();
+    check_tint();
     CHECK_INT(light_get(LIGHT_FIXED, 10, 10, 10), 14);
     CHECK_INT(light_get(LIGHT_FIXED, 11, 10, 10), 13);
     CHECK_INT(light_get(LIGHT_FIXED, 23, 10, 10), 1);
@@ -97,6 +131,11 @@ static void check_machine(void) {
     CHECK_INT(light_claimed(32, 10, 10), 9);
     CHECK_INT(light_get(LIGHT_GREEN, 32, 10, 10), 9);
     CHECK_INT(light_get(LIGHT_FIXED, 32, 10, 10), 0);
+    // green, and steady while warm light flickers
+    vec3s glow = light_tint_at(30, 10, 10, 1.0f), later = light_tint_at(30, 10, 10, 0.9f);
+    double b = (pow(0.87, 4) - pow(0.87, 15)) / (1 - pow(0.87, 15)); // level 11
+    check_tint_near(glow, 0.65 * b + AMBIENT_R, 2.1 * b + AMBIENT_G, 0.95 * b + AMBIENT_B);
+    check_tint_near(later, glow.x, glow.y, glow.z);
 }
 
 static void check_dirty(void) {

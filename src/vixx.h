@@ -126,6 +126,21 @@ typedef enum { LIGHT_FIXED, LIGHT_GREEN, LIGHT_PLAYER, LIGHT_CHANNELS } light_ch
 #define MACHINE_LEVEL 11
 #define CLAIM_LEVEL 8 // light_claimed at or above this is safe territory
 
+// How light looks. The voxel shader is built from these same numbers, and light_tint_at follows its maths.
+// Plain literals only: they are pasted into the shader's source.
+#define WARM_STRENGTH 3.5f
+#define WARM_GREEN_DIM 0.55f // warm light's green and blue beside a red of 1: when dim, and what full brightness adds
+#define WARM_GREEN_RISE 0.33f
+#define WARM_BLUE_DIM 0.25f
+#define WARM_BLUE_RISE 0.45f
+#define GREEN_LIGHT_R 0.65f
+#define GREEN_LIGHT_G 2.1f
+#define GREEN_LIGHT_B 0.95f
+#define AMBIENT_R 0.018f
+#define AMBIENT_G 0.02f
+#define AMBIENT_B 0.03f
+#define FALLOFF 0.87f // brightness kept per level lost
+
 // How many tiers each upgrade has. The numbers are in game.c, and the names of tools in menu.c.
 #define TOOL_TIERS 3
 #define PACK_TIERS 4
@@ -161,6 +176,17 @@ typedef struct {
     crosshair_kind kind;
     float progress; // 0..1, while digging
 } crosshair_state;
+
+// Where the sprite of what is in hand is drawn, in sprite pixels from its rest. dy is never negative: down is positive.
+typedef struct { float dx, dy; int sprite; } held_pose; // sprite: as in atlas_held_uv
+
+// At rest, with nothing under way, only `shown` is set: to held_sprite.
+typedef struct {
+    int shown;      // the sprite on the screen, the old one until it has dropped out of sight
+    float switch_t; // seconds left of a switch
+    float walked;   // metres into the current bob
+    float swing_t;  // seconds into the shovel's swing
+} held_anim;
 
 typedef struct { int pos[3]; int units; } mineral_cache;
 
@@ -215,6 +241,8 @@ extern void light_set_player(int x, int y, int z, uint8_t level); // level 0 tur
 extern uint8_t light_get(light_channel ch, int x, int y, int z);
 extern uint8_t light_claimed(int x, int y, int z); // never counts the player's own light, lantern or lamp in hand
 extern bool light_take_dirty(int lo[3], int hi[3]); // inclusive box of changes since the last call
+extern float light_flicker(float game_time); // what warm light's brightness is multiplied by, around 1
+extern vec3s light_tint_at(int x, int y, int z, float flicker); // what the voxel shader multiplies a texel by; can exceed 1
 
 extern void chunk_mesh(vx_chunk *chunk);
 extern void chunk_mesh_release(vx_chunk *chunk); // empties chunk->mesh and keeps its buffer for the next chunk_mesh
@@ -241,6 +269,10 @@ extern float game_tool_speed(const game_state *g);
 extern void survival_step(game_state *g, bool claimed, float dt);
 extern bool survival_lost(const game_state *g);
 extern int game_apply_loss(game_state *g); // returns the carried units dropped
+
+extern int held_sprite(const game_state *g); // what is in hand, as in atlas_held_uv
+// Moves the sprite of what is in hand one frame on. `walked` is the metres covered on the ground in this frame.
+extern held_pose held_step(held_anim *a, const game_state *g, float walked, bool digging, float dt);
 
 extern float dig_hardness(int x, int y, int z); // seconds at tool speed 1; negative if undiggable
 extern int dig_required_tier(int x, int y, int z);

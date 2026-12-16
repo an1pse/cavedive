@@ -1,12 +1,4 @@
-#include <math.h>
 #include "gfx.h"
-
-// Warm light wavers as the sum of two sine waves. Speeds are in radians per second.
-#define FLICKER_SLOW_AMOUNT 0.025f
-#define FLICKER_SLOW_SPEED  10.3f
-#define FLICKER_FAST_AMOUNT 0.02f
-#define FLICKER_FAST_SPEED  23.7f
-#define FLICKER_FAST_PHASE  1.3f
 
 // Uploads chunk->mesh to the GPU, creating the chunk's buffers on first use, then releases the CPU copy.
 extern void chunk_upload(vx_chunk *chunk) {
@@ -53,12 +45,6 @@ static bool planes_bb_check(vec4s *planes, vx_bounding_box bb) {
     return true;
 }
 
-// Takes game time, not wall clock, so captures are repeatable.
-static float lamp_flicker(float t) {
-    return 1.0f + FLICKER_SLOW_AMOUNT * sinf(t * FLICKER_SLOW_SPEED)
-                + FLICKER_FAST_AMOUNT * sinf(t * FLICKER_FAST_SPEED + FLICKER_FAST_PHASE);
-}
-
 extern void draw(shader_interface *shader_interface, float game_time) {
     const float z_near = 0.1f;
     const float z_far  = 100.0f;
@@ -74,7 +60,7 @@ extern void draw(shader_interface *shader_interface, float game_time) {
             (const GLfloat *)&camera.transforms.projection);
     glUniformMatrix4fv(shader_interface->uniforms.view, 1, GL_FALSE,
             (const GLfloat *)&camera.transforms.view);
-    glUniform1f(shader_interface->uniforms.flicker, lamp_flicker(game_time));
+    glUniform1f(shader_interface->uniforms.flicker, light_flicker(game_time));
 
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_3D, light_texture());

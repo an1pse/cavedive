@@ -49,6 +49,7 @@ extern float ui_text_width(const char *s, float scale);
 extern void ui_sprite(float x, float y, float w, float h, vec4s uv, vec4s tint);
 extern void ui_end(int crt); // draws the batch; non-zero darkens every third pixel row
 
+extern void held_draw(held_pose p, vec3s tint, int px_w, int px_h); // what is in hand; go on with hud_draw, which belongs in front
 extern void hud_draw(const game_state *g, crosshair_state crosshair, int px_w, int px_h);
 extern void screen_draw(const menu_state *m, const game_state *g, int px_w, int px_h); // the open menu
 

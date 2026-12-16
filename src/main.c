@@ -82,6 +82,27 @@ static ivec3s block_at(vec3s p) {
     return (ivec3s){ (int)floorf(p.x + 0.5f), (int)floorf(p.y + 0.5f), (int)floorf(p.z + 0.5f) };
 }
 
+static held_anim in_hand; // the sprite of what the player holds
+
+// Shows what is in hand at once. Only later changes are animated.
+static void in_hand_reset(void) {
+    in_hand = (held_anim){ .shown = held_sprite(&game) };
+}
+
+// Draws what is in hand, in the light at the eye.
+static void in_hand_draw(float walked, float dt, int px_w, int px_h) {
+    ivec3s eye = block_at(camera.position);
+    held_pose pose = held_step(&in_hand, &game, walked, edit_crosshair().kind == CROSSHAIR_DIGGING, dt);
+    held_draw(pose, light_tint_at(eye.x, eye.y, eye.z, light_flicker(game.game_time)), px_w, px_h);
+}
+
+// player_update, and how many metres it moved the player over the ground.
+static float walk(float dt) {
+    vec3s from = player.position;
+    player_update(dt);
+    return hypotf(player.position.x - from.x, player.position.z - from.z);
+}
+
 // The player's own light shines from the block the eye is in.
 static void carry_lamp(void) {
     ivec3s eye = block_at(camera.position);
@@ -176,6 +197,7 @@ static void menu_act(menu_action action) {
         if (save_path && !SDL_RemovePath(save_path)) // no save to delete is fine
             SDL_Log("Couldn't delete the old save: %s", SDL_GetError());
         new_game();
+        in_hand_reset();
         upload_world();
         break;
     case ACT_CLOSE:
@@ -299,6 +321,7 @@ int main(void) {
         }
         player_place_eye(eye);
     }
+    in_hand_reset();
     upload_world();
 
     timer timer = { .last_frame = GET_SECONDS, .fps_window_start = GET_SECONDS };
@@ -310,7 +333,7 @@ int main(void) {
 
         if (menu.open != MENU_NONE) drop_mouse_motion();
         camera_point();
-        player_update(dt);
+        float walked = walk(dt);
         edit_update(dt);
         if (menu.open == MENU_NONE) {
             game.game_time += dt;
@@ -323,8 +346,12 @@ int main(void) {
         draw(&shader_interface, game.game_time);
         post_end(1.0f - game.dark);
         window_pixel_size(&px_w, &px_h);
-        if (menu.open == MENU_NONE) hud_draw(&game, edit_crosshair(), px_w, px_h);
-        else screen_draw(&menu, &game, px_w, px_h);
+        if (menu.open == MENU_NONE) {
+            in_hand_draw(walked, dt, px_w, px_h);
+            hud_draw(&game, edit_crosshair(), px_w, px_h);
+        } else {
+            screen_draw(&menu, &game, px_w, px_h);
+        }
         if (shot_path && ++frame == 30) {
             write_screenshot(shot_path);
             break;

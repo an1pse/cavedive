@@ -1,7 +1,11 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include "winrend.h"
+#include "vixx.h"
+
+// The value of a macro as text, to build shader source from the constants that C code shares.
+#define TEXT(value) #value
+#define VALUE(macro) TEXT(macro)
 
 static const char *voxel_vertex_source =
 "#version 410 core\n"
@@ -34,10 +38,11 @@ static const char *voxel_fragment_source =
 "uniform sampler3D light_tex;\n" // levels 0-15 as 0-1: red is warm, green the machine
 "uniform float flicker;\n"
 
-"const float WARM_STRENGTH = 3.5f;\n"
-"const vec3 GREEN_LIGHT = vec3(0.65f, 2.1f, 0.95f);\n"
-"const vec3 AMBIENT = vec3(0.018f, 0.02f, 0.03f);\n"
-"const float FALLOFF = 0.87f;\n" // brightness kept per level lost
+// From vixx.h. light_tint_at (light.c) does the same maths as brightness(), warm_light() and the sum in main().
+"const float WARM_STRENGTH = " VALUE(WARM_STRENGTH) ";\n"
+"const vec3 GREEN_LIGHT = vec3(" VALUE(GREEN_LIGHT_R) ", " VALUE(GREEN_LIGHT_G) ", " VALUE(GREEN_LIGHT_B) ");\n"
+"const vec3 AMBIENT = vec3(" VALUE(AMBIENT_R) ", " VALUE(AMBIENT_G) ", " VALUE(AMBIENT_B) ");\n"
+"const float FALLOFF = " VALUE(FALLOFF) ";\n"
 
 // Brightness of a light level: 0 at level 0, 1 at level 15.
 "float brightness(float level) {\n"
@@ -47,7 +52,8 @@ static const char *voxel_fragment_source =
 
 // From deep orange when dim to pale warm white when bright.
 "vec3 warm_light(float b) {\n"
-"   return vec3(1.0f, 0.55f + 0.33f * b * b, 0.25f + 0.45f * b * b) * b * WARM_STRENGTH;\n"
+"   return vec3(1.0f, " VALUE(WARM_GREEN_DIM) " + " VALUE(WARM_GREEN_RISE) " * b * b, "
+                     VALUE(WARM_BLUE_DIM) " + " VALUE(WARM_BLUE_RISE) " * b * b) * b * WARM_STRENGTH;\n"
 "}\n"
 
 "void main() {\n"

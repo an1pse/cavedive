@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include "vixx.h"
@@ -6,6 +7,13 @@
 // A changed cell holds at most MAX_LEVEL, so nothing further than this from it can change.
 #define RELIGHT_RADIUS 15
 #define LIGHT_VOLUME (WORLD_BLOCKS * CHUNK_SIZE * WORLD_BLOCKS)
+
+// Warm light wavers as the sum of two sine waves. Speeds are in radians per second.
+#define FLICKER_SLOW_AMOUNT 0.025f
+#define FLICKER_SLOW_SPEED  10.3f
+#define FLICKER_FAST_AMOUNT 0.02f
+#define FLICKER_FAST_SPEED  23.7f
+#define FLICKER_FAST_PHASE  1.3f
 
 typedef struct { int lo[3], hi[3]; } light_box; // inclusive; empty if any lo > hi
 
@@ -184,4 +192,25 @@ extern bool light_take_dirty(int lo[3], int hi[3]) {
     memcpy(hi, dirty.hi, sizeof dirty.hi);
     has_dirty = false;
     return true;
+}
+
+// Takes game time, not wall clock, so captures are repeatable.
+extern float light_flicker(float game_time) {
+    return 1.0f + FLICKER_SLOW_AMOUNT * sinf(game_time * FLICKER_SLOW_SPEED)
+                + FLICKER_FAST_AMOUNT * sinf(game_time * FLICKER_FAST_SPEED + FLICKER_FAST_PHASE);
+}
+
+// brightness() and the sum in light_tint_at are the voxel fragment shader's, so change them together.
+static float brightness(uint8_t level) {
+    const float darkest = powf(FALLOFF, MAX_LEVEL);
+    return fmaxf((powf(FALLOFF, MAX_LEVEL - level) - darkest) / (1.0f - darkest), 0.0f);
+}
+
+extern vec3s light_tint_at(int x, int y, int z, float flicker) {
+    uint8_t fixed = light_get(LIGHT_FIXED, x, y, z), player = light_get(LIGHT_PLAYER, x, y, z);
+    float b = brightness(fixed > player ? fixed : player) * flicker, warm = b * WARM_STRENGTH;
+    float green = brightness(light_get(LIGHT_GREEN, x, y, z));
+    return (vec3s){ warm + GREEN_LIGHT_R * green + AMBIENT_R,
+                    (WARM_GREEN_DIM + WARM_GREEN_RISE * b * b) * warm + GREEN_LIGHT_G * green + AMBIENT_G,
+                    (WARM_BLUE_DIM + WARM_BLUE_RISE * b * b) * warm + GREEN_LIGHT_B * green + AMBIENT_B };
 }
