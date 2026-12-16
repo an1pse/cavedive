@@ -28,6 +28,9 @@ set(CAVEDIVE_CORE
 
 add_executable(cavedive WIN32 MACOSX_BUNDLE
     src/main.c
+    src/app.c
+    src/session.c
+    src/input.c
     src/capture.c
     src/shaders.c
     src/windowing.c

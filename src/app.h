@@ -4,11 +4,21 @@
 // What the files around the frame loop share. Only they include this.
 #include "gfx.h"
 
+extern int app_run(void);        // the whole program; returns the exit code
+extern void in_hand_reset(void); // shows what is in hand at once, without the motion of a switch
+
+extern void session_start(void);   // finds the save's path, then loads the save or starts a new game
+extern void session_restart(void); // deletes the save and starts a new game; upload_world must follow
+extern void save_game(void);
+extern void survival_update(float dt); // fuel and the dark meter, and losing
+extern void upload_world(void);        // sends the whole world to the GPU, after it was replaced
+
+extern void open_menu(menu_kind kind);
+extern void drop_mouse_motion(void);
+
 extern bool capture_active(void); // CAVEDIVE_SHOT is set
 extern bool run_may_save(void);   // neither CAVEDIVE_SHOT nor CAVEDIVE_CAMERA is set
 extern bool capture_setup(void);  // applies the capture aids and CAVEDIVE_CAMERA; false if a value makes no sense
 extern bool capture_frame(void);  // call after drawing and before the swap; true once the capture is written
-
-extern void open_menu(menu_kind kind);
 
 #endif // APP_H

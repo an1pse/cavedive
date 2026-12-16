@@ -1,6 +1,7 @@
 #ifndef VIXX_H
 #define VIXX_H
 
+#include <math.h>
 #include <stdint.h>
 #include "winrend.h"
 #include "nob.h"
@@ -64,6 +65,10 @@ static inline block_type agate_for_rock(block_type rock) {
 static inline float block_half(block_type b) {
     return b == LAMP ? 0.15f : b == CACHE ? 0.25f : 0.5f;
 }
+
+// Blocks are centred on integer coordinates, so block i spans [i - 0.5, i + 0.5].
+static inline int block_coord(float v) { return (int)floorf(v + 0.5f); }
+static inline ivec3s block_containing(vec3s p) { return (ivec3s){ block_coord(p.x), block_coord(p.y), block_coord(p.z) }; }
 
 #define BLOCK_INDEX(x, y, z) ((x) + CHUNK_SIZE * ((y) + CHUNK_SIZE * (z)))
 
