@@ -13,7 +13,7 @@ open build/cavedive.app                          # launches focused
 
 C11, OpenGL 4.1 core (forward-compatible on macOS), SDL3. Developed on Apple silicon; WIN32 is wired in CMake but untested. The game target builds with `-Wall -Wextra -Wno-missing-braces` and is expected to build warning-free. `-Wno-missing-braces` exists only for cglm's `(vec3s){ x, y, z }` literals. Vendored headers in `include/` are marked SYSTEM.
 
-Dependencies are all in-tree: SDL 3.4.14 source in `vendored/SDL` (built by `add_subdirectory`), cglm, glad (its own static target), `stb_perlin.h`, `stb_image.h` (v2.34, PNG only, implemented in `atlas.c`), and `nob.h`, which is used only for its `da_*` dynamic-array macros (`NOB_IMPLEMENTATION` is never defined).
+Dependencies are all in-tree: SDL 3.4.22 source in `vendored/SDL` (built by `add_subdirectory`), cglm, glad (its own static target), `stb_perlin.h`, `stb_image.h` (v2.34, PNG only, implemented in `atlas.c`), and `nob.h`, which is used only for its `da_*` dynamic-array macros (`NOB_IMPLEMENTATION` is never defined).
 
 ## Verifying changes
 
