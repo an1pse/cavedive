@@ -76,4 +76,5 @@ cavedive_probe(menu)
 cavedive_probe(viewmodel)
 if(NOT WIN32) # it uses POSIX calls to make writing fail
     cavedive_probe(save)
+    target_compile_definitions(probe_save PRIVATE FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/probes/fixtures")
 endif()

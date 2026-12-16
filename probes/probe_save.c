@@ -225,6 +225,20 @@ static void test_round_trip(void) {
     CHECK_INT(game.credits, 999); CHECK(world_get_block(256, 46, 256) == LAMP);
 }
 
+// A file that an earlier build wrote. Never write it again: if this fails, players' saves are broken.
+static void test_old_save(void) {
+    vec3s feet; float yaw, pitch;
+    CHECK(save_read(FIXTURES "/version2.bin", &feet, &yaw, &pitch));
+    CHECK_INT(game.credits, 321);
+    CHECK_INT(world_edits.count, 5);
+    CHECK_INT(caches.count, 2);
+    CHECK_INT(world_get_block(256, 46, 256), LAMP);
+    CHECK(save_write(path, feet, yaw, pitch));
+    file_image old = read_image(FIXTURES "/version2.bin"), new = read_image(path);
+    CHECK_INT(old.size, 139);
+    CHECK(old.size == new.size && memcmp(old.bytes, new.bytes, old.size) == 0);
+}
+
 // The bytes themselves, so that a change of format can't go unnoticed.
 static void test_format(void) {
     small_game();
@@ -515,6 +529,7 @@ int main(int argc, char **argv) {
     test_edit_log();
     test_pinned();
     test_round_trip();
+    test_old_save();
     test_format();
     test_exact_state();
     test_play_on();

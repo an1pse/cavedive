@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Renders the captures that a refactoring must not change. With a third argument, compares them with that folder's.
+set -euo pipefail
+game=$1/Contents/MacOS/cavedive out=$2 original=${3:-}
+away="256,46.12,259,-90,0" # outside claimed light, with the machine in view
+mkdir -p "$out"
+shot() { # name, then the variables to set
+    local name=$1; shift
+    env "$@" CAVEDIVE_SHOT="$out/$name.ppm" "$game" > /dev/null
+}
+shot start
+shot away CAVEDIVE_CAMERA="$away"
+shot dark CAVEDIVE_CAMERA="$away" CAVEDIVE_DARK=0.5
+shot shovel CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0
+shot drill CAVEDIVE_HELD=tool CAVEDIVE_TOOL=1
+shot heavy_drill CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2
+shot lamp CAVEDIVE_HELD=lamp
+shot lantern CAVEDIVE_CAMERA="$away" CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1
+shot machine CAVEDIVE_MENU=machine
+shot pause CAVEDIVE_MENU=pause
+[ -n "$original" ] || exit 0
+for f in "$original"/*.ppm; do cmp "$f" "$out/$(basename "$f")"; done
+echo "all captures identical"

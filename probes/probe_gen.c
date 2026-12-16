@@ -170,12 +170,24 @@ static void check_tunnels(int min_walk) {
     CHECK(w >= min_walk); CHECK(e >= min_walk); CHECK(n >= min_walk); CHECK(s >= min_walk);
 }
 
+// The world that WORLD_SEED makes. If this hash changes, the edits in old saves land in different rock.
+// Other compilers and processors may round the noise differently, so only Apple silicon is checked.
+static void check_world_hash(void) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    uint64_t h = 1469598103934665603ull; // 64-bit FNV-1a
+    for (int i = 0; i < GRID_AREA; ++i)
+        for (int b = 0; b < CHUNK_VOLUME; ++b) h = (h ^ wrld.chunks[i].blocks[b]) * 1099511628211ull;
+    CHECK_INT(h, (long long)0xcf1cb1ffc510e969ull);
+#endif
+}
+
 int main(void) {
     // Tiers also work in a hand-built world that was never generated.
     world_fill(STONE);
     check_tiers();
 
     world_generate(WORLD_SEED);
+    check_world_hash();
     CHECK_INT(wrld.seed, WORLD_SEED);
     check_blocks();
     check_starting_agate();
