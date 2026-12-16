@@ -19,7 +19,7 @@ player_state player = {0};
 
 // Block indices whose unit cube overlaps the open interval (lo, hi).
 static void block_range(float lo, float hi, int *first, int *last) {
-    *first = (int)floorf(lo + 0.5f);
+    *first = block_coord(lo);
     *last  = (int)ceilf(hi + 0.5f) - 1;
 }
 

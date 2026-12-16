@@ -5,7 +5,6 @@
 
 // The atlas's font, in pixels: ASCII 32-95 in square cells.
 #define FONT_TOP 64
-#define FONT_CELL 8
 #define FONT_CELLS_PER_ROW 16
 
 typedef struct {

@@ -53,12 +53,6 @@ static int compare_indexes(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
-static void index_to_cell(int32_t index, int cell[3]) {
-    cell[0] = index % WORLD_BLOCKS;
-    cell[1] = index / WORLD_BLOCKS % CHUNK_SIZE;
-    cell[2] = index / (WORLD_BLOCKS * CHUNK_SIZE);
-}
-
 // The world already holds the last write to each cell, so the log only has to say which cells changed.
 // That makes at most one entry per logged edit, and one cache entry per cache.
 static void put_edits(byte_list *out, byte_list *cache_blocks) {
@@ -73,7 +67,7 @@ static void put_edits(byte_list *out, byte_list *cache_blocks) {
     put_u32(out, (uint32_t)n);
     for (size_t i = 0; i < n; ++i) {
         int c[3];
-        index_to_cell(cells[i], c);
+        cell_from_index(cells[i], c);
         block_type b = world_get_block(c[0], c[1], c[2]);
         put_i32(out, cells[i]);
         put_u8(out, b);
@@ -205,7 +199,7 @@ static bool edits_and_caches_valid(const save_data *s) {
         last = index;
 
         int cell[3];
-        index_to_cell(index, cell);
+        cell_from_index(index, cell);
         if (type >= BLOCK_COUNT || is_pinned_block(type) || gen_pinned(cell[0], cell[1], cell[2])) return false;
         if (type != CACHE) continue;
 
@@ -256,7 +250,7 @@ static void apply(const save_data *s) {
         const uint8_t *e = s->edits + (size_t)i * EDIT_BYTES;
         world_edit edit = { .index = get_i32(e), .type = e[4] };
         int c[3];
-        index_to_cell(edit.index, c);
+        cell_from_index(edit.index, c);
         world_write_block(c[0], c[1], c[2], edit.type);
         nob_da_append(&world_edits, edit);
     }

@@ -128,6 +128,14 @@ typedef struct {
 typedef enum { LIGHT_FIXED, LIGHT_GREEN, LIGHT_PLAYER, LIGHT_CHANNELS } light_channel;
 
 #define LIGHT_INDEX(x, y, z) ((x) + WORLD_BLOCKS * ((y) + CHUNK_SIZE * (z)))
+
+// The inverse of LIGHT_INDEX. Inline, because spreading light does this for every cell.
+static inline void cell_from_index(uint32_t index, int cell[3]) {
+    cell[0] = index % WORLD_BLOCKS;
+    cell[1] = index / WORLD_BLOCKS % CHUNK_SIZE;
+    cell[2] = index / (WORLD_BLOCKS * CHUNK_SIZE);
+}
+
 #define LAMP_LEVEL 14 // placed
 #define HELD_LAMP_LEVEL 10
 #define LANTERN_LEVEL 15

@@ -3,7 +3,6 @@
 // Sizes are in font pixels; the scale turns them into whole screen pixels.
 #define SCREEN_FONT_PIXELS 240 // screen height in font pixels, above the minimum scale
 #define MIN_SCALE 2            // unless the lines don't fit
-#define FONT_CELL 8
 #define LINE_H 13
 #define ROW_PAD 2 // highlight above and below its glyphs, which are 7 high
 #define MARGIN 8

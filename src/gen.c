@@ -197,7 +197,7 @@ static void carve_tunnel(vec3s p, float yaw, uint32_t *rng) {
     float turn = 0.0f, pitch = 0.0f;
     for (int step = 0; step < TUNNEL_STEPS; ++step) {
         int c[3];
-        for (int i = 0; i < 3; ++i) c[i] = (int)floorf(p.raw[i] + 0.5f);
+        for (int i = 0; i < 3; ++i) c[i] = block_coord(p.raw[i]);
         for (int z = c[2] - 2; z <= c[2] + 2; ++z)
             for (int y = c[1] - 2; y <= c[1] + 2; ++y)
                 for (int x = c[0] - 2; x <= c[0] + 2; ++x)

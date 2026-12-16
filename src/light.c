@@ -73,7 +73,9 @@ static void spread(uint8_t *grid) {
         for (size_t n = 0; level > 1 && n < pending[level].count; ++n) {
             uint32_t i = pending[level].items[n];
             if (grid[i] != level) continue; // raised again since it was queued
-            int x = i % WORLD_BLOCKS, y = i / WORLD_BLOCKS % CHUNK_SIZE, z = i / (WORLD_BLOCKS * CHUNK_SIZE);
+            int c[3];
+            cell_from_index(i, c);
+            int x = c[0], y = c[1], z = c[2];
             raise_light(grid, x - 1, y, z, level - 1);
             raise_light(grid, x + 1, y, z, level - 1);
             raise_light(grid, x, y - 1, z, level - 1);

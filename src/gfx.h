@@ -40,6 +40,7 @@ extern void post_end(float darkness); // 0 shows the world unchanged, 1 is the s
 
 // 2D drawing in one batch: ui_begin, then rects, text and sprites in back-to-front order, then ui_end.
 // Units are screen pixels from the top left, rounded to whole ones. Colours are 0-1, alpha not premultiplied.
+#define FONT_CELL 8 // atlas pixels, and the width and height of a character at scale 1
 extern void ui_init(GLuint atlas_texture);
 extern void ui_begin(int px_w, int px_h);
 extern void ui_rect(float x, float y, float w, float h, vec4s rgba);

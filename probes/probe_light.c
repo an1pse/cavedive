@@ -261,6 +261,15 @@ static void check_local_equals_rebuild(void) {
     for (int ch = 0; ch < LIGHT_CHANNELS; ++ch) CHECK(changed[ch] > 1000); // the series exercised every channel
 }
 
+static void check_cell_index(void) {
+    const int cells[][3] = { { 0, 0, 0 }, { 511, 63, 511 }, { 17, 5, 300 } };
+    for (size_t i = 0; i < sizeof cells / sizeof *cells; ++i) {
+        int c[3];
+        cell_from_index(LIGHT_INDEX(cells[i][0], cells[i][1], cells[i][2]), c);
+        for (int a = 0; a < 3; ++a) CHECK_INT(c[a], cells[i][a]);
+    }
+}
+
 // The world and its light are allocated once, however many games are started.
 static void check_memory(void) {
     size_t before = arena_used(&permanent);
@@ -283,6 +292,7 @@ int main(void) {
     check_borders();
     check_init_again();
     check_local_equals_rebuild();
+    check_cell_index();
     check_memory();
     PROBE_END();
 }
