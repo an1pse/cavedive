@@ -94,7 +94,10 @@ static const char *ui_fragment_source =
 "const float SCANLINE = 0.6f;\n" // brightness of every third pixel row on the CRT screen
 
 "void main() {\n"
-"   frag_color = color * texture(atlas, uv);\n"
+"   vec4 texel = texture(atlas, uv);\n"
+"   frag_color = color * texel;\n"
+// Emissive texels have alpha 200/255, and no glyph or rect does. They keep their own colour, and only the tint's alpha fades them.
+"   if (texel.a > 0.5f && texel.a < 0.9f) frag_color = vec4(texel.rgb, color.a);\n"
 "   if (crt && int(gl_FragCoord.y) % 3 == 0) frag_color.rgb *= SCANLINE;\n"
 "}\n";
 

@@ -46,7 +46,7 @@ In the machine's screen and the pause screen, W/S or the arrow keys move and Ent
 
 The window is resizable; use the green button or Ctrl+Cmd+F for fullscreen. The title bar shows the frame rate.
 
-The bottom left of the screen shows your lantern's fuel and how much you carry.
+The bottom left of the screen shows your lantern's fuel, once you own one, how much you carry, and how many lamps you have to place.
 
 ### Saving
 - The game saves when you close the machine's screen and when you quit, whether with "Save and quit", the window's close button or Cmd+Q. The next launch continues from there.

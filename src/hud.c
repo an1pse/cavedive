@@ -9,8 +9,16 @@
 #define CELL_W 5
 #define CELL_H 7 // as tall as a glyph
 #define CELL_STEP (CELL_W + 1)
-#define COUNT_GAP 3 // between the fuel bar and the carried count
+#define COUNT_GAP 3 // between the fuel bar, the carried count and the lamps
+#define ICON_W 4 // the lamp icon, as tall as a glyph
+#define ICON_H CELL_H
+#define ICON_GAP 1 // between the lamp icon and its count
 #define DARK_GAP 3 // between DARK and its cells
+// The icon shows only the flame and the post of the lamp's tile, in texels: whole ones at scale 2, two per font pixel.
+#define ICON_TILE_X 4
+#define ICON_TILE_Y 1
+#define ICON_TEXELS 2 // per font pixel
+#define ICON_NUDGE (1 / 16.0f) // keeps pixel centres off the borders between texels at odd scales
 #define CROSSHAIR_SIZE 9
 #define CROSSHAIR_THICKNESS 1
 #define RING_SIZE 15 // the square around the crosshair that fills up while digging
@@ -23,10 +31,18 @@
 
 static const vec4s FUEL_COLOR      = { 255 / 255.0f, 180 / 255.0f, 90 / 255.0f, 1.0f };
 static const vec4s COUNT_COLOR     = { 242 / 255.0f, 234 / 255.0f, 216 / 255.0f, 1.0f };
+static const vec4s ICON_TINT       = { 1.0f, 1.0f, 1.0f, 1.0f };
 static const vec4s DARK_COLOR      = { 159 / 255.0f, 199 / 255.0f, 255 / 255.0f, 1.0f };
 static const vec4s CROSSHAIR_COLOR = { 1.0f, 1.0f, 1.0f, 0.8f };
 static const vec4s BLOCKED_COLOR   = { 1.0f, 70 / 255.0f, 50 / 255.0f, 1.0f };
 static const vec4s RING_EMPTY      = { 1.0f, 1.0f, 1.0f, 0.25f };
+
+static vec4s lamp_icon_uv(void) {
+    const float texel = 1.0f / ATLAS_SIZE;
+    vec4s tile = atlas_tile_uv(LAMP - 1);
+    float u = tile.x + (ICON_TILE_X + ICON_NUDGE) * texel, v = tile.y + (ICON_TILE_Y + ICON_NUDGE) * texel;
+    return (vec4s){ u, v, u + ICON_W * ICON_TEXELS * texel, v + ICON_H * ICON_TEXELS * texel };
+}
 
 // Rounds up, so anything above zero shows a cell, but ignores float error just above a whole number.
 static int filled_cells(float fraction, int cells) {
@@ -84,15 +100,22 @@ extern void hud_draw(const game_state *g, crosshair_state crosshair, int px_w, i
     ui_begin(px_w, px_h);
 
     int x = INSET * s, y = px_h - (INSET + CELL_H) * s;
-    float fuel_max = game_fuel_max(g); // 0 without the lantern
-    cells_draw(x, y, s, FUEL_CELLS, fuel_max > 0 ? g->fuel / fuel_max : 0, FUEL_COLOR);
+    if (g->has_lantern) {
+        cells_draw(x, y, s, FUEL_CELLS, g->fuel / game_fuel_max(g), FUEL_COLOR);
+        x += (FUEL_CELLS * CELL_STEP + COUNT_GAP) * s;
+    }
     char count[32];
     snprintf(count, sizeof count, "%d/%d", g->carried, game_capacity(g));
-    ui_text(x + (FUEL_CELLS * CELL_STEP + COUNT_GAP) * s, y, s, count, COUNT_COLOR);
+    ui_text(x, y, s, count, COUNT_COLOR);
+    x += (int)ui_text_width(count, s) + COUNT_GAP * s;
+    ui_sprite(x, y, ICON_W * s, ICON_H * s, lamp_icon_uv(), ICON_TINT);
+    x += (ICON_W + ICON_GAP) * s;
+    snprintf(count, sizeof count, "%d", g->lamps);
+    ui_text(x, y, s, count, COUNT_COLOR);
 
     crosshair_draw(crosshair, px_w, px_h, s);
 
-    if (g->fuel <= 0 && g->dark < 1) {
+    if (g->dark < 1) {
         const char *label = "DARK";
         int label_w = (int)ui_text_width(label, s) + DARK_GAP * s;
         int width = label_w + (DARK_CELLS * CELL_STEP - 1) * s;

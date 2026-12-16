@@ -9,6 +9,21 @@ extern GLuint atlas_load(void);
 // Centre of the atlas's opaque white texel, for drawing untextured shapes.
 #define ATLAS_WHITE_UV ((vec2s){ 127.5f / ATLAS_SIZE, 63.5f / ATLAS_SIZE })
 
+// Parts of the atlas for ui_sprite, as (u0, v0, u1, v1).
+static inline vec4s atlas_tile_uv(int tile) {
+    vec2s uv = atlas_tile_origin(tile);
+    return (vec4s){ uv.x, uv.y, uv.x + ATLAS_TILE_SIZE, uv.y + ATLAS_TILE_SIZE };
+}
+
+#define HELD_SPRITE_SIZE 32 // atlas pixels
+#define HELD_SPRITE_TOP 96
+
+// What is in hand: 0 shovel, 1 drill, 2 better drill, 3 lamp.
+static inline vec4s atlas_held_uv(int index) {
+    const float size = (float)HELD_SPRITE_SIZE / ATLAS_SIZE, u = index * size, v = (float)HELD_SPRITE_TOP / ATLAS_SIZE;
+    return (vec4s){ u, v, u + size, v + size };
+}
+
 extern void chunk_upload(vx_chunk *chunk); // sends chunk->mesh to the GPU and releases it
 extern void chunk_rebuild_around(int x, int z); // re-mesh and upload every chunk a block change there affects
 
@@ -23,13 +38,15 @@ extern void post_resize(int px_w, int px_h); // a size of zero is fine
 extern void post_begin(void);
 extern void post_end(float darkness); // 0 shows the world unchanged, 1 is the strongest
 
-// 2D drawing in one batch: ui_begin, then rects and text in back-to-front order, then ui_end.
+// 2D drawing in one batch: ui_begin, then rects, text and sprites in back-to-front order, then ui_end.
 // Units are screen pixels from the top left, rounded to whole ones. Colours are 0-1, alpha not premultiplied.
 extern void ui_init(GLuint atlas_texture);
 extern void ui_begin(int px_w, int px_h);
 extern void ui_rect(float x, float y, float w, float h, vec4s rgba);
 extern void ui_text(float x, float y, float scale, const char *s, vec4s rgba); // 8 px cells times scale
 extern float ui_text_width(const char *s, float scale);
+// Part of the atlas. The tint multiplies its colours, except emissive texels, and tint.a fades all of it.
+extern void ui_sprite(float x, float y, float w, float h, vec4s uv, vec4s tint);
 extern void ui_end(int crt); // draws the batch; non-zero darkens every third pixel row
 
 extern void hud_draw(const game_state *g, crosshair_state crosshair, int px_w, int px_h);

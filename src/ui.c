@@ -66,6 +66,10 @@ extern void ui_rect(float x, float y, float w, float h, vec4s rgba) {
     quad(x, y, w, h, ATLAS_WHITE_UV, ATLAS_WHITE_UV, rgba);
 }
 
+extern void ui_sprite(float x, float y, float w, float h, vec4s uv, vec4s tint) {
+    quad(x, y, w, h, (vec2s){ uv.x, uv.y }, (vec2s){ uv.z, uv.w }, tint);
+}
+
 extern void ui_text(float x, float y, float scale, const char *s, vec4s rgba) {
     const float size = FONT_CELL * scale;
     for (; *s; ++s, x += size) {
