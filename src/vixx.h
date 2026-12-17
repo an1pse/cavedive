@@ -161,7 +161,7 @@ static inline void cell_from_index(uint32_t index, int cell[3]) {
 #define TOOL_TIERS 3
 #define PACK_TIERS 4
 
-typedef enum { HELD_TOOL, HELD_LAMP } held_item;
+typedef enum { HELD_TOOL, HELD_LAMP, HELD_LADDER } held_item;
 
 typedef struct {
     int credits, stake; // stake: percent of the machine owned, 0..100
@@ -169,12 +169,13 @@ typedef struct {
     bool has_lantern; // worn, and lit while there is fuel
     int pack_tier;
     int lamps; // placeable lamps in stock, the one in hand included
-    held_item held; // HELD_LAMP only while lamps > 0
+    held_item held; // HELD_LAMP only while lamps > 0, HELD_LADDER only while ladders > 0
     int carried;
     float fuel; // seconds of lantern left
     float dark; // 1 full .. 0 lost
     bool machine_owned;
     float game_time;
+    int ladders; // placeable ladders in stock, the one in hand included
 } game_state;
 
 typedef struct {
@@ -225,7 +226,7 @@ typedef struct {
     bool spared;     // the machine gave a free lamp as its screen opened
 } menu_state;
 
-typedef enum { ECON_TOOL, ECON_LANTERN, ECON_PACK, ECON_LAMP, ECON_STAKE } econ_kind;
+typedef enum { ECON_TOOL, ECON_LANTERN, ECON_PACK, ECON_LAMP, ECON_LADDER, ECON_STAKE } econ_kind;
 
 extern vx_world wrld;
 extern world_edit_list world_edits; // every player edit since world_generate, in order
@@ -273,12 +274,13 @@ extern bool econ_buy_tool(game_state *g);
 extern bool econ_buy_lantern(game_state *g); // it comes full
 extern bool econ_buy_pack(game_state *g);
 extern bool econ_buy_lamp(game_state *g);
+extern bool econ_buy_ladder(game_state *g);
 extern int econ_next_cost(econ_kind kind, const game_state *g); // -1 when maxed
 extern bool game_valid(const game_state *g); // a state that play can reach; loading accepts no other
 extern int game_capacity(const game_state *g);
 extern float game_fuel_max(const game_state *g); // 0 without the lantern
 extern int game_light_level(const game_state *g); // what the player shines with, 0 for nothing
-extern bool game_select(game_state *g, held_item h); // false if there is no lamp to take in hand
+extern bool game_select(game_state *g, held_item h); // false if there is no lamp or ladder to take in hand
 extern void game_toggle_held(game_state *g);
 extern bool game_lifeline(game_state *g); // a free lamp for a player with none and too poor to buy one
 extern float game_tool_speed(const game_state *g);

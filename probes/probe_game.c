@@ -24,6 +24,35 @@ static void test_start_and_holding(void) {
     CHECK(game_select(&g, HELD_LAMP)); CHECK_INT(game_light_level(&g), 10);
 }
 
+static void test_ladders(void) {
+    game_state g; game_new(&g);
+    CHECK_INT(g.ladders, 0); CHECK(!game_select(&g, HELD_LADDER)); CHECK(g.held == HELD_LAMP);
+    g.credits = 59; CHECK(!econ_buy_ladder(&g)); CHECK_INT(g.ladders, 0);
+    g.credits = 120; CHECK(econ_buy_ladder(&g)); CHECK(econ_buy_ladder(&g)); CHECK_INT(g.ladders, 2); CHECK_INT(g.credits, 0);
+    CHECK_INT(econ_next_cost(ECON_LADDER, &g), 60);
+    CHECK(game_select(&g, HELD_LADDER)); CHECK(g.held == HELD_LADDER); CHECK(game_valid(&g));
+    // cycling: tool -> lamp -> ladder -> tool
+    game_select(&g, HELD_TOOL); game_toggle_held(&g); CHECK(g.held == HELD_LAMP);
+    game_toggle_held(&g); CHECK(g.held == HELD_LADDER); game_toggle_held(&g); CHECK(g.held == HELD_TOOL);
+    // skipping: no lamps, tool goes straight to ladder
+    g.lamps = 0; game_toggle_held(&g); CHECK(g.held == HELD_LADDER); game_toggle_held(&g); CHECK(g.held == HELD_TOOL);
+    // no ladders: lamp goes back to the tool
+    game_new(&g); game_toggle_held(&g); CHECK(g.held == HELD_TOOL);
+    game_toggle_held(&g); CHECK(g.held == HELD_LAMP); game_toggle_held(&g); CHECK(g.held == HELD_TOOL);
+    // invalid: ladder in hand with none, or a negative stock
+    game_state bad = g; bad.held = HELD_LADDER; bad.ladders = 0; CHECK(!game_valid(&bad));
+    bad = g; bad.ladders = -1; CHECK(!game_valid(&bad));
+    // a loss keeps ladders, and a ladder in hand
+    g.ladders = 3; g.lamps = 0; g.credits = 100; game_select(&g, HELD_LADDER); g.dark = 0;
+    game_apply_loss(&g); CHECK_INT(g.ladders, 3); CHECK(g.held == HELD_LADDER); CHECK(game_valid(&g));
+    // with a ladder in stock, a lamp in hand and none left still falls back to the tool
+    g.held = HELD_LAMP; g.lamps = 0; game_apply_loss(&g); CHECK(g.held == HELD_TOOL); CHECK(game_valid(&g));
+    // Holding a ladder gives no light: the dark drains as with the tool.
+    game_new(&g); g.ladders = 1; game_select(&g, HELD_LADDER);
+    CHECK_INT(game_light_level(&g), 0);
+    survive(&g, false, 150); CHECK_NEAR(g.dark, 0.5f, 1e-3);
+}
+
 static void test_lantern(void) {
     game_state g; game_new(&g);
     CHECK_NEAR(game_fuel_max(&g), 0, 0); CHECK_INT(econ_next_cost(ECON_LANTERN, &g), 1000);
@@ -111,7 +140,7 @@ static void test_valid(void) {
     game_state g = new_game; g.held = HELD_TOOL; CHECK(game_valid(&g));
     g.lamps = 0; CHECK(game_valid(&g));
     g.held = HELD_LAMP; CHECK(!game_valid(&g));
-    g = new_game; g.held = (held_item)2; CHECK(!game_valid(&g));
+    g = new_game; g.held = (held_item)3; CHECK(!game_valid(&g));
     g.held = (held_item)-1; CHECK(!game_valid(&g));
     g = new_game; g.fuel = 0.1f; CHECK(!game_valid(&g)); // no lantern to hold it
     g.has_lantern = true; CHECK(game_valid(&g));
@@ -175,6 +204,7 @@ int main(void) {
     g.credits = 49; CHECK(!econ_buy_stake(&g)); CHECK_INT(g.stake, 0); CHECK_INT(g.credits, 49);
 
     test_start_and_holding();
+    test_ladders();
     test_lantern();
     test_survival();
     test_lifeline();

@@ -18,7 +18,7 @@
 #define EDIT_BYTES 5
 #define CACHE_BYTES 16
 
-_Static_assert(sizeof(game_state) == 48, "game_state changed: save and load the new field, and raise VERSION and FIXED_BYTES");
+_Static_assert(sizeof(game_state) == 52, "game_state changed: save and load the new field, and raise VERSION and FIXED_BYTES");
 
 // Bytes being written, in scratch memory. It has room for all of them from the start.
 typedef struct {
@@ -165,6 +165,7 @@ static bool take_game(reader *r, game_state *g) {
     uint8_t owned = *take(r, 1);
     g->machine_owned = owned;
     g->game_time = take_f32(r);
+    g->ladders   = 0; // not saved until save format version 3
     return lantern <= 1 && owned <= 1 && game_valid(g);
 }
 

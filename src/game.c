@@ -7,6 +7,7 @@ static const float TOOL_SPEED[TOOL_TIERS] = { 1.0f, 1.6f, 2.4f };
 static const int CAPACITY[PACK_TIERS] = { 10, 20, 35, 60 };
 
 #define PLACEABLE_LAMP_COST 40
+#define LADDER_COST 60
 #define LANTERN_COST 1000
 #define LANTERN_FUEL 300.0f // seconds
 // Hundredths of a credit per unit sold, so that every percent of stake raises the price.
@@ -36,8 +37,9 @@ static bool in_table(int tier, int tiers) { return tier >= 0 && tier < tiers; }
 // The comparisons are written so that NaN fails them.
 bool game_valid(const game_state *g) {
     return in_table(g->tool_tier, TOOL_TIERS) && in_table(g->pack_tier, PACK_TIERS)
-        && g->credits >= 0 && g->lamps >= 0
-        && (g->held == HELD_TOOL || (g->held == HELD_LAMP && g->lamps > 0))
+        && g->credits >= 0 && g->lamps >= 0 && g->ladders >= 0
+        && (g->held == HELD_TOOL || (g->held == HELD_LAMP && g->lamps > 0)
+            || (g->held == HELD_LADDER && g->ladders > 0))
         && g->stake >= 0 && g->stake <= 100 && g->machine_owned == (g->stake == 100)
         && g->carried >= 0 && g->carried <= game_capacity(g)
         && g->fuel >= 0 && g->fuel <= game_fuel_max(g)
@@ -57,6 +59,7 @@ int econ_next_cost(econ_kind kind, const game_state *g) {
     case ECON_LANTERN: return g->has_lantern ? -1 : LANTERN_COST;
     case ECON_PACK: return g->pack_tier < PACK_TIERS - 1 ? PACK_COST[g->pack_tier] : -1;
     case ECON_LAMP: return PLACEABLE_LAMP_COST;
+    case ECON_LADDER: return LADDER_COST;
     case ECON_STAKE: return g->stake < 100 ? econ_stake_cost(g->stake) : -1;
     }
     return -1;
@@ -108,6 +111,12 @@ bool econ_buy_lamp(game_state *g) {
     return true;
 }
 
+bool econ_buy_ladder(game_state *g) {
+    if (!pay(g, ECON_LADDER)) return false;
+    ++g->ladders;
+    return true;
+}
+
 int game_capacity(const game_state *g) { return CAPACITY[g->pack_tier]; }
 float game_fuel_max(const game_state *g) { return g->has_lantern ? LANTERN_FUEL : 0; }
 float game_tool_speed(const game_state *g) { return TOOL_SPEED[g->tool_tier]; }
@@ -120,11 +129,17 @@ int game_light_level(const game_state *g) {
 
 bool game_select(game_state *g, held_item h) {
     if (h == HELD_LAMP && g->lamps <= 0) return false;
+    if (h == HELD_LADDER && g->ladders <= 0) return false;
     g->held = h;
     return true;
 }
 
-void game_toggle_held(game_state *g) { game_select(g, g->held == HELD_TOOL ? HELD_LAMP : HELD_TOOL); }
+// Tool, lamp, ladder, tool; an item with no stock is skipped.
+void game_toggle_held(game_state *g) {
+    for (int i = 1; i < 3; ++i)
+        if (game_select(g, (held_item)((g->held + i) % 3))) return;
+    g->held = HELD_TOOL;
+}
 
 bool game_lifeline(game_state *g) {
     if (g->lamps > 0 || g->credits >= PLACEABLE_LAMP_COST) return false;
@@ -155,6 +170,6 @@ int game_apply_loss(game_state *g) {
     g->carried = 0;
     g->fuel = game_fuel_max(g);
     g->dark = 1.0f;
-    if (g->lamps == 0) g->held = HELD_TOOL;
+    if (g->held == HELD_LAMP && g->lamps == 0) g->held = HELD_TOOL; // a ladder in hand stays
     return dropped;
 }

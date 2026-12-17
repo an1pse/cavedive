@@ -11,14 +11,14 @@ static void test_machine_and_pause(void) {
     char L[MAX_LINES][MENU_COLS]; int hl; int n = menu_lines(&m, &g, L, MAX_LINES, &hl);
     CHECK(n >= 9); CHECK(strstr(L[0], "ASSAY") != NULL); CHECK(strstr(L[hl], "SELL") != NULL);
     g.carried = 4; CHECK(menu_key(&m, &g, SDL_SCANCODE_RETURN) == ACT_NONE); CHECK_INT(g.credits, 20);
-    menu_key(&m, &g, SDL_SCANCODE_W); CHECK_INT(m.selected, 6); // wraps to CLOSE
+    menu_key(&m, &g, SDL_SCANCODE_W); CHECK_INT(m.selected, 7); // wraps to CLOSE
     CHECK(menu_key(&m, &g, SDL_SCANCODE_RETURN) == ACT_CLOSE);
     m.selected = 1; CHECK(menu_key(&m, &g, SDL_SCANCODE_RETURN) == ACT_NONE); CHECK_INT(g.tool_tier, 0); // too poor
     CHECK_INT(g.credits, 20);
     CHECK(menu_key(&m, &g, SDL_SCANCODE_E) == ACT_CLOSE);
     CHECK(menu_key(&m, &g, SDL_SCANCODE_ESCAPE) == ACT_CLOSE);
     CHECK(m.open == MENU_MACHINE); // closing is the caller's job
-    g.stake = 99; g.credits = 2000; m.selected = 5; menu_key(&m, &g, SDL_SCANCODE_RETURN);
+    g.stake = 99; g.credits = 2000; m.selected = 6; menu_key(&m, &g, SDL_SCANCODE_RETURN);
     n = menu_lines(&m, &g, L, MAX_LINES, &hl); CHECK(strstr(L[0], "THIS MACHINE IS YOURS") != NULL);
     for (int i = 0; i < n; ++i) CHECK(strlen(L[i]) < MENU_COLS);
 
@@ -31,21 +31,21 @@ static void test_machine_and_pause(void) {
 
 // Each purchase through the keys: refused one credit short, then bought for exactly its price.
 static void test_purchases(void) {
-    static const int price[] = { 0, 400, 1000, 200, 40, 50 };
-    for (int item = 1; item <= 5; ++item) {
+    static const int price[] = { 0, 400, 1000, 200, 40, 60, 50 };
+    for (int item = 1; item <= 6; ++item) {
         game_state g; game_new(&g); menu_state m = {0};
         menu_open(&m, MENU_MACHINE, &g);
         for (int i = 0; i < item; ++i) CHECK(menu_key(&m, &g, i % 2 ? SDL_SCANCODE_S : SDL_SCANCODE_DOWN) == ACT_NONE);
         CHECK_INT(m.selected, item);
         g.lamps = 0; g.held = HELD_TOOL;
         g.credits = price[item] - 1; CHECK(menu_key(&m, &g, SDL_SCANCODE_SPACE) == ACT_NONE);
-        CHECK_INT(g.tool_tier + g.has_lantern + g.pack_tier + g.lamps + g.stake, 0);
+        CHECK_INT(g.tool_tier + g.has_lantern + g.pack_tier + g.lamps + g.ladders + g.stake, 0);
         CHECK_INT(g.credits, price[item] - 1); CHECK_NEAR(g.fuel, 0, 0);
         g.credits = price[item]; CHECK(menu_key(&m, &g, SDL_SCANCODE_SPACE) == ACT_NONE);
         CHECK_INT(item == 1 ? g.tool_tier : item == 2 ? g.has_lantern : item == 3 ? g.pack_tier
-                : item == 4 ? g.lamps : g.stake, 1);
+                : item == 4 ? g.lamps : item == 5 ? g.ladders : g.stake, 1);
         CHECK_INT(g.credits, 0);
-        CHECK_INT(g.tool_tier + g.has_lantern + g.pack_tier + g.lamps + g.stake, 1);
+        CHECK_INT(g.tool_tier + g.has_lantern + g.pack_tier + g.lamps + g.ladders + g.stake, 1);
         CHECK_NEAR(g.fuel, item == 2 ? 300 : 0, 1e-4); // the lantern comes full
     }
 }
@@ -54,7 +54,7 @@ static void test_navigation(void) {
     game_state g; game_new(&g); menu_state m = {0};
     CHECK(menu_key(&m, &g, SDL_SCANCODE_RETURN) == ACT_NONE);
     menu_open(&m, MENU_MACHINE, &g);
-    menu_key(&m, &g, SDL_SCANCODE_UP); CHECK_INT(m.selected, 6);
+    menu_key(&m, &g, SDL_SCANCODE_UP); CHECK_INT(m.selected, 7);
     menu_key(&m, &g, SDL_SCANCODE_DOWN); CHECK_INT(m.selected, 0);
     menu_key(&m, &g, SDL_SCANCODE_X); CHECK_INT(m.selected, 0);
 
@@ -93,7 +93,7 @@ static void check_lines(const menu_state *m, const game_state *g) {
         for (const char *c = L[i]; *c; ++c) CHECK(*c >= ' ' && *c <= '_');
     }
     if (m->open != MENU_MACHINE) return;
-    CHECK(ends_with(L[hl], m->selected == 2 && g->has_lantern ? "LANTERN: OWNED" : m->selected == 0 ? "CR" : m->selected == 6 ? "CLOSE"
+    CHECK(ends_with(L[hl], m->selected == 2 && g->has_lantern ? "LANTERN: OWNED" : m->selected == 0 ? "CR" : m->selected == 7 ? "CLOSE"
                   : econ_next_cost(m->selected - 1, g) < 0 ? " MAXED" : "CR"));
 }
 
@@ -129,7 +129,7 @@ static void test_lines(void) {
         g.credits = credits[i % 2]; g.carried = carried[i / 2 % 2]; g.stake = stake[i / 4 % 3]; g.lamps = lamps[i / 12 % 2];
         g.machine_owned = g.stake == 100;
         g.tool_tier = tier < 2 ? tier : 2; g.pack_tier = tier; g.has_lantern = tier == 3;
-        for (m.selected = 0; m.selected < 7; ++m.selected) check_lines(&m, &g);
+        for (m.selected = 0; m.selected < 8; ++m.selected) check_lines(&m, &g);
     }
     // The last state was the longest: everything maxed.
     CHECK(has_line(&m, &g, "SELL 60 RED @ 25CR = 1500CR"));
@@ -163,7 +163,7 @@ static void test_spared(void) {
     menu_lines(&m, &g, L, MAX_LINES, &hl);
     CHECK(strstr(L[0], "ASSAY") != NULL); CHECK(strcmp(L[1], "THE MACHINE SPARES YOU A LAMP") == 0);
     CHECK(L[2][0] == '-'); CHECK(strstr(L[hl], "SELL") != NULL); // under the title, above the rule
-    for (m.selected = 0; m.selected < 7; ++m.selected) check_lines(&m, &g);
+    for (m.selected = 0; m.selected < 8; ++m.selected) check_lines(&m, &g);
 
     // It stays while buying, and for the owned machine, where the title is double size.
     g.credits = 1000; m.selected = 2; menu_key(&m, &g, SDL_SCANCODE_RETURN);
@@ -171,7 +171,7 @@ static void test_spared(void) {
     CHECK(m.spared); CHECK(has_line(&m, &g, "THE MACHINE SPARES YOU A LAMP")); CHECK(has_line(&m, &g, "LANTERN: OWNED"));
     g.machine_owned = true; g.stake = 100;
     CHECK(has_line(&m, &g, "THE MACHINE SPARES YOU A LAMP")); CHECK(has_line(&m, &g, "THIS MACHINE IS YOURS"));
-    for (m.selected = 0; m.selected < 7; ++m.selected) check_lines(&m, &g);
+    for (m.selected = 0; m.selected < 8; ++m.selected) check_lines(&m, &g);
 
     // The next opening decides afresh; the pause screen never says it.
     g.machine_owned = false; g.stake = 0; g.credits = 100;

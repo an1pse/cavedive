@@ -5,7 +5,7 @@
 #define MINERAL_NAME "RED" // placeholder; in capitals, like every line
 #define SPARED_LINE "THE MACHINE SPARES YOU A LAMP"
 
-enum { SELL, TOOL, LANTERN, PACK, BUY_LAMP, STAKE, CLOSE, MACHINE_ITEMS };
+enum { SELL, TOOL, LANTERN, PACK, BUY_LAMP, BUY_LADDER, STAKE, CLOSE, MACHINE_ITEMS };
 enum { RESUME, SAVE_QUIT, NEW_GAME, PAUSE_ITEMS };
 
 static const char *const TOOL_NAME[] = { "SHOVEL", "DRILL", "HEAVY DRILL" };
@@ -36,6 +36,7 @@ static menu_action machine_activate(int item, game_state *g) {
     case LANTERN:  econ_buy_lantern(g); break;
     case PACK:     econ_buy_pack(g); break;
     case BUY_LAMP: econ_buy_lamp(g); break;
+    case BUY_LADDER: econ_buy_ladder(g); break;
     case STAKE:    econ_buy_stake(g); break;
     case CLOSE:    return ACT_CLOSE;
     }
@@ -116,6 +117,10 @@ static void machine_item_line(char out[MENU_COLS], int item, const game_state *g
     case BUY_LAMP:
         snprintf(label, sizeof label, "PLACEABLE LAMP (HAVE %d)", g->lamps);
         priced_line(out, label, econ_next_cost(ECON_LAMP, g));
+        break;
+    case BUY_LADDER:
+        snprintf(label, sizeof label, "LADDER (HAVE %d)", g->ladders);
+        priced_line(out, label, econ_next_cost(ECON_LADDER, g));
         break;
     case STAKE:
         cost = econ_next_cost(ECON_STAKE, g);
