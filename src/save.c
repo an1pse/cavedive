@@ -256,6 +256,7 @@ static void apply(const save_data *s) {
         nob_da_append(&world_edits, edit);
     }
     caches.count = 0;
+    placed_ladders.count = 0;
     for (uint32_t i = 0; i < s->n_caches; ++i) {
         const uint8_t *c = s->caches + (size_t)i * CACHE_BYTES;
         mineral_cache m = { .pos = { get_i32(c), get_i32(c + 4), get_i32(c + 8) }, .units = get_i32(c + 12) };

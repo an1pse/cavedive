@@ -46,6 +46,7 @@ static uint32_t float_bits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
 static void fresh_game(void) {
     world_generate(WORLD_SEED);
     caches.count = 0;
+    placed_ladders.count = 0;
     game_new(&game);
     light_rebuild_all();
 }
@@ -210,8 +211,11 @@ static void test_round_trip(void) {
 
     world_generate(WORLD_SEED); game_new(&game); caches.count = 0;
     game.held = HELD_TOOL; // so that a loaded `held` can't be a leftover
+    ladder_record leftover = { .start = { 100, 30, 101 }, .type = LADDER_NX, .length = 2 };
+    nob_da_append(&placed_ladders, leftover);
     vec3s feet; float yaw, pitch;
     CHECK(save_read(path, &feet, &yaw, &pitch));
+    CHECK_INT((int)placed_ladders.count, 0); // the other world's ladders are gone
     CHECK(world_get_block(256, 46, 256) == LAMP); CHECK(world_get_block(100, 30, 100) == STONE);
     CHECK_INT(game.credits, 321); CHECK_INT(game.stake, 7); CHECK_INT(game.tool_tier, 1); CHECK_INT(game.lamps, 2);
     CHECK(game.has_lantern); CHECK_NEAR(game.fuel, 120, 1e-6); CHECK_INT(game.held, HELD_LAMP);

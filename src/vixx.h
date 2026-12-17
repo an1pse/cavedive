@@ -16,6 +16,9 @@
 #define WORLD_BLOCKS (WORLD_SIZE*CHUNK_SIZE)
 #define WORLD_SEED 1337u
 
+#define REACH 6.0f // how far the player can dig, place and aim
+#define PLAYER_HALF_WIDTH 0.3f
+
 // Mesh vertex: chunk-local position (3) + normal (3) + atlas UV (2).
 #define VERTEX_FLOATS 8
 
@@ -33,11 +36,17 @@ enum {
     AIR, SOFT, STONE, HARD, AGATE_SOFT, BOUNDARY, LAMP, CACHE,
     MACHINE_BODY, MACHINE_SCREEN, MACHINE_PANEL, MACHINE_KEYS,
     AGATE_STONE, AGATE_HARD,
+    // A wall ladder is named for the side its wall is on: LADDER_PX hugs a wall at +x.
+    LADDER_PX, LADDER_NX, LADDER_PZ, LADDER_NZ, BRIDGE_X, BRIDGE_Z,
     BLOCK_COUNT
 };
 
+static inline bool block_is_wall_ladder(block_type b) { return b >= LADDER_PX && b <= LADDER_NZ; }
+static inline bool block_is_bridge(block_type b) { return b == BRIDGE_X || b == BRIDGE_Z; }
+static inline bool block_is_ladder(block_type b) { return block_is_wall_ladder(b) || block_is_bridge(b); }
+
 static inline bool block_solid(block_type b) {
-    return b != AIR && b != LAMP && b != CACHE;
+    return b != AIR && b != LAMP && b != CACHE && !block_is_ladder(b);
 }
 
 static inline bool block_is_agate(block_type b) {
@@ -213,6 +222,20 @@ typedef struct {
     size_t capacity;
 } mineral_cache_list;
 
+#define LADDER_MAX 8 // cells
+
+typedef enum { LADDER_NONE, LADDER_UP, LADDER_DOWN, LADDER_ACROSS } ladder_form;
+
+// A ladder's cells run from its start towards +y, or for a bridge towards +x or +z.
+typedef struct { ladder_form form; block_type type; int start[3]; int length; } ladder_plan;
+typedef struct { int start[3]; block_type type; int length; } ladder_record;
+
+typedef struct {
+    ladder_record *items;
+    size_t count;
+    size_t capacity;
+} ladder_list;
+
 #define MENU_COLS 48      // a line's characters, terminator included
 #define MENU_MAX_LINES 16 // at least as many as any screen has
 
@@ -233,6 +256,7 @@ extern world_edit_list world_edits; // every player edit since world_generate, i
 extern player_state player;
 extern game_state game;
 extern mineral_cache_list caches; // one entry per CACHE block
+extern ladder_list placed_ladders; // every ladder cell is in exactly one
 extern menu_state menu; // while one is open, the world takes no input
 
 extern void world_generate(uint32_t seed);
@@ -245,10 +269,11 @@ extern void world_fill(block_type b);
 extern bool block_is_machine(block_type b);
 extern block_type world_get_block(int x, int y, int z);
 extern bool world_solid_at(int x, int y, int z); // everything outside the world is solid
+extern bool world_free_at(int x, int y, int z); // air inside the world
 extern bool world_write_block(int x, int y, int z, block_type block); // generation and save loading, never a player edit
 extern bool world_set_block(int x, int y, int z, block_type block); // a player edit, kept in world_edits
-extern voxel_hit world_raycast(vec3s origin, vec3s dir, float max_dist); // lamps and caches only where they're drawn
-extern voxel_hit world_raycast_solid(vec3s origin, vec3s dir, float max_dist); // sees through lamps and caches
+extern voxel_hit world_raycast(vec3s origin, vec3s dir, float max_dist); // lamps, caches and ladders only where they're drawn
+extern voxel_hit world_raycast_solid(vec3s origin, vec3s dir, float max_dist); // sees through lamps, caches and ladders
 extern size_t world_affected_chunks(int x, int z, vx_chunk *out[3]);
 
 extern void light_init(void); // dark grids, no player source; follow with light_rebuild_all
@@ -303,9 +328,18 @@ extern bool spawn_floor_mend(int out[3]); // puts rock back under the spawn poin
 extern bool cache_drop(int x, int y, int z, int units, int out[3]); // into the nearest air cell, returned in out
 extern int cache_take(int x, int y, int z, int max_units); // units taken; an emptied cache disappears
 
+// What a right click would place, from the eye, the look (a unit vector) and the player's feet. LADDER_NONE if nothing fits.
+extern ladder_plan ladder_plan_for(vec3s eye, vec3s front, vec3s feet);
+// Like digging, these two change blocks and light, and the caller re-meshes.
+extern bool ladder_place(game_state *g, const ladder_plan *p); // the last one leaves the tool in hand
+extern bool ladder_take(game_state *g, int x, int y, int z); // the whole ladder that this cell is part of
+extern void ladder_cell(const ladder_record *r, int i, int out[3]);
+extern const ladder_record *ladder_at(int x, int y, int z); // NULL if none; placing and taking make it invalid
+extern bool ladders_consistent(void); // records and ladder cells match; scans the whole world
+
 // Replaces the file at `path` in one step. On failure it is left as it was, and the reason goes to stderr.
 extern bool save_write(const char *path, vec3s feet, float yaw, float pitch);
-// Replaces the world, its edits and light, `game` and `caches`; light_init must have run. False changes nothing.
+// Replaces the world, its edits and light, `game`, `caches` and `placed_ladders`; light_init must have run. False changes nothing.
 extern bool save_read(const char *path, vec3s *feet, float *yaw, float *pitch);
 // Whether save_read would accept the file. Only probe_save needs it: a real load rebuilds the world, which is slow.
 extern bool save_valid(const char *path);

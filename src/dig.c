@@ -3,17 +3,12 @@
 
 // Hardness is the seconds a block takes at tool speed 1.
 static const float ROCK_HARDNESS[3] = { 1.0f, 2.0f, 3.5f }; // by rock tier, agate included
-#define OBJECT_HARDNESS 0.2f // lamps and caches
+#define OBJECT_HARDNESS 0.2f // lamps, caches and ladders
 #define UNDIGGABLE      -1.0f
 
 #define CACHE_DROP_RADIUS 2 // a dropped cache lands in the 5x5x5 box around the spot
 
 mineral_cache_list caches;
-
-// world_get_block alone also reads AIR outside the world.
-static bool free_cell(int x, int y, int z) {
-    return !world_solid_at(x, y, z) && world_get_block(x, y, z) == AIR;
-}
 
 static void change_block(int x, int y, int z, block_type b) {
     world_set_block(x, y, z, b);
@@ -29,19 +24,21 @@ extern float dig_hardness(int x, int y, int z) {
     block_type b = world_get_block(x, y, z);
     int tier = block_rock_tier(b);
     if (tier >= 0) return ROCK_HARDNESS[tier];
-    return b == LAMP || b == CACHE ? OBJECT_HARDNESS : UNDIGGABLE;
+    return b == LAMP || b == CACHE || block_is_ladder(b) ? OBJECT_HARDNESS : UNDIGGABLE;
 }
 
 static bool can_dig(const game_state *g, int x, int y, int z) {
     if (dig_hardness(x, y, z) < 0 || g->tool_tier < dig_required_tier(x, y, z)) return false;
     block_type b = world_get_block(x, y, z);
-    if (g->held == HELD_LAMP && b != LAMP) return false; // a lamp in hand only picks up lamps
+    if (g->held != HELD_TOOL && b != LAMP && !block_is_ladder(b)) return false; // a lamp or ladder in hand only picks those up
     return (!block_is_agate(b) && b != CACHE) || g->carried < game_capacity(g);
 }
 
 // Finishes digging a block: pays out what it holds and removes it. False if a cache still has units left.
 static bool collect(game_state *g, int x, int y, int z) {
-    switch (world_get_block(x, y, z)) {
+    block_type b = world_get_block(x, y, z);
+    if (block_is_ladder(b)) return ladder_take(g, x, y, z);
+    switch (b) {
     case CACHE:
         g->carried += cache_take(x, y, z, game_capacity(g) - g->carried);
         return world_get_block(x, y, z) != CACHE;
@@ -74,14 +71,14 @@ extern dig_result dig_step(dig_state *d, game_state *g, const voxel_hit *hit, bo
 extern crosshair_kind dig_crosshair(const game_state *g, const voxel_hit *hit, bool held) {
     if (!held || !hit->hit) return CROSSHAIR_IDLE;
     if (can_dig(g, hit->block[0], hit->block[1], hit->block[2])) return CROSSHAIR_DIGGING;
-    return g->held == HELD_LAMP ? CROSSHAIR_IDLE : CROSSHAIR_BLOCKED; // red means the tool in hand fails
+    return g->held == HELD_TOOL ? CROSSHAIR_BLOCKED : CROSSHAIR_IDLE; // red means the tool in hand fails
 }
 
 extern bool place_block(const voxel_hit *hit, block_type b) {
     const int *n = hit->normal;
     if (!hit->hit || (!n[0] && !n[1] && !n[2])) return false;
     int x = hit->block[0] + n[0], y = hit->block[1] + n[1], z = hit->block[2] + n[2];
-    if (!free_cell(x, y, z) || player_overlaps_block(x, y, z)) return false;
+    if (!world_free_at(x, y, z) || player_overlaps_block(x, y, z)) return false;
     change_block(x, y, z, b);
     return true;
 }
@@ -95,7 +92,7 @@ extern bool place_lamp(game_state *g, const voxel_hit *hit) {
 extern bool spawn_floor_mend(int out[3]) {
     ivec3s feet = block_containing(world_spawn_point());
     int x = feet.x, y = feet.y - 1, z = feet.z;
-    if (!free_cell(x, y, z)) return false;
+    if (!world_free_at(x, y, z)) return false;
     change_block(x, y, z, SOFT);
     out[0] = x; out[1] = y; out[2] = z;
     return true;
@@ -108,7 +105,7 @@ extern bool cache_drop(int x, int y, int z, int units, int out[3]) {
         for (int dy = -r; dy <= r; ++dy)
             for (int dz = -r; dz <= r; ++dz)
                 for (int dx = -r; dx <= r; ++dx) {
-                    if (abs(dx) + abs(dy) + abs(dz) != dist || !free_cell(x + dx, y + dy, z + dz)) continue;
+                    if (abs(dx) + abs(dy) + abs(dz) != dist || !world_free_at(x + dx, y + dy, z + dz)) continue;
                     mineral_cache c = { .pos = { x + dx, y + dy, z + dz }, .units = units };
                     nob_da_append(&caches, c);
                     change_block(c.pos[0], c.pos[1], c.pos[2], CACHE);

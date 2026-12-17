@@ -20,6 +20,7 @@ set(CAVEDIVE_CORE
     src/light.c
     src/game.c
     src/dig.c
+    src/ladder.c
     src/menu.c
     src/viewmodel.c
     src/save.c
@@ -77,6 +78,7 @@ cavedive_probe(mesh)
 cavedive_probe(light)
 cavedive_probe(game)
 cavedive_probe(dig)
+cavedive_probe(ladder)
 cavedive_probe(menu)
 cavedive_probe(viewmodel)
 if(NOT WIN32) # they use POSIX calls to make writing and allocating fail

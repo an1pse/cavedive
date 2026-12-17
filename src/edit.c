@@ -1,7 +1,5 @@
 #include "gfx.h"
 
-#define REACH 6.0f
-
 static dig_state digging;
 static crosshair_kind crosshair;
 

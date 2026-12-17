@@ -261,6 +261,16 @@ static void check_local_equals_rebuild(void) {
     for (int ch = 0; ch < LIGHT_CHANNELS; ++ch) CHECK(changed[ch] > 1000); // the series exercised every channel
 }
 
+// Light passes through ladders: a lamp under a bridge lights the cell above it.
+static void check_bridge(void) {
+    for (int z = 110; z <= 120; ++z) for (int y = 8; y <= 12; ++y) carve_x(110, 120, y, z);
+    light_rebuild_all();
+    change_block(115, 10, 115, BRIDGE_X);
+    change_block(115, 9, 115, LAMP);
+    CHECK_INT(light_get(LIGHT_FIXED, 115, 10, 115), 13);
+    CHECK_INT(light_get(LIGHT_FIXED, 115, 11, 115), 12);
+}
+
 static void check_cell_index(void) {
     const int cells[][3] = { { 0, 0, 0 }, { 511, 63, 511 }, { 17, 5, 300 } };
     for (size_t i = 0; i < sizeof cells / sizeof *cells; ++i) {
@@ -292,6 +302,7 @@ int main(void) {
     check_borders();
     check_init_again();
     check_local_equals_rebuild();
+    check_bridge();
     check_cell_index();
     check_memory();
     PROBE_END();

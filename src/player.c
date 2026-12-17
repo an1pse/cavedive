@@ -4,7 +4,6 @@
 #include <string.h>
 #include "vixx.h"
 
-#define HALF_WIDTH     0.3f
 #define PLAYER_HEIGHT  1.8f
 #define EYE_HEIGHT     1.62f
 #define WALK_SPEED     4.5f
@@ -25,8 +24,8 @@ static void block_range(float lo, float hi, int *first, int *last) {
 
 static void player_bounds(float lo[3], float hi[3]) {
     vec3s p = player.position;
-    lo[0] = p.x - HALF_WIDTH; lo[1] = p.y;          lo[2] = p.z - HALF_WIDTH;
-    hi[0] = p.x + HALF_WIDTH; hi[1] = p.y + PLAYER_HEIGHT; hi[2] = p.z + HALF_WIDTH;
+    lo[0] = p.x - PLAYER_HALF_WIDTH; lo[1] = p.y;          lo[2] = p.z - PLAYER_HALF_WIDTH;
+    hi[0] = p.x + PLAYER_HALF_WIDTH; hi[1] = p.y + PLAYER_HEIGHT; hi[2] = p.z + PLAYER_HALF_WIDTH;
 }
 
 static bool solid_in_box(const float lo[3], const float hi[3]) {
@@ -72,8 +71,8 @@ static void move_axis(int axis, float delta) {
             }
     if (limit == INT_MAX || limit == INT_MIN) return;
 
-    float below = axis == 1 ? 0.0f : HALF_WIDTH;   // extent from position toward -axis
-    float above = axis == 1 ? PLAYER_HEIGHT : HALF_WIDTH; // extent from position toward +axis
+    float below = axis == 1 ? 0.0f : PLAYER_HALF_WIDTH;   // extent from position toward -axis
+    float above = axis == 1 ? PLAYER_HEIGHT : PLAYER_HALF_WIDTH; // extent from position toward +axis
     if (delta > 0.0f) {
         player.position.raw[axis] = limit - 0.5f - above - SKIN;
     } else {

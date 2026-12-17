@@ -47,6 +47,10 @@ extern bool world_solid_at(int x, int y, int z) {
     return !in_world(x, y, z) || block_solid(world_get_block(x, y, z));
 }
 
+extern bool world_free_at(int x, int y, int z) {
+    return in_world(x, y, z) && world_get_block(x, y, z) == AIR;
+}
+
 // For generation and save loading only: never a player edit. Returns false outside the world.
 extern bool world_write_block(int x, int y, int z, block_type block) {
     if (!in_world(x, y, z)) return false;

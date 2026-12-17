@@ -298,15 +298,16 @@ static void test_crosshair(void) {
     }
 }
 
-// A lamp in hand digs only placed lamps, whatever the tool, and the crosshair never turns red.
-static void test_lamp_in_hand(void) {
+// A lamp or a ladder in hand digs only placed lamps and ladders, whatever the tool, and the crosshair never turns red.
+static void test_object_in_hand(void) {
     const voxel_hit h = hit_at(60, 60, 10, 0, 1, 0);
-    for (int tool = 0; tool < TOOL_TIERS; ++tool)
+    for (held_item held = HELD_LAMP; held <= HELD_LADDER; ++held) for (int tool = 0; tool < TOOL_TIERS; ++tool)
         for (block_type b = SOFT; b < BLOCK_COUNT; ++b) {
-            game_state g; game_new(&g); g.tool_tier = tool;
+            game_state g; game_new(&g); g.tool_tier = tool; g.ladders = 1; game_select(&g, held);
+            const bool object = b == LAMP || block_is_ladder(b);
             world_set_block(60, 60, 10, b);
-            check_crosshair(g, h, b == LAMP ? CROSSHAIR_DIGGING : CROSSHAIR_IDLE);
-            if (b == LAMP) continue;
+            check_crosshair(g, h, object ? CROSSHAIR_DIGGING : CROSSHAIR_IDLE);
+            if (object) continue;
             dig_state d = {0};
             for (int i = 0; i < 40; ++i) CHECK(dig_step(&d, &g, &h, true, 0.1f) == DIG_NONE);
             CHECK_NEAR(d.progress, 0, 0); CHECK(!d.active);
@@ -319,6 +320,24 @@ static void test_lamp_in_hand(void) {
     dig_state d = {0};
     CHECK(steps_to_break(&d, &g, &h, 3) > 0);
     CHECK_INT(g.lamps, 2); CHECK(g.held == HELD_LAMP); CHECK(world_get_block(60, 60, 10) == AIR);
+}
+
+// Digging any cell of a ladder returns the whole of it, whatever is in hand and however full the pack.
+static void test_ladders(void) {
+    static const held_item hands[] = { HELD_TOOL, HELD_LAMP, HELD_LADDER };
+    for (int y = 11; y <= 13; ++y) { world_set_block(71, y, 11, AIR); light_block_changed(71, y, 11); }
+    for (int i = 0; i < 3; ++i) {
+        game_state g; game_new(&g); g.ladders = 2; g.carried = game_capacity(&g);
+        const ladder_plan plan = { LADDER_UP, LADDER_NX, { 71, 11, 11 }, 3 };
+        CHECK(ladder_place(&g, &plan)); CHECK_INT(g.ladders, 1);
+        CHECK_NEAR(dig_hardness(71, 12, 11), 0.2f, 1e-6); CHECK_INT(dig_required_tier(71, 12, 11), 0);
+        game_select(&g, hands[i]);
+        const voxel_hit h = hit_at(71, 11 + i, 11, 1, 0, 0);
+        dig_state d = {0};
+        int steps = steps_to_break(&d, &g, &h, 5); CHECK(steps >= 2 && steps <= 3);
+        CHECK_INT(g.ladders, 2); CHECK(g.held == hands[i]); CHECK_INT((int)placed_ladders.count, 0);
+        for (int y = 11; y <= 13; ++y) CHECK(world_get_block(71, y, 11) == AIR);
+    }
 }
 
 static void test_last_lamp(void) {
@@ -410,7 +429,8 @@ int main(void) {
     test_caches(&g);
     test_spawn_floor();
     test_crosshair();
-    test_lamp_in_hand();
+    test_object_in_hand();
+    test_ladders();
     test_last_lamp();
     test_switch_while_digging();
     test_play_stays_valid();
