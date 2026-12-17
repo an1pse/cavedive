@@ -7,6 +7,9 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
 endif()
 
+# SDL is linked into the program, so that the app runs without an SDL library beside it.
+set(SDL_SHARED OFF CACHE BOOL "Build SDL as a shared library" FORCE)
+set(SDL_STATIC ON CACHE BOOL "Build SDL as a static library" FORCE)
 add_subdirectory(vendored/SDL EXCLUDE_FROM_ALL)
 
 add_library(glad STATIC include/glad/src/gl.c)
