@@ -8,19 +8,16 @@
 
 ladder_list placed_ladders;
 
-// The axis that a ladder's cells run along.
-static int run_axis(block_type b) { return b == BRIDGE_X ? 0 : b == BRIDGE_Z ? 2 : 1; }
-
 extern void ladder_cell(const ladder_record *r, int i, int out[3]) {
     for (int a = 0; a < 3; ++a) out[a] = r->start[a];
-    out[run_axis(r->type)] += i;
+    out[ladder_axis(r->type)] += i;
 }
 
 extern const ladder_record *ladder_at(int x, int y, int z) {
     const int cell[3] = { x, y, z };
     for (size_t i = 0; i < placed_ladders.count; ++i) {
         const ladder_record *r = &placed_ladders.items[i];
-        int axis = run_axis(r->type), along = cell[axis] - r->start[axis];
+        int axis = ladder_axis(r->type), along = cell[axis] - r->start[axis];
         int b = (axis + 1) % 3, c = (axis + 2) % 3;
         if (along >= 0 && along < r->length && cell[b] == r->start[b] && cell[c] == r->start[c]) return r;
     }

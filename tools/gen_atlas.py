@@ -17,6 +17,7 @@ CELLS_PER_ROW = 16
 FONT_Y = 64
 SPRITE = 32
 SPRITE_Y = 96
+LADDER_SPRITE = 64, 32  # the bottom row is full, so this one takes the place of tiles 20, 21, 28 and 29
 LIT = 255
 EMISSIVE = 200
 EDGE_SHADE = 0.8
@@ -62,9 +63,9 @@ FONT = [
 """,
 ]
 
-# What the player holds, left to right in the atlas. A dot is transparent, and SPRITE_COLORS has the rest. The
-# working end points up and left. Whatever leaves the picture does so at the bottom, the only side that lies on the
-# edge of the screen. The light falls from the upper left.
+# What the player holds, left to right in the atlas, except the ladder, which is at LADDER_SPRITE. A dot is transparent,
+# and SPRITE_COLORS has the rest. The working end points up and left. Whatever leaves the picture does so at the bottom,
+# the only side that lies on the edge of the screen. The light falls from the upper left.
 HELD = [
     # Shovel
     """
@@ -205,6 +206,41 @@ HELD = [
 ............zssszzzneeCCCCCCCC..
 ................WwneeeCCCCCCCC..
 ................WwneeeeCCCCCCCC.
+""",
+    # Ladder
+    """
+................................
+................................
+..............BBBB..............
+..............Bbbc..............
+...............Bbbc.............
+...............Bbbc.............
+................Bbbc............
+................Bbbc............
+..BBBB..........oBbbc...........
+..Bbbc........oooBbbc...........
+...Bbbc.....ooooO.Bbbc..........
+...Bbbc...ooooOO..Bbbc..........
+....BbbcooooOO.....Bbbc.........
+....BbbcooOO.......Bbbc.........
+.....BbbcO.........oBbbc........
+.....Bbbc........oooBbbc........
+......Bbbc.....ooooO.Bbbc.......
+......Bbbc...ooooOO..Bbbc.......
+.......BbbcooooOO.....Bbbc......
+.......BbbcooOO.......Bbbc......
+........BbbcO.........oBbbc.....
+........Bbbc........oooBbbc.....
+.........Bbbc.....ooooO.Bbbc....
+.........Bbbc...ooooOO..Bbbc....
+..........BbbcooooOO.....Bbbc...
+..........BbbcooOO.......Bbbc...
+...........BbbcO.........oBbbc..
+...........Bbbc........oooBbbc..
+............Bbbc.....ooooO.Bbbc.
+............Bbbc...ooooOO..Bbbc.
+.............BbbcooooOO.....Bbbc
+.............BbbcooOO.......Bbbc
 """,
 ]
 
@@ -368,12 +404,30 @@ def machine_keys(x, y):
     return (224, 110, 60) if x > 12 and y < 6 else (235, 225, 200)
 
 
+LADDER_RAIL = (217, 203, 168), (180, 166, 134)  # lit and shaded
+LADDER_RUNG = (196, 69, 44), (150, 48, 30)
+
+
+def ladder(x, y):
+    """Two rails with rungs between them, and nothing in the gaps: the voxel shader cuts those out."""
+    if x in (2, 3, 12, 13):
+        return LADDER_RAIL[x in (3, 13)]
+    if 3 < x < 12 and y % 4 in (1, 2):
+        return LADDER_RUNG[y % 4 == 2]
+    return 0, 0, 0, 0
+
+
+def ladder_along_x(x, y):
+    return ladder(y, x)
+
+
 # (draw, has the darker edge), in block_type order from SOFT: the tile of block b is b - 1.
 TILES = [
     (soft, True), (stone, True), (hard, True), (agate_in(soft, soft_rim), True), (boundary, True),
     (lamp, False), (cache, False),
     (machine_body, True), (machine_screen, True), (machine_panel, True), (machine_keys, True),
     (agate_in(stone, stone_rim), True), (agate_in(hard, hard_rim), True),
+    (ladder, False), (ladder, False), (ladder, False), (ladder, False), (ladder_along_x, False), (ladder, False),
 ]
 
 
@@ -404,10 +458,11 @@ def main():
     for i, art in enumerate(HELD):
         rows = art.split()
         assert len(rows) == SPRITE and all(len(row) == SPRITE for row in rows), f"sprite {i}"
+        left, top = LADDER_SPRITE if i == len(HELD) - 1 else (i * SPRITE, SPRITE_Y)
         for y, row in enumerate(rows):
             for x, key in enumerate(row):
                 if key != ".":
-                    put(i * SPRITE + x, SPRITE_Y + y, *SPRITE_COLORS[key])
+                    put(left + x, top + y, *SPRITE_COLORS[key])
 
     put(*WHITE_TEXEL, 255, 255, 255)
 

@@ -82,18 +82,20 @@ extern size_t world_affected_chunks(int x, int z, vx_chunk *out[3]) {
     return n;
 }
 
-// Whether the ray meets the small cube in the cell it is in, at most max_dist away. `o` is relative to the cube's
-// centre. The normal is the face it enters, or zero if it starts inside.
-static bool ray_meets_cube(const float o[3], const float d[3], float half, float max_dist, int normal[3]) {
+// Whether the ray meets the box that the block in its cell is drawn as, at most max_dist away. `o` is relative to the
+// cell's centre. The normal is the face it enters, or zero if it starts inside.
+static bool ray_meets_box(const float o[3], const float d[3], block_type b, float max_dist, int normal[3]) {
+    float lo[3], hi[3];
+    block_box(b, lo, hi);
     float enter = -INFINITY, leave = INFINITY;
     int axis = 0;
     for (int i = 0; i < 3; ++i) {
         if (d[i] == 0.0f) {
-            if (fabsf(o[i]) > half) return false;
+            if (o[i] < lo[i] || o[i] > hi[i]) return false;
             continue;
         }
-        float side = d[i] > 0.0f ? half : -half;
-        float t_in = (-side - o[i]) / d[i], t_out = (side - o[i]) / d[i];
+        float front = d[i] > 0.0f ? lo[i] : hi[i], back = d[i] > 0.0f ? hi[i] : lo[i];
+        float t_in = (front - o[i]) / d[i], t_out = (back - o[i]) / d[i];
         if (t_in > enter) { enter = t_in; axis = i; }
         if (t_out < leave) leave = t_out;
     }
@@ -129,7 +131,7 @@ static voxel_hit raycast(vec3s origin, vec3s dir, float max_dist, bool solid_onl
         bool hit = block_solid(b);
         if (!hit && b != AIR && !solid_only) {
             const float from_centre[3] = { origin.x - cell[0], origin.y - cell[1], origin.z - cell[2] };
-            hit = ray_meets_cube(from_centre, d, block_half(b), max_dist, result.normal);
+            hit = ray_meets_box(from_centre, d, b, max_dist, result.normal);
         }
         if (hit) {
             result.hit = true;

@@ -4,7 +4,15 @@
 #define ALL_FACES  0x3f
 
 // Keeps interpolated UVs off the tile's edge, where rounding could pick a texel of the next tile.
-#define UV_INSET (1.0f / 32 / ATLAS_SIZE)
+#define TEXEL_INSET (1.0f / 32)
+#define UV_INSET (TEXEL_INSET / ATLAS_SIZE)
+
+// Where a ladder's tile has its first rail, across the rails, and a place between two rungs, along them. In texels.
+#define RAIL_TEXEL 2
+#define GAP_TEXEL  3
+#define STRIP_TEXELS 2 // the width of a rail, and of the gap
+// From a ladder's side to the outer edge of its rail, in blocks, as the wide faces draw it.
+#define RAIL_MARGIN ((RAIL_TEXEL - TEXEL_INSET) / (ATLAS_TILE_TEXELS - 2 * TEXEL_INSET))
 
 // `right` and `up` are the texture's axes as seen from outside the cube, and right x up = normal.
 static const struct { int normal[3], right[3], up[3]; } cube_faces[6] = {
@@ -26,23 +34,58 @@ static int face_tile(block_type b, int face) {
     return b - 1;
 }
 
+// The part of the atlas that a face shows: from lo to hi, in texels from the tile's top left.
+typedef struct { int tile, lo[2], hi[2]; } face_art;
+
+static int axis_of(const int direction[3]) { return direction[0] ? 0 : direction[1] ? 1 : 2; }
+
+// A ladder's wide faces show the whole tile, and its narrow ones a strip: along its sides a rail, and at its ends the
+// gap between two rungs, where only the two rails are cut across.
+static face_art ladder_art(block_type b, int face, const float size[3]) {
+    const int right = axis_of(cube_faces[face].right), up = axis_of(cube_faces[face].up);
+    const bool narrow_u = size[right] < 0.5f, narrow_v = size[up] < 0.5f;
+    const bool is_end = axis_of(cube_faces[face].normal) == ladder_axis(b);
+    const int strip = is_end ? GAP_TEXEL : RAIL_TEXEL;
+
+    // The rails run along u in BRIDGE_X's tile and along v in the others.
+    const bool along_u = is_end ? narrow_u : right == ladder_axis(b);
+    const block_type shown = along_u ? BRIDGE_X : b == BRIDGE_X ? BRIDGE_Z : b;
+
+    face_art art = { .tile = shown - 1, .hi = { ATLAS_TILE_TEXELS, ATLAS_TILE_TEXELS } };
+    if (narrow_u) { art.lo[0] = strip; art.hi[0] = strip + STRIP_TEXELS; }
+    if (narrow_v) { art.lo[1] = strip; art.hi[1] = strip + STRIP_TEXELS; }
+    return art;
+}
+
 // The vertices of one face of a block at chunk-local (0, 0, 0).
 typedef float face_vertices[6][VERTEX_FLOATS];
 
 static void make_face(block_type b, int face, face_vertices out) {
     const int *n = cube_faces[face].normal, *r = cube_faces[face].right, *u = cube_faces[face].up;
-    const float half = block_half(b);
-    const float span = ATLAS_TILE_SIZE - 2 * UV_INSET;
-    const vec2s tile = atlas_tile_origin(face_tile(b, face));
+    float lo[3], hi[3], size[3];
+    block_box(b, lo, hi);
+    for (int a = 0; a < 3; ++a) size[a] = hi[a] - lo[a];
+
+    face_art art = { .tile = face_tile(b, face), .hi = { ATLAS_TILE_TEXELS, ATLAS_TILE_TEXELS } };
+    if (block_is_ladder(b)) {
+        art = ladder_art(b, face, size);
+        // The tile leaves a margin beside the rails. A side drawn at the cell's edge would float there, so it moves in to the rail.
+        const int across = axis_of(n);
+        const bool is_side = across != ladder_axis(b) && size[across] == 1.0f;
+        if (is_side) { lo[across] += RAIL_MARGIN; hi[across] -= RAIL_MARGIN; }
+    }
+    const vec2s tile = atlas_tile_origin(art.tile);
+    const float u0 = tile.x + (float)art.lo[0] / ATLAS_SIZE + UV_INSET, u1 = tile.x + (float)art.hi[0] / ATLAS_SIZE - UV_INSET;
+    const float v0 = tile.y + (float)art.lo[1] / ATLAS_SIZE + UV_INSET, v1 = tile.y + (float)art.hi[1] / ATLAS_SIZE - UV_INSET;
 
     for (int i = 0; i < 6; ++i) {
         int s = face_corners[i][0], t = face_corners[i][1];
         for (int a = 0; a < 3; ++a) {
-            out[i][a] = half * (n[a] + s * r[a] + t * u[a]);
+            out[i][a] = n[a] + s * r[a] + t * u[a] > 0 ? hi[a] : lo[a];
             out[i][3 + a] = n[a];
         }
-        out[i][6] = tile.x + UV_INSET + span * (1 + s) / 2;
-        out[i][7] = tile.y + UV_INSET + span * (1 - t) / 2;
+        out[i][6] = s > 0 ? u1 : u0;
+        out[i][7] = t > 0 ? v0 : v1;
     }
 }
 
@@ -91,7 +134,7 @@ static void find_shown_faces(const vx_chunk *chunk, int y, int z, uint8_t shown[
     mark_open(shown, block_row(chunk, y - 1, z), 4);
     mark_open(shown, block_row(chunk, y + 1, z), 5);
     for (int x = 0; x < CHUNK_SIZE; ++x) {
-        // Lamps and caches are small cubes: no neighbour ever hides a face.
+        // Lamps, caches and ladders don't fill their cells: no neighbour ever hides a face.
         uint8_t not_full = row[x] == AIR ? 0 : ALL_FACES;
         shown[x] = block_solid(row[x]) ? shown[x] : not_full;
     }

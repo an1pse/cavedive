@@ -18,9 +18,11 @@ static inline vec4s atlas_tile_uv(int tile) {
 #define HELD_SPRITE_SIZE 32 // atlas pixels
 #define HELD_SPRITE_TOP 96
 
-// What is in hand: 0 shovel, 1 drill, 2 better drill, 3 lamp.
+// What is in hand: 0 shovel, 1 drill, 2 better drill, 3 lamp, 4 ladder. The first four fill the bottom row, so the ladder
+// sits on its own among the tiles, at (64, 32).
 static inline vec4s atlas_held_uv(int index) {
-    const float size = (float)HELD_SPRITE_SIZE / ATLAS_SIZE, u = index * size, v = (float)HELD_SPRITE_TOP / ATLAS_SIZE;
+    const int x = index == 4 ? 64 : index * HELD_SPRITE_SIZE, y = index == 4 ? 32 : HELD_SPRITE_TOP;
+    const float size = (float)HELD_SPRITE_SIZE / ATLAS_SIZE, u = (float)x / ATLAS_SIZE, v = (float)y / ATLAS_SIZE;
     return (vec4s){ u, v, u + size, v + size };
 }
 

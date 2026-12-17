@@ -26,6 +26,7 @@
 #define ATLAS_SIZE 128 // pixels
 #define ATLAS_TILES_PER_ROW 8
 #define ATLAS_TILE_SIZE (1.0f / ATLAS_TILES_PER_ROW) // in UV units
+#define ATLAS_TILE_TEXELS (ATLAS_SIZE / ATLAS_TILES_PER_ROW)
 
 static inline vec2s atlas_tile_origin(int tile) {
     return (vec2s){ tile % ATLAS_TILES_PER_ROW * ATLAS_TILE_SIZE, tile / ATLAS_TILES_PER_ROW * ATLAS_TILE_SIZE };
@@ -73,9 +74,22 @@ static inline block_type agate_for_rock(block_type rock) {
     }
 }
 
-// Half the width of the cube a block is drawn as, centred in its cell. Aiming hits the same cube.
-static inline float block_half(block_type b) {
-    return b == LAMP ? 0.15f : b == CACHE ? 0.25f : 0.5f;
+// The axis that a ladder's cells, and its rails, run along: 0 x, 1 y, 2 z.
+static inline int ladder_axis(block_type b) { return b == BRIDGE_X ? 0 : b == BRIDGE_Z ? 2 : 1; }
+
+// The box a block is drawn as, relative to the centre of its cell. Aiming hits the same box.
+static inline void block_box(block_type b, float lo[3], float hi[3]) {
+    const float panel = 0.5f - 2 / 16.0f, slab = 0.5f - 3 / 16.0f; // the inner sides of a wall ladder and a bridge
+    const float half = b == LAMP ? 0.15f : b == CACHE ? 0.25f : 0.5f;
+    for (int a = 0; a < 3; ++a) { lo[a] = -half; hi[a] = half; }
+    switch (b) {
+    case LADDER_PX: lo[0] = panel; break;
+    case LADDER_NX: hi[0] = -panel; break;
+    case LADDER_PZ: lo[2] = panel; break;
+    case LADDER_NZ: hi[2] = -panel; break;
+    case BRIDGE_X: case BRIDGE_Z: lo[1] = slab; break;
+    default: break;
+    }
 }
 
 // Blocks are centred on integer coordinates, so block i spans [i - 0.5, i + 0.5].
@@ -123,7 +137,7 @@ typedef struct {
 typedef struct {
     bool hit;
     int block[3];  // world coordinates of the block the ray hit, not always a solid one
-    int normal[3]; // face the ray entered through; zero if the ray started inside its cube
+    int normal[3]; // face the ray entered through; zero if the ray started inside its box
 } voxel_hit;
 
 typedef struct {

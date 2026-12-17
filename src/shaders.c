@@ -58,13 +58,15 @@ static const char *voxel_fragment_source =
 
 "void main() {\n"
 "   vec4 texel = texture(atlas, uv);\n"
+// The gaps of a ladder. Nearest filtering never mixes their 0 with the alpha beside them.
+"   if (texel.a == 0.0f) discard;\n"
 // Emissive texels have alpha 200 in the atlas, all others 255.
 "   if (texel.a < 0.9f) {\n"
 "       frag_color = vec4(texel.rgb, 1.0f);\n"
 "       return;\n"
 "   }\n"
 // Sampled level with the centre of the cell the face looks into: the next block for a full
-// face, the object's own cell for a lamp or cache. Along the face, filtering blends in the
+// face, the block's own cell for a face inside it, like a lamp's or a ladder's front. Along the face, filtering blends in the
 // blocks beside it, and solid ones hold 0, which darkens corners softly.
 "   vec3 cell = mix(frag_pos, floor(frag_pos + normal * 0.01f + 0.5f), abs(normal));\n"
 "   vec2 level = texture(light_tex, (cell + 0.5f) / vec3(textureSize(light_tex, 0))).rg * 15.0f;\n"

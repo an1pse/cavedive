@@ -64,6 +64,7 @@ static void check_face(const float *face, block_type b, float half) {
 
 static void check_cubes(void) {
     for (int b = SOFT; b < BLOCK_COUNT; ++b) {
+        if (block_is_ladder(b)) continue; // not cubes: check_ladders
         float half = b == LAMP ? 0.15f : b == CACHE ? 0.25f : 0.5f;
         world_fill(AIR);
         world_set_block(5, 5, 5, b);
@@ -78,12 +79,94 @@ static void check_cubes(void) {
     }
 }
 
+// The axis a ladder's rails run along, and the one it is thin along.
+static const struct { block_type type; int run, thin; float lo[3], hi[3]; } ladders[6] = {
+    { LADDER_PX, 1, 0, {  0.375f, -0.5f, -0.5f }, {  0.5f,   0.5f,  0.5f } },
+    { LADDER_NX, 1, 0, { -0.5f,   -0.5f, -0.5f }, { -0.375f, 0.5f,  0.5f } },
+    { LADDER_PZ, 1, 2, { -0.5f, -0.5f,  0.375f }, {  0.5f,   0.5f,  0.5f } },
+    { LADDER_NZ, 1, 2, { -0.5f, -0.5f, -0.5f },   {  0.5f,   0.5f, -0.375f } },
+    { BRIDGE_X, 0, 1, { -0.5f, 0.3125f, -0.5f },  {  0.5f,   0.5f,  0.5f } },
+    { BRIDGE_Z, 2, 1, { -0.5f, 0.3125f, -0.5f },  {  0.5f,   0.5f,  0.5f } },
+};
+
+// One face of ladders[i] at (5, 5, 5). The art is known from probe-side numbers: rails at texels 2-3 and 12-13 along the
+// whole tile, rungs on rows 1-2 of every four. BRIDGE_X's tile has the rails along u, the other five along v.
+static void check_ladder_face(const float *face, int i) {
+    const int run = ladders[i].run, thin = ladders[i].thin;
+    const float *n = face + 3;
+    int out = 0;
+    while (n[out] == 0) ++out;
+    CHECK_NEAR(dot(n, n), 1, 1e-6);
+
+    float lo[3] = { 9, 9, 9 }, hi[3] = { -9, -9, -9 }, tlo[2] = { 999, 999 }, thi[2] = { -1, -1 };
+    const int tile = (int)(face[7] * 8) * 8 + (int)(face[6] * 8);
+    CHECK(tile >= LADDER_PX - 1 && tile <= BRIDGE_Z - 1);
+    for (int k = 0; k < 6; ++k) {
+        const float *p = face + k * VERTEX_FLOATS;
+        for (int a = 0; a < 3; ++a) { lo[a] = fminf(lo[a], p[a] - 5); hi[a] = fmaxf(hi[a], p[a] - 5); CHECK(p[3 + a] == n[a]); }
+        const float texel[2] = { p[6] * 128 - tile % 8 * 16, p[7] * 128 - tile / 8 * 16 };
+        for (int c = 0; c < 2; ++c) { tlo[c] = fminf(tlo[c], texel[c]); thi[c] = fmaxf(thi[c], texel[c]); }
+    }
+    for (int a = 0; a < 3; ++a) {
+        // The faces beside the rails sit on them, two texels in from the cell's sides. The others are the box's.
+        const float side = out != run && out != thin ? n[out] * 0.375f : n[out] > 0 ? ladders[i].hi[a] : ladders[i].lo[a];
+        const float slack = out != run && out != thin ? 0.002f : 1e-5f; // the UV inset shifts the rails a little
+        CHECK_NEAR(lo[a], a == out ? side : ladders[i].lo[a], slack);
+        CHECK_NEAR(hi[a], a == out ? side : ladders[i].hi[a], slack);
+    }
+
+    for (int t = 0; t < 2; ++t) {
+        const float *p0 = face + 3 * t * VERTEX_FLOATS, *p1 = p0 + VERTEX_FLOATS, *p2 = p1 + VERTEX_FLOATS;
+        float e1[3], e2[3], facing[3];
+        for (int a = 0; a < 3; ++a) { e1[a] = p1[a] - p0[a]; e2[a] = p2[a] - p0[a]; }
+        cross(e1, e2, facing);
+        CHECK(dot(facing, n) > 0);
+    }
+
+    // Which texel coordinate grows along the rails: u on BRIDGE_X's tile, v on the others.
+    const int rail = tile == BRIDGE_X - 1 ? 0 : 1, over = 1 - rail;
+    for (int k = 1; k < 6; ++k) {
+        const float *p = face, *q = face + k * VERTEX_FLOATS;
+        if (out != run && p[run] != q[run]) CHECK(fabsf(p[6 + rail] - q[6 + rail]) > 0.1f);
+        if (out != run && p[run] == q[run]) CHECK(p[6 + rail] == q[6 + rail]);
+    }
+    // The wide faces show the whole tile, the edges beside the rails a rail, and the ends the two rails cut across.
+    float want_lo[2] = { 0, 0 }, want_hi[2] = { 16, 16 };
+    if (out == run)       { want_lo[rail] = 3; want_hi[rail] = 5; }
+    else if (out != thin) { want_lo[over] = 2; want_hi[over] = 4; }
+    for (int c = 0; c < 2; ++c) {
+        CHECK(tlo[c] > want_lo[c]); CHECK(tlo[c] < want_lo[c] + 0.1f);
+        CHECK(thi[c] < want_hi[c]); CHECK(thi[c] > want_hi[c] - 0.1f);
+    }
+}
+
+static void check_ladders(void) {
+    for (int i = 0; i < 6; ++i) {
+        world_fill(AIR);
+        world_set_block(5, 5, 5, ladders[i].type);
+        vx_chunk *c = &wrld.chunks[0];
+        CHECK_INT(mesh_floats(c), 6 * FACE_FLOATS);
+        float sum[3] = {0};
+        for (size_t f = 0; f < c->mesh.count / FACE_FLOATS; ++f) {
+            check_ladder_face(c->mesh.items + f * FACE_FLOATS, i);
+            for (int a = 0; a < 3; ++a) sum[a] += (a + 1) * c->mesh.items[f * FACE_FLOATS + 3 + a];
+        }
+        for (int a = 0; a < 3; ++a) CHECK(sum[a] == 0);
+
+        // Two cells of one ladder keep all their faces.
+        int next[3] = { 5, 5, 5 };
+        ++next[ladders[i].run];
+        world_set_block(next[0], next[1], next[2], ladders[i].type);
+        CHECK_INT(mesh_floats(c), 12 * FACE_FLOATS);
+    }
+}
+
 static void check_neighbours(void) {
     vx_chunk *c = &wrld.chunks[0];
 
     // Rock and the object beside it both keep all six faces.
-    const block_type objects[2] = { LAMP, CACHE };
-    for (int i = 0; i < 2; ++i) {
+    const block_type objects[8] = { LAMP, CACHE, LADDER_PX, LADDER_NX, LADDER_PZ, LADDER_NZ, BRIDGE_X, BRIDGE_Z };
+    for (int i = 0; i < 8; ++i) {
         world_fill(AIR);
         world_set_block(5, 5, 5, STONE);
         world_set_block(6, 5, 5, objects[i]);
@@ -159,6 +242,7 @@ int main(void) {
     CHECK_INT(VERTEX_FLOATS, 8);
     if (VERTEX_FLOATS != 8) PROBE_END(); // the checks below read the UV
     check_cubes();
+    check_ladders();
     check_neighbours();
     check_borders();
     check_release();
