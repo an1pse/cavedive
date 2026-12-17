@@ -29,6 +29,13 @@ static void test_machine_and_pause(void) {
     m.selected = 0; CHECK(menu_key(&m, &g, SDL_SCANCODE_RETURN) == ACT_CLOSE);
 }
 
+static bool has_line_with(const menu_state *m, const game_state *g, const char *a, const char *b) {
+    char L[MAX_LINES][MENU_COLS]; int hl;
+    int n = menu_lines(m, g, L, MAX_LINES, &hl);
+    for (int i = 0; i < n; ++i) if (strstr(L[i], a) && strstr(L[i], b)) return true;
+    return false;
+}
+
 // Each purchase through the keys: refused one credit short, then bought for exactly its price.
 static void test_purchases(void) {
     static const int price[] = { 0, 400, 1000, 200, 40, 60, 50 };
@@ -47,6 +54,7 @@ static void test_purchases(void) {
         CHECK_INT(g.credits, 0);
         CHECK_INT(g.tool_tier + g.has_lantern + g.pack_tier + g.lamps + g.ladders + g.stake, 1);
         CHECK_NEAR(g.fuel, item == 2 ? 300 : 0, 1e-4); // the lantern comes full
+        if (item == 5) CHECK(has_line_with(&m, &g, "LADDER (HAVE 1)", "60CR"));
     }
 }
 

@@ -40,7 +40,7 @@ The build defaults to RelWithDebInfo. Run the app with `open build/cavedive.app`
 - Mouse Wheel: Go on to the next of the three, skipping what you have none of. One swipe on a trackpad is one switch, but a second swipe made while the first still coasts doesn't switch. Switching stops the dig in progress.
 - Right Click: With a lamp in hand, place it against the face under the crosshair. With the tool in hand, it does nothing. You start with one lamp, in hand; placing your last one puts the tool in your hand.
 - Right Click with a ladder in hand: Place it. Where you look decides what it becomes: a ladder up a wall, one hanging down a drop (look steeply down at the edge), or a bridge across a gap (stand at the edge and look ahead). It reaches up to 8 blocks. If the crosshair is red, none of these fits there.
-- Ladders: Walk into one and hold W to climb, S to climb down. Space jumps off. Bridges hold you up.
+- Ladders: Walk into one and hold W to climb, S to climb down. Space jumps off. To go down from a ledge, back over the edge with S: W would carry you over a hanging ladder and you would fall. Bridges hold you up.
 - With a lamp or a ladder in hand you can dig nothing but placed lamps and ladders. Dig one, with any item in hand, to pick it up again. Digging any part of a ladder gives you all of it back.
 - E: Use the machine, when you look at it from within reach. E or Escape closes its screen.
 - Escape: Pause (resume, save and quit, new game). The game also pauses when you switch to another window.
