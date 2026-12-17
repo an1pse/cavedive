@@ -340,6 +340,41 @@ static void test_ladders(void) {
     }
 }
 
+// On a ladder, the look meets the panel from inside the cell, and the cell in front of that face is behind the player.
+static void test_lamp_against_ladder(void) {
+    const vec3s before = player.position;
+    game_state g;
+    game_new(&g);
+    world_fill(STONE);
+    for (int x = 46; x <= 50; ++x) for (int y = 30; y <= 34; ++y) world_set_block(x, y, 10, AIR);
+    for (int y = 30; y <= 33; ++y) world_set_block(50, y, 10, LADDER_PX);
+
+    const vec3s wall = { 1, 0, 0 };
+    player_spawn((vec3s){ 50, 30.5f, 10 }); // climbing: the eye is in the cell at height 32
+    voxel_hit h = world_raycast((vec3s){ 50, 32.12f, 10 }, wall, REACH);
+    CHECK_INT(h.block[0], 50); CHECK_INT(h.block[1], 32); CHECK_INT(h.normal[0], -1);
+    check_refused(&g, h);
+    CHECK_INT(g.lamps, 1); CHECK(g.held == HELD_LAMP);
+    CHECK(!place_block(&h, STONE));
+
+    player_spawn((vec3s){ 47, 30.5f, 10 }); // standing back
+    h = world_raycast((vec3s){ 47, 32.12f, 10 }, wall, REACH);
+    CHECK_INT(h.block[0], 50);
+    CHECK(place_lamp(&g, &h)); CHECK(world_get_block(49, 32, 10) == LAMP);
+
+    // Only ladders refuse: standing in a lamp's cell, a lamp still goes against it.
+    g.lamps = 1;
+    world_set_block(49, 32, 10, AIR);
+    world_set_block(50, 32, 10, LAMP);
+    player_spawn((vec3s){ 50, 30.5f, 10 });
+    h = hit_at(50, 32, 10, -1, 0, 0);
+    CHECK(place_lamp(&g, &h)); CHECK(world_get_block(49, 32, 10) == LAMP);
+
+    world_fill(STONE);
+    light_rebuild_all();
+    player_spawn(before);
+}
+
 static void test_last_lamp(void) {
     const voxel_hit floor = hit_at(61, 29, 10, 0, 1, 0), lamp = hit_at(61, 30, 10, 0, 1, 0);
     world_set_block(61, 30, 10, AIR);
@@ -431,6 +466,7 @@ int main(void) {
     test_crosshair();
     test_object_in_hand();
     test_ladders();
+    test_lamp_against_ladder();
     test_last_lamp();
     test_switch_while_digging();
     test_play_stays_valid();

@@ -153,11 +153,58 @@ static void check_ladders(void) {
         }
         for (int a = 0; a < 3; ++a) CHECK(sum[a] == 0);
 
-        // Two cells of one ladder keep all their faces.
-        int next[3] = { 5, 5, 5 };
-        ++next[ladders[i].run];
-        world_set_block(next[0], next[1], next[2], ladders[i].type);
-        CHECK_INT(mesh_floats(c), 12 * FACE_FLOATS);
+        // Joined along the rails, two cells lose the ends that meet. Side by side, or beside another type, they keep everything.
+        const block_type other = ladders[i].type == LADDER_PX ? LADDER_NX : LADDER_PX;
+        for (int axis = 0; axis < 3; ++axis) {
+            int next[3] = { 5, 5, 5 };
+            ++next[axis];
+            world_set_block(next[0], next[1], next[2], ladders[i].type);
+            CHECK_INT(mesh_floats(c), (axis == ladders[i].run ? 10 : 12) * FACE_FLOATS);
+            for (size_t f = 0; axis == ladders[i].run && f < c->mesh.count / FACE_FLOATS; ++f) {
+                const float *p = c->mesh.items + f * FACE_FLOATS;
+                if (p[3 + axis] != 0) CHECK_NEAR(p[axis], p[3 + axis] > 0 ? 6.5 : 4.5, 1e-5); // only the far ends are left
+            }
+            world_set_block(next[0], next[1], next[2], other);
+            CHECK_INT(mesh_floats(c), 12 * FACE_FLOATS);
+            world_set_block(next[0], next[1], next[2], AIR);
+        }
+    }
+}
+
+// Checks that a change at (x, z) left alone the mesh of every chunk that world_affected_chunks doesn't name. `before` has
+// the sizes from before the change.
+static void check_affected(const size_t before[GRID_AREA], int x, int z) {
+    vx_chunk *affected[3];
+    const size_t n = world_affected_chunks(x, z, affected);
+    for (int i = 0; i < GRID_AREA; ++i) {
+        bool listed = false;
+        for (size_t k = 0; k < n; ++k) listed |= affected[k] == &wrld.chunks[i];
+        if (!listed) CHECK_INT(mesh_floats(&wrld.chunks[i]), before[i]);
+    }
+}
+
+// Bridges across a chunk border: the joint there is hidden from both sides, and placing or removing either cell is
+// re-meshed in both chunks.
+static void check_bridge_borders(void) {
+    for (int axis = 0; axis < 3; axis += 2) {
+        const block_type bridge = axis == 0 ? BRIDGE_X : BRIDGE_Z;
+        vx_chunk *low = &wrld.chunks[0], *high = &wrld.chunks[axis == 0 ? 1 : WORLD_SIZE];
+        for (int added = 63; added <= 64; ++added) {
+            int at[3] = { 10, 20, 10 }, there[3] = { 10, 20, 10 };
+            at[axis] = added; there[axis] = 127 - added;
+            size_t before[GRID_AREA];
+            world_fill(AIR);
+            world_set_block(there[0], there[1], there[2], bridge);
+            CHECK_INT(mesh_floats(low) + mesh_floats(high), 6 * FACE_FLOATS);
+            for (int i = 0; i < GRID_AREA; ++i) before[i] = mesh_floats(&wrld.chunks[i]);
+            world_set_block(at[0], at[1], at[2], bridge);
+            CHECK_INT(mesh_floats(low), 5 * FACE_FLOATS); CHECK_INT(mesh_floats(high), 5 * FACE_FLOATS);
+            check_affected(before, at[0], at[2]);
+            for (int i = 0; i < GRID_AREA; ++i) before[i] = mesh_floats(&wrld.chunks[i]);
+            world_set_block(at[0], at[1], at[2], AIR);
+            CHECK_INT(mesh_floats(low) + mesh_floats(high), 6 * FACE_FLOATS);
+            check_affected(before, at[0], at[2]);
+        }
     }
 }
 
@@ -243,6 +290,7 @@ int main(void) {
     if (VERTEX_FLOATS != 8) PROBE_END(); // the checks below read the UV
     check_cubes();
     check_ladders();
+    check_bridge_borders();
     check_neighbours();
     check_borders();
     check_release();

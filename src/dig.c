@@ -77,7 +77,10 @@ extern crosshair_kind dig_crosshair(const game_state *g, const voxel_hit *hit, b
 extern bool place_block(const voxel_hit *hit, block_type b) {
     const int *n = hit->normal;
     if (!hit->hit || (!n[0] && !n[1] && !n[2])) return false;
-    int x = hit->block[0] + n[0], y = hit->block[1] + n[1], z = hit->block[2] + n[2];
+    // On a ladder, the look meets it from inside its cell, and the cell in front of that face is behind the player.
+    const int *at = hit->block;
+    if (block_is_ladder(world_get_block(at[0], at[1], at[2])) && player_overlaps_block(at[0], at[1], at[2])) return false;
+    int x = at[0] + n[0], y = at[1] + n[1], z = at[2] + n[2];
     if (!world_free_at(x, y, z) || player_overlaps_block(x, y, z)) return false;
     change_block(x, y, z, b);
     return true;

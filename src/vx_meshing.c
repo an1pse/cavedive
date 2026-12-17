@@ -34,24 +34,27 @@ static int face_tile(block_type b, int face) {
     return b - 1;
 }
 
-// The part of the atlas that a face shows: from lo to hi, in texels from the tile's top left.
-typedef struct { int tile, lo[2], hi[2]; } face_art;
+// The part of the atlas that a face shows: from lo to hi, in texels from the tile's top left. The face is drawn `inset`
+// blocks inside its box.
+typedef struct { int tile, lo[2], hi[2]; float inset; } face_art;
 
 static int axis_of(const int direction[3]) { return direction[0] ? 0 : direction[1] ? 1 : 2; }
 
 // A ladder's wide faces show the whole tile, and its narrow ones a strip: along its sides a rail, and at its ends the
-// gap between two rungs, where only the two rails are cut across.
+// gap between two rungs, where only the two rails are cut across. The tile leaves a margin beside the rails, and a side at
+// the edge of the cell would float there, so it moves in to the rail.
 static face_art ladder_art(block_type b, int face, const float size[3]) {
     const int right = axis_of(cube_faces[face].right), up = axis_of(cube_faces[face].up);
     const bool narrow_u = size[right] < 0.5f, narrow_v = size[up] < 0.5f;
     const bool is_end = axis_of(cube_faces[face].normal) == ladder_axis(b);
-    const int strip = is_end ? GAP_TEXEL : RAIL_TEXEL;
+    const bool is_side = !is_end && (narrow_u || narrow_v);
+    const int strip = is_side ? RAIL_TEXEL : GAP_TEXEL;
 
     // The rails run along u in BRIDGE_X's tile and along v in the others.
     const bool along_u = is_end ? narrow_u : right == ladder_axis(b);
     const block_type shown = along_u ? BRIDGE_X : b == BRIDGE_X ? BRIDGE_Z : b;
 
-    face_art art = { .tile = shown - 1, .hi = { ATLAS_TILE_TEXELS, ATLAS_TILE_TEXELS } };
+    face_art art = { .tile = shown - 1, .hi = { ATLAS_TILE_TEXELS, ATLAS_TILE_TEXELS }, .inset = is_side ? RAIL_MARGIN : 0 };
     if (narrow_u) { art.lo[0] = strip; art.hi[0] = strip + STRIP_TEXELS; }
     if (narrow_v) { art.lo[1] = strip; art.hi[1] = strip + STRIP_TEXELS; }
     return art;
@@ -67,13 +70,9 @@ static void make_face(block_type b, int face, face_vertices out) {
     for (int a = 0; a < 3; ++a) size[a] = hi[a] - lo[a];
 
     face_art art = { .tile = face_tile(b, face), .hi = { ATLAS_TILE_TEXELS, ATLAS_TILE_TEXELS } };
-    if (block_is_ladder(b)) {
-        art = ladder_art(b, face, size);
-        // The tile leaves a margin beside the rails. A side drawn at the cell's edge would float there, so it moves in to the rail.
-        const int across = axis_of(n);
-        const bool is_side = across != ladder_axis(b) && size[across] == 1.0f;
-        if (is_side) { lo[across] += RAIL_MARGIN; hi[across] -= RAIL_MARGIN; }
-    }
+    if (block_is_ladder(b)) art = ladder_art(b, face, size);
+    lo[axis_of(n)] += art.inset;
+    hi[axis_of(n)] -= art.inset;
     const vec2s tile = atlas_tile_origin(art.tile);
     const float u0 = tile.x + (float)art.lo[0] / ATLAS_SIZE + UV_INSET, u1 = tile.x + (float)art.hi[0] / ATLAS_SIZE - UV_INSET;
     const float v0 = tile.y + (float)art.lo[1] / ATLAS_SIZE + UV_INSET, v1 = tile.y + (float)art.hi[1] / ATLAS_SIZE - UV_INSET;
@@ -134,10 +133,21 @@ static void find_shown_faces(const vx_chunk *chunk, int y, int z, uint8_t shown[
     mark_open(shown, block_row(chunk, y - 1, z), 4);
     mark_open(shown, block_row(chunk, y + 1, z), 5);
     for (int x = 0; x < CHUNK_SIZE; ++x) {
-        // Lamps, caches and ladders don't fill their cells: no neighbour ever hides a face.
+        // Lamps, caches and ladders don't fill their cells, so rock beside them hides nothing. hide_joints handles ladders end to end.
         uint8_t not_full = row[x] == AIR ? 0 : ALL_FACES;
         shown[x] = block_solid(row[x]) ? shown[x] : not_full;
     }
+}
+
+// The faces that a ladder cell at world (x, y, z) shows: all but the ends that meet another cell of its type. Left in, those
+// would show as stubs of rail inside the ladder.
+static uint8_t hide_joints(block_type b, int x, int y, int z) {
+    uint8_t shown = ALL_FACES;
+    for (int f = 0; f < 6; ++f) {
+        const int *n = cube_faces[f].normal;
+        if (n[ladder_axis(b)] && world_get_block(x + n[0], y + n[1], z + n[2]) == b) shown &= ~(1 << f);
+    }
+    return shown;
 }
 
 // The last released buffer. A mesh is megabytes, and fresh memory of that size costs a page fault every 16 KB.
@@ -167,6 +177,7 @@ extern void chunk_mesh(vx_chunk *chunk) {
             for (int x = 0; x < CHUNK_SIZE; ++x) {
                 if (!shown[x]) continue;
                 block_type b = chunk->blocks[BLOCK_INDEX(x, y, z)];
+                if (block_is_ladder(b)) shown[x] = hide_joints(b, (int)chunk->chunk_pos.x + x, y, (int)chunk->chunk_pos.z + z);
                 for (int f = 0; f < 6; ++f)
                     if (shown[x] >> f & 1) emit_face(&chunk->mesh, faces[b][f], x, y, z);
             }

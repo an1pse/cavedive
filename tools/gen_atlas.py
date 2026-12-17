@@ -63,7 +63,7 @@ FONT = [
 """,
 ]
 
-# What the player holds, left to right in the atlas, except the ladder, which is at LADDER_SPRITE. A dot is transparent,
+# What the player holds, left to right in the atlas; the ladder follows on its own. A dot is transparent,
 # and SPRITE_COLORS has the rest. The working end points up and left. Whatever leaves the picture does so at the bottom,
 # the only side that lies on the edge of the screen. The light falls from the upper left.
 HELD = [
@@ -207,8 +207,10 @@ HELD = [
 ................WwneeeCCCCCCCC..
 ................WwneeeeCCCCCCCC.
 """,
-    # Ladder
-    """
+]
+
+# Drawn like those in HELD.
+HELD_LADDER = """
 ................................
 ................................
 ..............BBBB..............
@@ -241,8 +243,7 @@ HELD = [
 ............Bbbc...ooooOO..Bbbc.
 .............BbbcooooOO.....Bbbc
 .............BbbcooOO.......Bbbc
-""",
-]
+"""
 
 SPRITE_COLORS = {
     # steel, from light to dark
@@ -455,14 +456,17 @@ def main():
                     if bit == "#":
                         put(col * CELL + 1 + x, FONT_Y + row * CELL + y, 255, 255, 255)
 
-    for i, art in enumerate(HELD):
+    def put_sprite(left, top, art):
         rows = art.split()
-        assert len(rows) == SPRITE and all(len(row) == SPRITE for row in rows), f"sprite {i}"
-        left, top = LADDER_SPRITE if i == len(HELD) - 1 else (i * SPRITE, SPRITE_Y)
+        assert len(rows) == SPRITE and all(len(row) == SPRITE for row in rows), f"sprite at {left}, {top}"
         for y, row in enumerate(rows):
             for x, key in enumerate(row):
                 if key != ".":
                     put(left + x, top + y, *SPRITE_COLORS[key])
+
+    for i, art in enumerate(HELD):
+        put_sprite(i * SPRITE, SPRITE_Y, art)
+    put_sprite(*LADDER_SPRITE, HELD_LADDER)
 
     put(*WHITE_TEXEL, 255, 255, 255)
 
