@@ -124,7 +124,7 @@ static void simulate(float dt, float climb) {
         move_axis(0, player.velocity.x * h);
         move_axis(2, player.velocity.z * h);
         player.on_ground = !player.flying && standing();
-        if (player.velocity.y <= 0.0f) player.jumped_off = false;
+        if (player.velocity.y <= 0.0f || !player_on_ladder()) player.jumped_off = false;
     }
     sync_camera();
 }
@@ -166,7 +166,10 @@ extern void player_update(float dt) {
         player.velocity = glms_vec3_scale(glms_vec3_normalize(wish), FLY_SPEED);
         player_physics(dt);
     } else {
-        player_drive((player_input){ forward, strafe, key[SDL_SCANCODE_SPACE] && jump_ready }, dt);
+        const bool jump = key[SDL_SCANCODE_SPACE] && jump_ready;
+        // Jumping again at every catch would climb faster than CLIMB_SPEED, so off a ladder each jump takes a new press.
+        if (jump && ladder_holds()) jump_ready = false;
+        player_drive((player_input){ forward, strafe, jump }, dt);
     }
 }
 

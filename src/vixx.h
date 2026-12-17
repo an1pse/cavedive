@@ -131,7 +131,7 @@ typedef struct {
     vec3s velocity;
     bool on_ground;
     bool flying;
-    bool jumped_off; // rising from a jump off a ladder: until the player falls, no ladder holds
+    bool jumped_off; // rising from a jump off a ladder, still in its cells: until the player leaves them or falls, it doesn't hold
 } player_state;
 
 typedef struct { float forward, strafe; bool jump; } player_input; // forward: W = 1, S = -1
