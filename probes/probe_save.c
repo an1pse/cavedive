@@ -1,4 +1,5 @@
 // Saving and loading. `probe_save full` also loads every damaged file that passes validation, which takes minutes.
+// `probe_save make-version3 <path>` wrote probes/fixtures/version3.bin, once.
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +14,9 @@ static char dir[512], path[600], tmp_path[600];
 enum {
     AT_MAGIC = 0, AT_VERSION = 4, AT_SEED = 8, AT_CREDITS = 12, AT_STAKE = 16, AT_TOOL = 20, AT_LANTERN = 24,
     AT_PACK = 25, AT_LAMPS = 29, AT_HELD = 33, AT_CARRIED = 37, AT_FUEL = 41, AT_DARK = 45, AT_OWNED = 49, AT_TIME = 50,
-    AT_FEET = 54, AT_YAW = 66, AT_PITCH = 70, AT_N_EDITS = 74, AT_EDITS = 78
+    AT_LADDERS = 54, AT_FEET = 58, AT_YAW = 70, AT_PITCH = 74, AT_N_EDITS = 78, AT_EDITS = 82,
+    V2_AT_EDITS = 78, // version 2 has no AT_LADDERS
+    RECORD_BYTES = 14 // a ladder
 };
 
 typedef struct { uint8_t bytes[4096]; size_t size; } file_image;
@@ -66,14 +69,28 @@ static void small_game(void) {
     change(90, 20, 300, AIR); CHECK(cache_drop(90, 20, 300, 9, at));
     change(64, 10, 63, AIR);
     game = (game_state){ .credits = 321, .stake = 7, .tool_tier = 1, .has_lantern = true, .pack_tier = 1, .lamps = 2,
-        .held = HELD_LAMP, .carried = 13, .fuel = 33.5f, .dark = 0.75f, .game_time = 12.25f };
+        .held = HELD_LAMP, .carried = 13, .fuel = 33.5f, .dark = 0.75f, .game_time = 12.25f, .ladders = 2 };
+}
+
+static ladder_plan plan(block_type type, int x, int y, int z, int length) {
+    return (ladder_plan){ block_is_bridge(type) ? LADDER_ACROSS : LADDER_UP, type, { x, y, z }, length };
+}
+
+// The small game with two ladders placed and two in stock, one of them in hand. That adds five edited cells.
+static void ladder_game(void) {
+    small_game();
+    game.ladders = 4;
+    game.held = HELD_LADDER;
+    // The later one in the file is placed first. Neither depends on what generation put there.
+    const ladder_plan bridge = plan(BRIDGE_Z, 200, 40, 310, 2), wall = plan(LADDER_PX, 120, 30, 110, 3);
+    CHECK(ladder_place(&game, &bridge)); CHECK(ladder_place(&game, &wall));
 }
 
 // --- Everything save_read may change, to tell whether it did.
 
 typedef struct {
-    uint64_t blocks, light, edits, caches;
-    size_t n_edits, n_caches;
+    uint64_t blocks, light, edits, caches, ladders;
+    size_t n_edits, n_caches, n_ladders;
     uint32_t seed;
     game_state game;
 } snapshot;
@@ -87,12 +104,15 @@ static uint64_t hash(uint64_t h, const void *data, size_t n) {
 }
 
 static snapshot quick_snapshot(void) {
-    snapshot s = { .n_edits = world_edits.count, .n_caches = caches.count, .seed = wrld.seed, .game = game };
+    snapshot s = { .n_edits = world_edits.count, .n_caches = caches.count, .n_ladders = placed_ladders.count,
+        .seed = wrld.seed, .game = game };
     for (size_t i = 0; i < world_edits.count; ++i) {
         s.edits = hash(s.edits, &world_edits.items[i].index, sizeof(int32_t));
         s.edits = hash(s.edits, &world_edits.items[i].type, 1);
     }
     for (size_t i = 0; i < caches.count; ++i) s.caches = hash(s.caches, &caches.items[i], sizeof caches.items[i]);
+    // Added up, so that the order doesn't count: saving sorts the records.
+    for (size_t i = 0; i < placed_ladders.count; ++i) s.ladders += hash(1, &placed_ladders.items[i], sizeof(ladder_record));
     return s;
 }
 
@@ -111,14 +131,15 @@ static snapshot full_snapshot(void) {
 static bool same_game(const game_state *a, const game_state *b) {
     return a->credits == b->credits && a->stake == b->stake && a->tool_tier == b->tool_tier
         && a->has_lantern == b->has_lantern && a->pack_tier == b->pack_tier && a->lamps == b->lamps && a->held == b->held
-        && a->carried == b->carried && a->machine_owned == b->machine_owned
+        && a->ladders == b->ladders && a->carried == b->carried && a->machine_owned == b->machine_owned
         && float_bits(a->fuel) == float_bits(b->fuel) && float_bits(a->dark) == float_bits(b->dark)
         && float_bits(a->game_time) == float_bits(b->game_time);
 }
 
 static bool same(const snapshot *a, const snapshot *b) {
     return a->blocks == b->blocks && a->light == b->light && a->edits == b->edits && a->caches == b->caches
-        && a->n_edits == b->n_edits && a->n_caches == b->n_caches && a->seed == b->seed && same_game(&a->game, &b->game);
+        && a->n_edits == b->n_edits && a->n_caches == b->n_caches
+        && a->ladders == b->ladders && a->n_ladders == b->n_ladders && a->seed == b->seed && same_game(&a->game, &b->game);
 }
 
 // save_read must refuse the file at `path` and touch neither its outputs nor, as far as is quick to see, the game.
@@ -134,8 +155,9 @@ static bool refused(void) {
 // What any loaded game must satisfy, judged from the live state rather than the file.
 static bool state_is_valid(vec3s feet, float yaw, float pitch) {
     const game_state *g = &game;
-    bool ok = g->credits >= 0 && g->stake >= 0 && g->stake <= 100 && g->lamps >= 0
-        && g->tool_tier >= 0 && g->tool_tier < 3 && (g->held == HELD_TOOL || (g->held == HELD_LAMP && g->lamps > 0))
+    bool ok = g->credits >= 0 && g->stake >= 0 && g->stake <= 100 && g->lamps >= 0 && g->ladders >= 0
+        && g->tool_tier >= 0 && g->tool_tier < 3
+        && (g->held == HELD_TOOL || (g->held == HELD_LAMP && g->lamps > 0) || (g->held == HELD_LADDER && g->ladders > 0))
         && g->pack_tier >= 0 && g->pack_tier < 4;
     if (!ok) return false; // the tiers index tables below
     ok = g->carried >= 0 && g->carried <= game_capacity(g) && g->fuel >= 0 && g->fuel <= game_fuel_max(g)
@@ -150,7 +172,7 @@ static bool state_is_valid(vec3s feet, float yaw, float pitch) {
             ok &= wrld.chunks[i].blocks[b] < BLOCK_COUNT;
             cache_blocks += wrld.chunks[i].blocks[b] == CACHE;
         }
-    ok &= cache_blocks == caches.count;
+    ok &= cache_blocks == caches.count && ladders_consistent();
     for (size_t i = 0; i < caches.count; ++i) {
         const mineral_cache *c = &caches.items[i];
         ok &= c->units > 0 && world_get_block(c->pos[0], c->pos[1], c->pos[2]) == CACHE;
@@ -205,7 +227,10 @@ static void test_round_trip(void) {
     fresh_game();
     world_set_block(256, 46, 256, LAMP); world_set_block(100, 30, 100, AIR); world_set_block(100, 30, 100, STONE);
     int at[3]; world_set_block(258, 45, 256, AIR); cache_drop(258, 45, 256, 4, at);
-    game.credits = 321; game.stake = 7; game.tool_tier = 1; game.lamps = 2; game.has_lantern = true; game.fuel = 120; game.held = HELD_LAMP; game.machine_owned = false;
+    game.credits = 321; game.stake = 7; game.tool_tier = 1; game.lamps = 2; game.has_lantern = true; game.fuel = 120; game.machine_owned = false;
+    game.ladders = 4; game.held = HELD_LADDER;
+    const ladder_plan bridge = plan(BRIDGE_X, 260, 50, 300, 2), wall = plan(LADDER_NZ, 130, 30, 120, 3);
+    CHECK(ladder_place(&game, &bridge)); CHECK(ladder_place(&game, &wall)); CHECK_INT(game.ladders, 2);
     CHECK(save_write(path, (vec3s){256, 44.501f, 259}, -90, 5));
     CHECK(!exists(tmp_path));
 
@@ -215,10 +240,16 @@ static void test_round_trip(void) {
     nob_da_append(&placed_ladders, leftover);
     vec3s feet; float yaw, pitch;
     CHECK(save_read(path, &feet, &yaw, &pitch));
-    CHECK_INT((int)placed_ladders.count, 0); // the other world's ladders are gone
+    CHECK_INT((int)placed_ladders.count, 2); // the other world's ladder is gone
+    const ladder_record *w = ladder_at(130, 32, 120), *b = ladder_at(261, 50, 300);
+    CHECK(w && w->type == LADDER_NZ && w->length == 3 && w->start[0] == 130 && w->start[1] == 30 && w->start[2] == 120);
+    CHECK(b && b->type == BRIDGE_X && b->length == 2 && b->start[0] == 260 && b->start[1] == 50 && b->start[2] == 300);
+    for (int i = 0; i < 3; ++i) CHECK_INT(world_get_block(130, 30 + i, 120), LADDER_NZ);
+    for (int i = 0; i < 2; ++i) CHECK_INT(world_get_block(260 + i, 50, 300), BRIDGE_X);
+    CHECK(ladders_consistent()); CHECK_INT(game.ladders, 2);
     CHECK(world_get_block(256, 46, 256) == LAMP); CHECK(world_get_block(100, 30, 100) == STONE);
     CHECK_INT(game.credits, 321); CHECK_INT(game.stake, 7); CHECK_INT(game.tool_tier, 1); CHECK_INT(game.lamps, 2);
-    CHECK(game.has_lantern); CHECK_NEAR(game.fuel, 120, 1e-6); CHECK_INT(game.held, HELD_LAMP);
+    CHECK(game.has_lantern); CHECK_NEAR(game.fuel, 120, 1e-6); CHECK_INT(game.held, HELD_LADDER);
     CHECK_NEAR(feet.x, 256, 1e-6); CHECK_NEAR(feet.y, 44.501f, 1e-6);
     CHECK_NEAR(feet.z, 259, 1e-6); CHECK_NEAR(yaw, -90, 1e-6); CHECK_NEAR(pitch, 5, 1e-6);
     CHECK_INT((int)caches.count, 1); CHECK_INT(caches.items[0].units, 4);
@@ -230,48 +261,88 @@ static void test_round_trip(void) {
     bad = good; bad.bytes[0] ^= 1; write_image(path, bad.bytes, bad.size); CHECK(refused());
     bad = good; bad.bytes[AT_VERSION] = 1; write_image(path, bad.bytes, bad.size);
     CHECK(!save_valid(path)); CHECK(refused()); // a version-1 save, otherwise whole
+    bad = good; bad.bytes[AT_VERSION] = 4; write_image(path, bad.bytes, bad.size); CHECK(refused()); // from a later build
+    bad = good; bad.bytes[AT_VERSION] = 2; write_image(path, bad.bytes, bad.size); CHECK(refused());
     write_image(path, NULL, 0); CHECK(refused());
     remove(path); CHECK(refused());
     CHECK_INT(game.credits, 999); CHECK(world_get_block(256, 46, 256) == LAMP);
     check_scratch_empty();
 }
 
-// A file that an earlier build wrote. Never write it again: if this fails, players' saves are broken.
+// Files that earlier builds wrote, here and in the next test. Never write either again: if these fail, players' saves
+// are broken.
 static void test_old_save(void) {
+    ladder_game(); // what is there before the load must not show after it
     vec3s feet; float yaw, pitch;
     CHECK(save_read(FIXTURES "/version2.bin", &feet, &yaw, &pitch));
-    CHECK_INT(game.credits, 321);
-    CHECK_INT(world_edits.count, 5);
-    CHECK_INT(caches.count, 2);
-    CHECK_INT(world_get_block(256, 46, 256), LAMP);
+    CHECK_INT(game.credits, 321); CHECK_INT(world_edits.count, 5); CHECK_INT(caches.count, 2);
+    CHECK_INT(world_get_block(256, 46, 256), LAMP); CHECK_INT(game.ladders, 0); CHECK_INT((int)placed_ladders.count, 0);
+    CHECK(state_is_valid(feet, yaw, pitch));
+    const snapshot before = full_snapshot();
     CHECK(save_write(path, feet, yaw, pitch));
-    file_image old = read_image(FIXTURES "/version2.bin"), new = read_image(path);
+    file_image f = read_image(path);
+    CHECK(memcmp(f.bytes, "CDSV\3\0\0\0", 8) == 0);
+    CHECK(save_read(path, &feet, &yaw, &pitch));
+    const snapshot after = full_snapshot();
+    CHECK(same(&before, &after));
+
+    // What version 2 couldn't hold is refused in it, ladders above all.
+    const file_image old = read_image(FIXTURES "/version2.bin");
     CHECK_INT(old.size, 139);
+    CHECK_INT(old.bytes[V2_AT_EDITS + 3 * 5 + 4], LAMP);
+    for (int b = LADDER_PX; b <= BRIDGE_Z; ++b) {
+        f = old; f.bytes[V2_AT_EDITS + 3 * 5 + 4] = (uint8_t)b; write_image(path, f.bytes, f.size); CHECK(refused());
+    }
+    f = old; f.bytes[AT_HELD] = HELD_LADDER; write_image(path, f.bytes, f.size); CHECK(refused());
+    f = old; f.bytes[AT_VERSION] = 3; write_image(path, f.bytes, f.size); CHECK(refused());
+    f = old; f.size += 4; write_image(path, f.bytes, f.size); CHECK(refused()); // an empty list of ladders
+}
+
+static void test_version3_fixture(void) {
+    fresh_game();
+    vec3s feet; float yaw, pitch;
+    CHECK(save_read(FIXTURES "/version3.bin", &feet, &yaw, &pitch));
+    CHECK_INT(game.credits, 321); CHECK_INT(game.ladders, 2); CHECK_INT(game.held, HELD_LADDER);
+    CHECK_INT(world_edits.count, 10); CHECK_INT(caches.count, 2); CHECK_INT((int)placed_ladders.count, 2);
+    const ladder_record *wall = ladder_at(120, 32, 110), *bridge = ladder_at(200, 40, 311);
+    CHECK(wall && wall->type == LADDER_PX && wall->start[1] == 30 && wall->length == 3);
+    CHECK(bridge && bridge->type == BRIDGE_Z && bridge->start[2] == 310 && bridge->length == 2);
+    CHECK(state_is_valid(feet, yaw, pitch));
+    CHECK(save_write(path, feet, yaw, pitch));
+    file_image old = read_image(FIXTURES "/version3.bin"), new = read_image(path);
+    CHECK_INT(old.size, 200);
     CHECK(old.size == new.size && memcmp(old.bytes, new.bytes, old.size) == 0);
 }
 
 // The bytes themselves, so that a change of format can't go unnoticed.
 static void test_format(void) {
-    small_game();
+    ladder_game();
     CHECK(save_write(path, (vec3s){ 256, 44.501f, 259 }, -90, 5));
     file_image f = read_image(path);
     const uint8_t *b = f.bytes;
-    CHECK(memcmp(b, "CDSV\2\0\0\0", 8) == 0); CHECK_INT(get32(b + AT_SEED), WORLD_SEED);
+    CHECK(memcmp(b, "CDSV\3\0\0\0", 8) == 0); CHECK_INT(get32(b + AT_SEED), WORLD_SEED);
     CHECK_INT(get32(b + AT_CREDITS), 321); CHECK_INT(get32(b + AT_STAKE), 7); CHECK_INT(get32(b + AT_TOOL), 1);
     CHECK_INT(b[AT_LANTERN], 1); CHECK_INT(get32(b + AT_PACK), 1); CHECK_INT(get32(b + AT_LAMPS), 2);
-    CHECK_INT(get32(b + AT_HELD), 1); // the lamp
+    CHECK_INT(get32(b + AT_HELD), 2); // the ladder
+    CHECK_INT(get32(b + AT_LADDERS), 2);
     CHECK_INT(get32(b + AT_CARRIED), 13); CHECK_INT(get32(b + AT_FUEL), float_bits(33.5f));
     CHECK_INT(get32(b + AT_DARK), float_bits(0.75f)); CHECK_INT(b[AT_OWNED], 0);
     CHECK_INT(get32(b + AT_TIME), float_bits(12.25f)); CHECK_INT(get32(b + AT_FEET + 8), float_bits(259));
     CHECK_INT(get32(b + AT_YAW), float_bits(-90)); CHECK_INT(get32(b + AT_PITCH), float_bits(5));
-    CHECK_INT(get32(b + AT_N_EDITS), 5); // one entry per cell, however often it changed
-    for (int i = 0; i < 5; ++i) {
+    CHECK_INT(get32(b + AT_N_EDITS), 10); // one entry per cell, however often it changed
+    for (int i = 0; i < 10; ++i) {
         int32_t n = (int32_t)get32(b + AT_EDITS + 5 * i);
         CHECK_INT(b[AT_EDITS + 5 * i + 4],
                 world_get_block(n % WORLD_BLOCKS, n / WORLD_BLOCKS % CHUNK_SIZE, n / (WORLD_BLOCKS * CHUNK_SIZE)));
     }
-    CHECK_INT(get32(b + AT_EDITS + 25), 2);
-    CHECK_INT((int)f.size, AT_EDITS + 25 + 4 + 2 * 16);
+    const uint8_t *n_caches = b + AT_EDITS + 10 * 5, *n_ladders = n_caches + 4 + 2 * 16;
+    CHECK_INT(get32(n_caches), 2); CHECK_INT(get32(n_ladders), 2);
+    const uint8_t ladders[2 * RECORD_BYTES] = { // x, y, z, type, length: in order of the first cell, not of placing
+        120, 0, 0, 0,  30, 0, 0, 0,  110, 0, 0, 0,  14, 3,
+        200, 0, 0, 0,  40, 0, 0, 0,  54, 1, 0, 0,   19, 2,
+    };
+    CHECK(memcmp(n_ladders + 4, ladders, sizeof ladders) == 0);
+    CHECK_INT((int)f.size, (int)(n_ladders - b) + 4 + (int)sizeof ladders);
 }
 
 // Loading gives back exactly the saved game, and saving that again gives the same file.
@@ -283,6 +354,8 @@ static void check_exact(vec3s feet, float yaw, float pitch) {
     // The game goes on before the load, leaving leftovers of every kind.
     int at[3];
     change(300, 40, 300, AIR); cache_drop(300, 40, 300, 50, at); change(301, 40, 300, LAMP);
+    game.ladders = 9;
+    const ladder_plan late = plan(LADDER_NX, 302, 40, 300, 4); CHECK(ladder_place(&game, &late));
     game.credits = 5; game.stake = 100; game.machine_owned = true; game.dark = 0.1f;
 
     vec3s f; float y, p;
@@ -291,6 +364,7 @@ static void check_exact(vec3s feet, float yaw, float pitch) {
     snapshot loaded = full_snapshot();
     CHECK(loaded.blocks == saved.blocks); CHECK(loaded.light == saved.light);
     CHECK(same_game(&loaded.game, &saved.game)); CHECK_INT((int)loaded.n_caches, (int)saved.n_caches);
+    CHECK(loaded.ladders == saved.ladders); CHECK_INT((int)loaded.n_ladders, (int)saved.n_ladders);
     CHECK_INT(loaded.seed, saved.seed);
     CHECK(state_is_valid(f, y, p));
 
@@ -302,10 +376,11 @@ static void check_exact(vec3s feet, float yaw, float pitch) {
 static void test_exact_state(void) {
     const vec3s feet = { 123.456f, 30.501f, 400.75f };
     small_game(); check_exact(feet, 725.5f, -88.9f);
+    ladder_game(); check_exact(feet, 0, 0);
     game.fuel = 0; game.dark = 0.31f; check_exact(feet, -1234.5f, 0); // in the dark, lamp out
     game.fuel = 0; game.dark = 1; check_exact(feet, 0, 0);
     game.credits = INT32_MAX; game.stake = 100; game.machine_owned = true; game.tool_tier = 2;
-    game.pack_tier = 3; game.carried = 60; game.lamps = INT32_MAX; game.fuel = game_fuel_max(&game);
+    game.pack_tier = 3; game.carried = 60; game.lamps = game.ladders = INT32_MAX; game.fuel = game_fuel_max(&game);
     check_exact(feet, 0, 89);
     fresh_game(); check_exact(world_spawn_point(), -90, 0); // nothing edited yet
     world_generate(99); light_rebuild_all(); check_exact(feet, 0, 0); // another seed
@@ -323,6 +398,15 @@ static void test_play_on(void) {
     CHECK(world_get_block(256, 46, 256) == AIR); CHECK(world_get_block(257, 46, 256) == LAMP);
     CHECK(world_get_block(258, 45, 256) == AIR); CHECK(world_get_block(90, 20, 300) == CACHE);
     CHECK_INT((int)caches.count, 1); CHECK(world_get_block(64, 10, 63) == AIR);
+
+    // Loaded ladders can be taken, also after one that was placed since.
+    ladder_game();
+    CHECK(save_write(path, feet, 0, 0)); CHECK(save_read(path, &f, &y, &p));
+    const ladder_plan upper = plan(LADDER_PX, 120, 33, 110, 1); // on top of the loaded one
+    CHECK(ladder_place(&game, &upper)); CHECK(ladder_take(&game, 120, 31, 110)); CHECK_INT(game.ladders, 2);
+    check_exact(feet, 0, 0);
+    CHECK_INT((int)placed_ladders.count, 2); CHECK(world_get_block(120, 32, 110) == AIR);
+    CHECK(world_get_block(120, 33, 110) == LADDER_PX);
 }
 
 // More bytes than one ordinary scratch block holds.
@@ -337,6 +421,19 @@ static void test_large_save(void) {
     snapshot loaded = full_snapshot();
     CHECK(loaded.blocks == saved.blocks && loaded.light == saved.light);
     CHECK_INT((int)world_edits.count, 90 * 40 * 60);
+
+    // The most ladders that so many edits can hold. Comparing every record with every other would take minutes here.
+    for (int z = 100; z < 190; ++z) for (int y = 10; y < 50; ++y) for (int x = 40; x < 100; ++x) {
+        const ladder_record r = { .start = { x, y, z }, .type = LADDER_NX, .length = 1 };
+        world_set_block(x, y, z, LADDER_NX);
+        nob_da_append(&placed_ladders, r);
+    }
+    saved = full_snapshot();
+    CHECK(save_write(path, (vec3s){ 60, 20, 120 }, 0, 0));
+    CHECK(save_read(path, &f, &y, &p));
+    loaded = full_snapshot();
+    CHECK(loaded.blocks == saved.blocks && loaded.light == saved.light && loaded.ladders == saved.ladders);
+    CHECK_INT((int)placed_ladders.count, 90 * 40 * 60);
     check_scratch_empty();
 }
 
@@ -360,7 +457,8 @@ static void test_rules(void) {
         { AT_TOOL, -1u, 0 }, { AT_TOOL, 3, 0 }, { AT_TOOL, 2, 1 },
         { AT_PACK, -1u, 0 }, { AT_PACK, 4, 0 }, { AT_PACK, 3, 1 }, { AT_PACK, 0, 0 }, // carries 13 of 10
         { AT_LAMPS, -1u, 0 }, { AT_LAMPS, 0, 0 }, { AT_LAMPS, 1, 1 }, // one is in hand
-        { AT_HELD, -1u, 0 }, { AT_HELD, 2, 0 }, { AT_HELD, 0x101, 0 }, { AT_HELD, 0, 1 },
+        { AT_HELD, -1u, 0 }, { AT_HELD, 2, 1 }, { AT_HELD, 3, 0 }, { AT_HELD, 0x101, 0 }, { AT_HELD, 0, 1 },
+        { AT_LADDERS, -1u, 0 }, { AT_LADDERS, 0, 1 }, { AT_LADDERS, INT32_MAX, 1 },
         { AT_CARRIED, -1u, 0 }, { AT_CARRIED, 20, 1 }, { AT_CARRIED, 21, 0 },
         { AT_FUEL, float_bits(-1), 0 }, { AT_FUEL, float_bits(300), 1 }, { AT_FUEL, float_bits(300.5f), 0 },
         { AT_FUEL, nan, 0 }, { AT_FUEL, inf, 0 }, { AT_FUEL, 0, 1 },
@@ -402,7 +500,7 @@ static void test_rules(void) {
         { AT_LANTERN, 0, 0 }, { AT_LANTERN, 2, 0 }, { AT_LANTERN, 0xFF, 0 }, // 0: fuel without a lantern
         { lamp_edit + 4, AIR, 1 }, { lamp_edit + 4, AGATE_SOFT, 1 }, { lamp_edit + 4, AGATE_HARD, 1 }, { lamp_edit + 4, BLOCK_COUNT, 0 }, { lamp_edit + 4, 0xFF, 0 },
         { lamp_edit + 4, BOUNDARY, 0 }, { lamp_edit + 4, MACHINE_BODY, 0 }, { lamp_edit + 4, MACHINE_KEYS, 0 },
-        { lamp_edit + 4, CACHE, 0 }, { last_edit + 4, AIR, 0 }, // a block without its entry, and the reverse
+        { lamp_edit + 4, CACHE, 0 }, { lamp_edit + 4, LADDER_PX, 0 }, { lamp_edit + 4, BRIDGE_Z, 0 }, { last_edit + 4, AIR, 0 }, // a block without its entry, and the reverse
     };
     for (size_t i = 0; i < sizeof set8 / sizeof *set8; ++i) {
         file_image f = good;
@@ -427,9 +525,83 @@ static void test_rules(void) {
     write_image(path, f.bytes, f.size); CHECK(refused());
 }
 
+// The ladder_game's edits with other lists of ladders. The cells are three of LADDER_PX and two of BRIDGE_Z.
+static void test_ladder_rules(void) {
+    ladder_game();
+    CHECK(save_write(path, (vec3s){ 256, 44.501f, 259 }, -90, 5));
+    const file_image good = read_image(path);
+    const snapshot before = full_snapshot();
+    const size_t n_ladders = AT_EDITS + 10 * 5 + 4 + 2 * 16;
+
+    #define WALL { 120, 30, 110, LADDER_PX, 3 }
+    #define BRIDGE { 200, 40, 310, BRIDGE_Z, 2 }
+    const struct { bool ok; int n; struct { int32_t x, y, z; uint8_t type, length; } r[3]; } lists[] = {
+        { 1, 2, { WALL, BRIDGE } },
+        { 1, 3, { { 120, 30, 110, LADDER_PX, 1 }, { 120, 31, 110, LADDER_PX, 2 }, BRIDGE } }, // one on top of the other
+        { 0, 2, { BRIDGE, WALL } }, // out of order
+        { 0, 0, {{0}} }, { 0, 1, { WALL } }, { 0, 1, { BRIDGE } }, // cells that no record covers
+        { 0, 3, { WALL, WALL, BRIDGE } }, { 0, 3, { WALL, BRIDGE, BRIDGE } },
+        { 0, 3, { { 120, 30, 110, LADDER_PX, 2 }, { 120, 31, 110, LADDER_PX, 2 }, BRIDGE } }, // a cell in two records
+        { 0, 3, { { 120, 30, 110, LADDER_PX, 2 }, { 120, 31, 110, LADDER_PX, 1 }, BRIDGE } }, // and as many as there are cells
+        { 0, 2, { { 120, 30, 110, LADDER_PX, 0 }, BRIDGE } }, { 0, 2, { { 120, 30, 110, LADDER_PX, 9 }, BRIDGE } },
+        { 0, 2, { { 120, 30, 110, LADDER_PX, 255 }, BRIDGE } }, { 0, 3, { { 120, 30, 110, LADDER_PX, 0 }, WALL, BRIDGE } },
+        { 0, 2, { { 120, 30, 110, LADDER_PX, 2 }, BRIDGE } }, { 0, 2, { { 120, 30, 110, LADDER_PX, 4 }, BRIDGE } },
+        { 0, 2, { { 120, 31, 110, LADDER_PX, 3 }, BRIDGE } }, { 0, 2, { { 120, 29, 110, LADDER_PX, 3 }, BRIDGE } },
+        { 0, 2, { { 120, 30, 110, LADDER_NX, 3 }, BRIDGE } }, { 0, 2, { WALL, { 200, 40, 310, BRIDGE_X, 2 } } },
+        { 0, 2, { { 120, 30, 110, STONE, 3 }, BRIDGE } }, { 0, 2, { { 120, 30, 110, 0xFF, 3 }, BRIDGE } },
+        { 0, 3, { { 100, 30, 100, STONE, 1 }, WALL, BRIDGE } }, // an edit of that type, but no ladder
+        { 0, 3, { { 100, 30, 100, LADDER_PX, 1 }, WALL, BRIDGE } },
+        // Outside the world, in whole or in part. The first two add up to the right index.
+        { 0, 2, { { 120 + WORLD_BLOCKS, 29, 110, LADDER_PX, 3 }, BRIDGE } },
+        { 0, 2, { { 120, 30 + CHUNK_SIZE, 109, LADDER_PX, 3 }, BRIDGE } },
+        { 0, 2, { { -1, 30, 110, LADDER_PX, 3 }, BRIDGE } }, { 0, 2, { { 120, -1, 110, LADDER_PX, 3 }, BRIDGE } },
+        { 0, 3, { WALL, BRIDGE, { 200, 62, 311, LADDER_PX, 3 } } }, { 0, 3, { WALL, BRIDGE, { 200, 40, 511, BRIDGE_Z, 2 } } },
+        { 0, 3, { WALL, BRIDGE, { 511, 40, 400, BRIDGE_X, 8 } } },
+        { 0, 2, { { 120, INT32_MAX, 110, LADDER_PX, 3 }, BRIDGE } }, { 0, 2, { { 120, INT32_MIN, 110, LADDER_PX, 3 }, BRIDGE } },
+        { 0, 2, { WALL, { 200, 40, INT32_MAX, BRIDGE_Z, 2 } } }, { 0, 2, { { INT32_MIN, 30, 110, LADDER_PX, 3 }, BRIDGE } },
+    };
+    #undef WALL
+    #undef BRIDGE
+    for (size_t i = 0; i < sizeof lists / sizeof *lists; ++i) {
+        file_image f = good;
+        uint8_t *at = f.bytes + n_ladders;
+        put32(at, lists[i].n);
+        at += 4;
+        for (int k = 0; k < lists[i].n; ++k, at += RECORD_BYTES) {
+            put32(at, lists[i].r[k].x); put32(at + 4, lists[i].r[k].y); put32(at + 8, lists[i].r[k].z);
+            at[12] = lists[i].r[k].type; at[13] = lists[i].r[k].length;
+        }
+        f.size = at - f.bytes;
+        write_image(path, f.bytes, f.size);
+        if (save_valid(path) != lists[i].ok) printf("ladder list %zu\n", i);
+        CHECK(save_valid(path) == lists[i].ok);
+        if (!lists[i].ok) CHECK(refused());
+    }
+
+    // Counts that don't fit the file. 0x80000002 times 14 wraps round to the right size in 32 bits.
+    const uint32_t counts[] = { 1, 3, 0x80000002u, 0x12492493u, 0x7FFFFFFFu, -1u };
+    for (size_t i = 0; i < sizeof counts / sizeof *counts; ++i) {
+        file_image f = good;
+        put32(f.bytes + n_ladders, counts[i]);
+        write_image(path, f.bytes, f.size); CHECK(refused());
+    }
+    for (size_t cut = 1; cut <= 4 + 2 * RECORD_BYTES; ++cut) { write_image(path, good.bytes, good.size - cut); CHECK(refused()); }
+
+    // A ladder in hand without one in stock, and a ladder's cell that holds something else.
+    file_image f = good;
+    put32(f.bytes + AT_LADDERS, 0); write_image(path, f.bytes, f.size); CHECK(refused());
+    for (int i = 0; i < 10; ++i) {
+        if (!block_is_ladder(good.bytes[AT_EDITS + 5 * i + 4])) continue;
+        f = good; f.bytes[AT_EDITS + 5 * i + 4] = STONE; write_image(path, f.bytes, f.size); CHECK(refused());
+    }
+    const snapshot after = full_snapshot();
+    CHECK(same(&before, &after));
+    check_scratch_empty();
+}
+
 // Damages a small valid save in every place: each must be refused without a trace, or load into a valid game.
 static void test_damage(bool load_all) {
-    small_game();
+    ladder_game();
     CHECK(save_write(path, (vec3s){ 256, 44.501f, 259 }, -90, 5));
     const file_image good = read_image(path);
     const snapshot before = full_snapshot();
@@ -477,7 +649,7 @@ static void test_damage(bool load_all) {
 // Whatever stops a save, the one already there stays, and no temporary file does.
 static void test_write_failures(void) {
     const vec3s feet = { 256, 44.501f, 256 };
-    small_game();
+    ladder_game();
     CHECK(save_write(path, feet, -90, 5));
     const file_image good = read_image(path);
     #define CHECK_KEPT() do { \
@@ -497,11 +669,16 @@ static void test_write_failures(void) {
     bool wrote = save_write(path, feet, -90, 5);
     setrlimit(RLIMIT_FSIZE, &old);
     CHECK(!wrote); CHECK_KEPT();
-    for (int z = 100; z < 120; ++z) for (int x = 100; x < 200; ++x) world_set_block(x, 30, z, AIR);
+    for (int z = 100; z < 120; ++z) for (int x = 100; x < 200; ++x) world_set_block(x, 35, z, AIR);
     setrlimit(RLIMIT_FSIZE, &small);
     wrote = save_write(path, feet, -90, 5);
     setrlimit(RLIMIT_FSIZE, &old);
     CHECK(!wrote); CHECK_KEPT();
+
+    // Nothing but the disk was in the way.
+    char other[700];
+    snprintf(other, sizeof other, "%s/other.bin", dir);
+    CHECK(save_write(other, feet, -90, 5)); remove(other);
 
     // A folder that can't be written to, and one that isn't there.
     chmod(dir, 0500); wrote = save_write(path, feet, -90, 5); chmod(dir, 0700);
@@ -523,17 +700,29 @@ static void test_write_failures(void) {
     // A state that couldn't be loaded again never replaces a save that can.
     game.fuel = NAN; CHECK(!save_write(path, feet, -90, 5)); CHECK_KEPT();
     game.fuel = 1; CHECK(!save_write(path, (vec3s){ 256, -3, 256 }, -90, 5)); CHECK_KEPT();
+    --placed_ladders.count; CHECK(!save_write(path, feet, -90, 5)); CHECK_KEPT(); ++placed_ladders.count;
+    game.ladders = 0; CHECK(!save_write(path, feet, -90, 5)); CHECK_KEPT(); game.ladders = 2; // one is in hand
     caches.count = 0; CHECK(!save_write(path, feet, -90, 5)); CHECK_KEPT();
 
     // What an interrupted save leaves behind is ignored by loading and replaced by the next save.
-    write_image(tmp_path, "CDSV\2", 5);
+    write_image(tmp_path, "CDSV\3", 5);
     CHECK(save_read(path, &f, &y, &p)); CHECK_INT(game.credits, 321);
     CHECK(exists(tmp_path));
     CHECK(save_write(path, feet, -90, 5)); CHECK_KEPT();
     check_scratch_empty();
 }
 
+// Writes the fixture of version 3. It refuses to write one anew, see test_old_save.
+static int make_version3(const char *to) {
+    if (exists(to)) { fprintf(stderr, "%s exists already, and fixtures are never written anew\n", to); return 1; }
+    light_init();
+    ladder_game();
+    CHECK(save_write(to, (vec3s){ 256, 44.501f, 259 }, -90, 5));
+    PROBE_END();
+}
+
 int main(int argc, char **argv) {
+    if (argc > 2 && strcmp(argv[1], "make-version3") == 0) return make_version3(argv[2]);
     const char *tmp = getenv("TMPDIR");
     snprintf(dir, sizeof dir, "%s/cavedive_probe_save.XXXXXX", tmp ? tmp : "/tmp");
     if (!mkdtemp(dir)) { perror(dir); return 1; }
@@ -545,11 +734,13 @@ int main(int argc, char **argv) {
     test_pinned();
     test_round_trip();
     test_old_save();
+    test_version3_fixture();
     test_format();
     test_exact_state();
     test_play_on();
     test_large_save();
     test_rules();
+    test_ladder_rules();
     test_write_failures();
     test_damage(argc > 1 && strcmp(argv[1], "full") == 0);
 

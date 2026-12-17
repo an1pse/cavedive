@@ -246,18 +246,21 @@ static void check_never_above_rest(void) {
     const float steps[] = { 0, 1 / 1000.0f, 1 / 240.0f, 1 / 144.0f, FRAME, 1 / 30.0f, 0.1f };
     int above = 0, odd = 0, frames = 0;
     for (size_t s = 0; s < sizeof steps / sizeof *steps; ++s)
-        for (int sprite = 0; sprite <= TOOL_TIERS; ++sprite)
+        for (int sprite = 0; sprite <= TOOL_TIERS + 1; ++sprite)
             for (int digging = 0; digging < 2; ++digging)
                 for (int walking = 0; walking < 2; ++walking)
                     for (int switching = 0; switching < 2; ++switching) {
-                        game_state g = holding(sprite == TOOL_TIERS ? HELD_LAMP : HELD_TOOL, sprite % TOOL_TIERS);
+                        // The tiers, then the lamp and the ladder, which switching also brings up.
+                        held_item item = sprite < TOOL_TIERS ? HELD_TOOL : sprite == TOOL_TIERS ? HELD_LAMP : HELD_LADDER;
+                        game_state g = holding(item, sprite % TOOL_TIERS);
+                        g.ladders = 1;
                         held_anim a = at_rest(&g);
                         for (int i = 0; i < 2000; ++i, ++frames) {
                             g.game_time += steps[s];
                             if (switching && i % 17 == 0) game_toggle_held(&g);
                             held_pose p = held_step(&a, &g, walking ? 4.5f * steps[s] : 0, digging, steps[s]);
                             above += !(p.dy >= 0);
-                            odd += !isfinite(p.dx) || !isfinite(p.dy) || p.sprite < 0 || p.sprite > TOOL_TIERS
+                            odd += !isfinite(p.dx) || !isfinite(p.dy) || p.sprite < 0 || p.sprite > TOOL_TIERS + 1
                                 || fabsf(p.dx) > 4 || p.dy > SWITCH_DROP + 1.5f + 3;
                         }
                     }

@@ -8,15 +8,18 @@
 #include "vixx.h"
 
 // The file, little-endian: magic, u32 version, u32 seed, the fields of game_state in order (i32, enums too; f32; u8 for bool),
-// feet (3 f32), yaw, pitch, u32 count and the edits (i32 index, u8 type), u32 count and the caches (i32 x, y, z, units).
-// Edits are in ascending order of index, one per cell. Caches follow the order of their CACHE blocks' edits.
-// Any change to this needs a new VERSION.
+// feet (3 f32), yaw, pitch, u32 count and the edits (i32 index, u8 type), u32 count and the caches (i32 x, y, z, units),
+// u32 count and the placed ladders (i32 x, y, z of the first cell, u8 type, u8 length).
+// Edits are in ascending order of index, one per cell. Caches and ladders follow the order of the edits of their (first) cells.
+// Any change to this needs a new VERSION. Version 2, which had no ladders, neither game_state.ladders nor the list, still loads.
 #define MAGIC "CDSV"
-#define VERSION 2
-#define FIXED_BYTES 78 // everything before the first edit, their count included
-#define COUNT_BYTES 4
+#define VERSION 3
+#define OLDEST_VERSION 2
+#define FIXED_BYTES 82 // everything before the first edit, their count included
+#define COUNT_BYTES 4 // of the caches, and of the ladders
 #define EDIT_BYTES 5
 #define CACHE_BYTES 16
+#define LADDER_BYTES 14
 
 _Static_assert(sizeof(game_state) == 52, "game_state changed: save and load the new field, and raise VERSION and FIXED_BYTES");
 
@@ -26,14 +29,14 @@ typedef struct {
     size_t count;
 } byte_list;
 
-// A parsed file. `edits` and `caches` point at the raw entries.
+// A parsed file. `edits`, `caches` and `ladders` point at the raw entries.
 typedef struct {
     uint32_t seed;
     game_state game;
     vec3s feet;
     float yaw, pitch;
-    const uint8_t *edits, *caches;
-    uint32_t n_edits, n_caches;
+    const uint8_t *edits, *caches, *ladders;
+    uint32_t n_edits, n_caches, n_ladders;
 } save_data;
 
 // --- Writing
@@ -81,6 +84,29 @@ static void put_edits(byte_list *out, byte_list *cache_blocks) {
     scratch_end(mark);
 }
 
+static int32_t first_cell(const ladder_record *r) { return LIGHT_INDEX(r->start[0], r->start[1], r->start[2]); }
+
+static int compare_ladders(const void *a, const void *b) {
+    int32_t x = first_cell(a), y = first_cell(b);
+    return (x > y) - (x < y);
+}
+
+// Sorted, because the records' own order depends on what was dug, and saving a loaded game must give the same file.
+static void put_ladders(byte_list *out) {
+    arena_mark mark = scratch_begin();
+    size_t n = placed_ladders.count;
+    ladder_record *sorted = arena_alloc(&scratch, n, sizeof *sorted);
+    for (size_t i = 0; i < n; ++i) sorted[i] = placed_ladders.items[i];
+    qsort(sorted, n, sizeof *sorted, compare_ladders);
+    put_u32(out, (uint32_t)n);
+    for (size_t i = 0; i < n; ++i) {
+        for (int a = 0; a < 3; ++a) put_i32(out, sorted[i].start[a]);
+        put_u8(out, (uint8_t)sorted[i].type);
+        put_u8(out, (uint8_t)sorted[i].length);
+    }
+    scratch_end(mark);
+}
+
 static void put_game(byte_list *out, const game_state *g) {
     put_i32(out, g->credits);
     put_i32(out, g->stake);
@@ -94,6 +120,7 @@ static void put_game(byte_list *out, const game_state *g) {
     put_f32(out, g->dark);
     put_u8(out, g->machine_owned);
     put_f32(out, g->game_time);
+    put_i32(out, g->ladders);
 }
 
 static void put_save(byte_list *out, vec3s feet, float yaw, float pitch) {
@@ -111,6 +138,7 @@ static void put_save(byte_list *out, vec3s feet, float yaw, float pitch) {
     put_u32(out, (uint32_t)caches.count);
     for (size_t i = 0; i < cache_entries.count; ++i) put_u8(out, cache_entries.items[i]);
     scratch_end(mark);
+    put_ladders(out);
 }
 
 // --- Reading
@@ -150,7 +178,7 @@ static float take_f32(reader *r) {
     return v;
 }
 
-static bool take_game(reader *r, game_state *g) {
+static bool take_game(reader *r, uint32_t version, game_state *g) {
     g->credits   = take_i32(r);
     g->stake     = take_i32(r);
     g->tool_tier = take_i32(r);
@@ -165,7 +193,7 @@ static bool take_game(reader *r, game_state *g) {
     uint8_t owned = *take(r, 1);
     g->machine_owned = owned;
     g->game_time = take_f32(r);
-    g->ladders   = 0; // not saved until save format version 3
+    g->ladders   = version >= 3 ? take_i32(r) : 0;
     return lantern <= 1 && owned <= 1 && game_valid(g);
 }
 
@@ -214,18 +242,68 @@ static bool edits_and_caches_valid(const save_data *s) {
     return n_caches == s->n_caches;
 }
 
+static ladder_record get_ladder(const uint8_t *p) {
+    return (ladder_record){ .start = { get_i32(p), get_i32(p + 4), get_i32(p + 8) }, .type = p[12], .length = p[13] };
+}
+
+// Its cells can be computed, and all are inside the world.
+static bool ladder_fits(const ladder_record *r) {
+    const int size[3] = { WORLD_BLOCKS, CHUNK_SIZE, WORLD_BLOCKS };
+    if (!block_is_ladder(r->type) || r->length < 1 || r->length > LADDER_MAX) return false;
+    for (int a = 0; a < 3; ++a)
+        if (r->start[a] < 0 || r->start[a] >= size[a]) return false;
+    int axis = ladder_axis(r->type);
+    return r->start[axis] + r->length <= size[axis];
+}
+
+static int compare_to_edit(const void *index, const void *edit) {
+    int32_t x = *(const int32_t *)index, y = get_i32(edit);
+    return (x > y) - (x < y);
+}
+
+// Generation makes no ladder cells, so each one is an edit, and every such edit must be in exactly one record.
+// A version 2 file has no records, so any ladder cell in it fails here. Needs valid edits, because it searches them.
+static bool ladders_valid(const save_data *s) {
+    arena_mark mark = scratch_begin();
+    bool *covered = arena_alloc_zeroed(&scratch, s->n_edits, sizeof *covered), ok = true;
+    int32_t last = -1;
+    for (uint32_t i = 0; ok && i < s->n_ladders; ++i) {
+        const ladder_record r = get_ladder(s->ladders + (size_t)i * LADDER_BYTES);
+        ok = ladder_fits(&r) && first_cell(&r) > last;
+        if (ok) last = first_cell(&r);
+        for (int k = 0; ok && k < r.length; ++k) {
+            int c[3];
+            ladder_cell(&r, k, c);
+            int32_t index = LIGHT_INDEX(c[0], c[1], c[2]);
+            const uint8_t *e = bsearch(&index, s->edits, s->n_edits, EDIT_BYTES, compare_to_edit);
+            size_t n = e ? (size_t)(e - s->edits) / EDIT_BYTES : 0;
+            ok = e && e[4] == r.type && !covered[n];
+            if (ok) covered[n] = true;
+        }
+    }
+    for (uint32_t i = 0; ok && i < s->n_edits; ++i)
+        ok = covered[i] || !block_is_ladder(s->edits[(size_t)i * EDIT_BYTES + 4]);
+    scratch_end(mark);
+    return ok;
+}
+
 static bool parse(const uint8_t *bytes, size_t size, save_data *s) {
     reader r = { .at = bytes, .left = size, .ok = true };
-    if (memcmp(take(&r, 4), MAGIC, 4) != 0 || take_u32(&r) != VERSION) return false;
+    if (memcmp(take(&r, 4), MAGIC, 4) != 0) return false;
+    const uint32_t version = take_u32(&r);
+    if (version < OLDEST_VERSION || version > VERSION) return false;
     s->seed = take_u32(&r);
-    if (!take_game(&r, &s->game)) return false;
+    if (!take_game(&r, version, &s->game)) return false;
     for (int i = 0; i < 3; ++i) s->feet.raw[i] = take_f32(&r);
     s->yaw   = take_f32(&r);
     s->pitch = take_f32(&r);
     if (!in_world(s->feet) || !isfinite(s->yaw) || !isfinite(s->pitch)) return false;
     s->edits  = take_entries(&r, EDIT_BYTES, &s->n_edits);
     s->caches = take_entries(&r, CACHE_BYTES, &s->n_caches);
-    return r.ok && r.left == 0 && edits_and_caches_valid(s);
+    s->ladders = NULL;
+    s->n_ladders = 0;
+    if (version >= 3) s->ladders = take_entries(&r, LADDER_BYTES, &s->n_ladders);
+    return r.ok && r.left == 0 && edits_and_caches_valid(s) && ladders_valid(s);
 }
 
 // The whole file in scratch memory, or NULL. The caller takes a mark before and ends it when done with the bytes.
@@ -234,7 +312,8 @@ static uint8_t *read_file(const char *path, size_t *size) {
     if (!f) return NULL;
     uint8_t *bytes = NULL;
     long end = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
-    // A folder can be opened too, and then claims an enormous size.
+    // A folder can be opened too, and then claims an enormous size. A cell holds a cache or part of a ladder, never both,
+    // and a cache takes more bytes.
     const long most = 1024 + (long)WORLD_BLOCKS * CHUNK_SIZE * WORLD_BLOCKS * (EDIT_BYTES + CACHE_BYTES);
     if (end > 0 && end <= most && fseek(f, 0, SEEK_SET) == 0) {
         *size = (size_t)end;
@@ -256,11 +335,15 @@ static void apply(const save_data *s) {
         nob_da_append(&world_edits, edit);
     }
     caches.count = 0;
-    placed_ladders.count = 0;
     for (uint32_t i = 0; i < s->n_caches; ++i) {
         const uint8_t *c = s->caches + (size_t)i * CACHE_BYTES;
         mineral_cache m = { .pos = { get_i32(c), get_i32(c + 4), get_i32(c + 8) }, .units = get_i32(c + 12) };
         nob_da_append(&caches, m);
+    }
+    placed_ladders.count = 0;
+    for (uint32_t i = 0; i < s->n_ladders; ++i) {
+        const ladder_record r = get_ladder(s->ladders + (size_t)i * LADDER_BYTES);
+        nob_da_append(&placed_ladders, r);
     }
     game = s->game;
     light_rebuild_all();
@@ -337,7 +420,8 @@ static bool replace_file(const char *path, const byte_list *bytes) {
 
 extern bool save_write(const char *path, vec3s feet, float yaw, float pitch) {
     arena_mark mark = scratch_begin();
-    size_t most = FIXED_BYTES + world_edits.count * EDIT_BYTES + COUNT_BYTES + caches.count * CACHE_BYTES;
+    size_t most = FIXED_BYTES + world_edits.count * EDIT_BYTES + COUNT_BYTES + caches.count * CACHE_BYTES
+                + COUNT_BYTES + placed_ladders.count * LADDER_BYTES;
     byte_list bytes = { .items = arena_alloc(&scratch, most, 1) };
     put_save(&bytes, feet, yaw, pitch);
     // Never replace a good save with one that couldn't be loaded.
