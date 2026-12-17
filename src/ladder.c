@@ -36,8 +36,7 @@ static block_type wall_ladder(int dx, int dz) {
 
 // Whether an air cell's lower neighbour, given here, carries a ladder of this type. Of a ladder standing there it is the top cell.
 static bool supports(int x, int y, int z, block_type type) {
-    block_type b = world_get_block(x, y, z);
-    return world_solid_at(x, y, z) || block_is_bridge(b) || b == type;
+    return world_blocks_player(x, y, z) || world_get_block(x, y, z) == type;
 }
 
 // The height of the first cell with support under it, going down through air from y, that cell included. -1 if none is in reach.
@@ -57,10 +56,6 @@ static ladder_plan plan_down(const voxel_hit *hit, const int ahead[3]) {
     return (ladder_plan){ LADDER_DOWN, type, { x, bottom, z }, top - bottom + 1 };
 }
 
-static bool holds_feet(const int cell[3]) {
-    return world_solid_at(cell[0], cell[1], cell[2]) || block_is_bridge(world_get_block(cell[0], cell[1], cell[2]));
-}
-
 static ladder_plan plan_across(vec3s feet, const int ahead[3]) {
     const int axis = ahead[0] ? 0 : 2, sign = ahead[axis];
     int row = block_coord(feet.y - 0.5f);
@@ -68,10 +63,10 @@ static ladder_plan plan_across(vec3s feet, const int ahead[3]) {
 
     // The bridge starts right after the block that holds the player up. Leaning over the lip, that is the one behind.
     int cell[3] = { block_coord(feet.x), row, block_coord(feet.z) };
-    if (!holds_feet(cell)) {
+    if (!world_blocks_player(cell[0], cell[1], cell[2])) {
         bool reaches_back = sign * (feet.raw[axis] - cell[axis]) < PLAYER_HALF_WIDTH - 0.5f;
         cell[axis] -= sign;
-        if (!reaches_back || !holds_feet(cell)) return (ladder_plan){0};
+        if (!reaches_back || !world_blocks_player(cell[0], cell[1], cell[2])) return (ladder_plan){0};
     }
 
     ladder_plan p = { .form = LADDER_ACROSS, .type = axis == 0 ? BRIDGE_X : BRIDGE_Z };

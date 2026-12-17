@@ -7,6 +7,7 @@
 #define PLAYER_HEIGHT  1.8f
 #define EYE_HEIGHT     1.62f
 #define WALK_SPEED     4.5f
+#define CLIMB_SPEED    3.0f
 #define FLY_SPEED      10.0f
 #define GRAVITY        28.0f
 #define JUMP_SPEED     9.0f   // apex about 1.45 blocks
@@ -34,7 +35,7 @@ static bool solid_in_box(const float lo[3], const float hi[3]) {
     for (int x = first[0]; x <= last[0]; ++x)
         for (int y = first[1]; y <= last[1]; ++y)
             for (int z = first[2]; z <= last[2]; ++z)
-                if (world_solid_at(x, y, z)) return true;
+                if (world_blocks_player(x, y, z)) return true;
     return false;
 }
 
@@ -45,6 +46,25 @@ static bool standing(void) {
     hi[1] = lo[1];
     lo[1] -= 2.0f * SKIN;
     return solid_in_box(lo, hi);
+}
+
+// Feet on a ladder's top count, by the same two skins as standing. So the top holds the player level with the ledge,
+// instead of dropping them back into the cell over and over.
+extern bool player_on_ladder(void) {
+    float lo[3], hi[3];
+    int first[3], last[3];
+    player_bounds(lo, hi);
+    lo[1] -= 2.0f * SKIN;
+    for (int i = 0; i < 3; ++i) block_range(lo[i], hi[i], &first[i], &last[i]);
+    for (int x = first[0]; x <= last[0]; ++x)
+        for (int y = first[1]; y <= last[1]; ++y)
+            for (int z = first[2]; z <= last[2]; ++z)
+                if (block_is_wall_ladder(world_get_block(x, y, z))) return true;
+    return false;
+}
+
+static bool ladder_holds(void) {
+    return !player.flying && !player.jumped_off && player_on_ladder();
 }
 
 static void sync_camera(void) {
@@ -65,7 +85,7 @@ static void move_axis(int axis, float delta) {
     for (int x = first[0]; x <= last[0]; ++x)
         for (int y = first[1]; y <= last[1]; ++y)
             for (int z = first[2]; z <= last[2]; ++z) {
-                if (!world_solid_at(x, y, z)) continue;
+                if (!world_blocks_player(x, y, z)) continue;
                 int c = axis == 0 ? x : axis == 1 ? y : z;
                 limit = delta > 0.0f ? (c < limit ? c : limit) : (c > limit ? c : limit);
             }
@@ -81,23 +101,50 @@ static void move_axis(int axis, float delta) {
     player.velocity.raw[axis] = 0.0f;
 }
 
-extern void player_physics(float dt) {
+// climb, from -1 to 1, is how fast to go up a ladder that holds the player.
+static void simulate(float dt, float climb) {
     dt = fminf(dt, 0.1f);
     int steps = (int)ceilf(dt * STEP_RATE);
     if (steps < 1) steps = 1;
     float h = dt / steps;
 
     for (int s = 0; s < steps; ++s) {
-        if (!player.flying && !(player.on_ground && player.velocity.y <= 0.0f))
+        const bool climbing = ladder_holds();
+        if (climbing)
+            player.velocity.y = climb * CLIMB_SPEED;
+        else if (!player.flying && !(player.on_ground && player.velocity.y <= 0.0f))
             player.velocity.y = fmaxf(player.velocity.y - GRAVITY * h, -TERMINAL_SPEED);
         if (player.on_ground && player.velocity.y < 0.0f)
             player.velocity.y = 0.0f;
         move_axis(1, player.velocity.y * h);
+        if (climbing && climb > 0.0f && !player_on_ladder()) { // past the top: rest on it
+            player.position.y = block_coord(player.position.y) - 0.5f + SKIN;
+            player.velocity.y = 0.0f;
+        }
         move_axis(0, player.velocity.x * h);
         move_axis(2, player.velocity.z * h);
         player.on_ground = !player.flying && standing();
+        if (player.velocity.y <= 0.0f) player.jumped_off = false;
     }
     sync_camera();
+}
+
+extern void player_physics(float dt) { simulate(dt, 0.0f); }
+
+extern void player_drive(player_input in, float dt) {
+    const bool held = ladder_holds();
+    if (in.jump && (player.on_ground || held)) {
+        player.velocity.y = JUMP_SPEED;
+        player.jumped_off = held;
+    }
+    // Backing down a ladder must not also walk the player out of its cells.
+    const float walk = ladder_holds() && !player.on_ground && in.forward < 0.0f ? 0.0f : in.forward;
+    vec3s heading = { cosf(to_radian(camera.yaw)), 0.0f, sinf(to_radian(camera.yaw)) };
+    vec3s wish = glms_vec3_add(glms_vec3_scale(heading, walk), glms_vec3_scale(camera.right, in.strafe));
+    wish = glms_vec3_scale(glms_vec3_normalize(wish), WALK_SPEED);
+    player.velocity.x = wish.x;
+    player.velocity.z = wish.z;
+    simulate(dt, in.forward);
 }
 
 extern void player_update(float dt) {
@@ -117,16 +164,10 @@ extern void player_update(float dt) {
         vec3s wish = glms_vec3_add(glms_vec3_scale(camera.front, forward), glms_vec3_scale(camera.right, strafe));
         wish = glms_vec3_add(wish, (vec3s){ 0.0f, lift, 0.0f });
         player.velocity = glms_vec3_scale(glms_vec3_normalize(wish), FLY_SPEED);
+        player_physics(dt);
     } else {
-        vec3s heading = { cosf(to_radian(camera.yaw)), 0.0f, sinf(to_radian(camera.yaw)) };
-        vec3s wish = glms_vec3_add(glms_vec3_scale(heading, forward), glms_vec3_scale(camera.right, strafe));
-        wish = glms_vec3_scale(glms_vec3_normalize(wish), WALK_SPEED);
-        player.velocity.x = wish.x;
-        player.velocity.z = wish.z;
-        if (key[SDL_SCANCODE_SPACE] && jump_ready && player.on_ground)
-            player.velocity.y = JUMP_SPEED;
+        player_drive((player_input){ forward, strafe, key[SDL_SCANCODE_SPACE] && jump_ready }, dt);
     }
-    player_physics(dt);
 }
 
 extern void player_spawn(vec3s feet) {

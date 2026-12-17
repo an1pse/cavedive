@@ -300,6 +300,200 @@ static void test_random_cave(void) {
     printf("random cave: up %d, down %d, across %d\n", placed[LADDER_UP], placed[LADDER_DOWN], placed[LADDER_ACROSS]);
 }
 
+// --- Climbing and walking
+
+// Faces along x or z. The probes have no camera_init, so the vector that strafing uses is set here too.
+static void face(float yaw) {
+    camera.yaw = yaw;
+    camera.right = (vec3s){ -sinf(to_radian(yaw)), 0, cosf(to_radian(yaw)) };
+}
+
+static void drive(int frames, player_input in, float dt) { for (int i = 0; i < frames; ++i) player_drive(in, dt); }
+
+static const player_input W = { .forward = 1 }, S = { .forward = -1 }, NONE = { 0 };
+static const float frame_times[] = { 1 / 10.0f, 1 / 30.0f, 1 / 60.0f, 1 / 80.0f, 1 / 120.0f, 1 / 1000.0f };
+#define FRAME_TIMES (int)(sizeof frame_times / sizeof *frame_times)
+
+// A ladder on the wall at x = 9, from the floor of an open room up; the player at its foot, facing it.
+static void foot_of_ladder(int length) {
+    reset(); air_box(10, 10, 10, 20, 30, 20);
+    ladder_plan p = { LADDER_UP, LADDER_NX, { 10, 10, 15 }, length };
+    CHECK(ladder_place(&g, &p));
+    player_spawn((vec3s){ 10, 9.501f, 15 }); face(180);
+}
+
+static void test_blocks_player(void) {
+    reset();
+    for (int b = AIR; b < BLOCK_COUNT; ++b) {
+        world_set_block(10, 10, 10, b);
+        CHECK_INT(world_blocks_player(10, 10, 10), block_solid(b) || block_is_bridge(b));
+    }
+    CHECK(world_blocks_player(-1, 10, 10));
+}
+
+static void test_climb_to_ledge(void) {
+    for (int t = 0; t < FRAME_TIMES; ++t) {
+        const float dt = frame_times[t];
+        // a shaft with a ladder against the wall at x=9, which ends at y=13 with a ledge above it
+        reset(); air_box(10, 10, 15, 10, 24, 15); air_box(9, 14, 15, 9, 16, 15);
+        ladder_plan p = { LADDER_UP, LADDER_NX, { 10, 10, 15 }, 4 }; CHECK(ladder_place(&g, &p));
+        player_spawn((vec3s){ 10, 9.501f, 15 }); face(180);
+        CHECK(player_on_ladder());
+        drive((int)(1 / dt), W, dt);
+        CHECK_NEAR(player.position.y, 12.501f, 0.15f); // 3 blocks a second
+        const float y = player.position.y;
+        drive(30, NONE, dt); CHECK_NEAR(player.position.y, y, 0.0001f); // holds
+        drive((int)(5 / dt), W, dt);
+        CHECK(player.on_ground); CHECK_NEAR(player.position.y, 13.501f, 0.01f); CHECK(player.position.x < 9.6f); // on the ledge
+    }
+}
+
+static void test_climb_to_ceiling(void) {
+    reset(); air_box(10, 10, 15, 10, 14, 15); // ceiling at y=15
+    ladder_plan p = { LADDER_UP, LADDER_NX, { 10, 10, 15 }, 5 }; CHECK(ladder_place(&g, &p));
+    player_spawn((vec3s){ 10, 9.501f, 15 }); face(180);
+    drive(240, W, 1 / 60.0f);
+    const float top = player.position.y;
+    for (int i = 0; i < 60; ++i) { drive(1, W, 1 / 60.0f); CHECK_NEAR(player.position.y, top, 0.002f); }
+    CHECK(player.position.y + 1.8f <= 14.5f); CHECK(player.position.y > 12.6f);
+    drive(60, NONE, 1 / 60.0f); CHECK_NEAR(player.position.y, top, 0.002f);
+    // a jump into the ceiling ends there, and the ladder holds again
+    drive(1, (player_input){ .jump = true }, 1 / 60.0f); drive(60, NONE, 1 / 60.0f); CHECK_NEAR(player.position.y, top, 0.01f);
+    drive(20, S, 1 / 60.0f); CHECK_NEAR(player.position.y, top - 1, 0.02f);
+    drive(1, (player_input){ .jump = true }, 1 / 60.0f); drive(60, NONE, 1 / 60.0f); CHECK_NEAR(player.position.y, top, 0.01f);
+}
+
+// The wall goes on above the ladder: the player stays at its top, steadily.
+static void test_climb_to_top(void) {
+    foot_of_ladder(4);
+    drive(120, W, 1 / 60.0f); CHECK_NEAR(player.position.y, 13.501f, 0.0001f);
+    for (int i = 0; i < 60; ++i) { drive(1, i % 2 ? W : NONE, 1 / 60.0f); CHECK_NEAR(player.position.y, 13.501f, 0.0001f); }
+    // a jump from there clears the ladder, and lands back on it
+    float apex = 0;
+    drive(1, (player_input){ .jump = true }, 1 / 60.0f);
+    for (int i = 0; i < 90; ++i) { drive(1, NONE, 1 / 60.0f); apex = fmaxf(apex, player.position.y); }
+    CHECK_NEAR(apex, 13.501f + 1.45f, 0.05f); CHECK_NEAR(player.position.y, 13.5f, 0.05f);
+    drive(20, S, 1 / 60.0f); CHECK_NEAR(player.position.y, 12.5f, 0.07f);
+}
+
+static void test_climb_down(void) {
+    for (int t = 0; t < FRAME_TIMES; ++t) {
+        const float dt = frame_times[t];
+        foot_of_ladder(8);
+        drive((int)(1.5f / dt), W, dt); CHECK(player.position.y > 13.5f);
+        const float x = player.position.x;
+        float y = player.position.y;
+        int frames = 0;
+        for (; !player.on_ground && frames < 3 / dt; ++frames) {
+            drive(1, S, dt);
+            CHECK_NEAR(player.position.x, x, 0.0001f); CHECK(player.position.y < y); CHECK(y - player.position.y < 3 * dt + 0.001f);
+            y = player.position.y;
+        }
+        CHECK(player.on_ground); CHECK_NEAR(player.position.y, 9.501f, 0.0015f); CHECK_NEAR(frames * dt, 1.5f, 0.15f);
+        // on the ground it walks away, without leaving the ground
+        for (int i = 0; i < 1 / dt; ++i) { drive(1, S, dt); CHECK(player.on_ground); CHECK_NEAR(player.position.y, 9.501f, 0.0015f); }
+        CHECK(player.position.x > 13.5f); CHECK(!player_on_ladder());
+    }
+}
+
+// Backwards over a ledge with a ladder hanging from it, facing the ledge.
+static void test_back_onto_ladder(void) {
+    for (int t = 0; t < FRAME_TIMES; ++t) for (int k = 0; k < 8; ++k) {
+        const float dt = frame_times[t];
+        reset(); air_box(10, 10, 10, 20, 20, 20); air_box(13, 5, 10, 18, 9, 20);
+        ladder_plan p = { LADDER_DOWN, LADDER_NX, { 13, 5, 15 }, 5 }; CHECK(ladder_place(&g, &p));
+        player_spawn((vec3s){ 11.6f + k * 0.07f, 9.501f, 15 }); face(180);
+        bool stepped_off = false;
+        for (int i = 0; i < 4 / dt && !(stepped_off && player.on_ground); ++i) {
+            const float y = player.position.y;
+            drive(1, S, dt);
+            stepped_off |= !player.on_ground;
+            CHECK(y - player.position.y < 3 * dt + 0.001f); CHECK(player.position.x < 13.5f);
+        }
+        CHECK(stepped_off); CHECK(player.on_ground); CHECK_NEAR(player.position.y, 4.501f, 0.0015f);
+        // and up again
+        drive((int)(3 / dt), W, dt); CHECK(player.on_ground); CHECK_NEAR(player.position.y, 9.501f, 0.0015f); CHECK(player.position.x < 12.5f);
+    }
+}
+
+static float jump_apex(int frames_held) {
+    const float from = player.position.y;
+    float apex = from;
+    for (int i = 0; i < 60; ++i) {
+        drive(1, (player_input){ .jump = i < frames_held }, 1 / 60.0f);
+        apex = fmaxf(apex, player.position.y);
+    }
+    return apex - from;
+}
+
+static void test_jump(void) {
+    foot_of_ladder(8);
+    player_spawn((vec3s){ 15, 9.501f, 15 }); drive(1, NONE, 1 / 60.0f);
+    const float normal = jump_apex(1);
+    CHECK_NEAR(normal, 1.45f, 0.05f);
+
+    // from the middle of a ladder, and from the ground at its foot; Space held on the way up adds nothing
+    for (int held = 1; held <= 10; held += 9) for (int climbed = 0; climbed <= 40; climbed += 40) {
+        foot_of_ladder(8);
+        drive(climbed, W, 1 / 60.0f);
+        const float from = player.position.y, apex = jump_apex(held);
+        CHECK_NEAR(apex, normal, 0.001f);
+        CHECK_NEAR(player.position.y, from + apex, 0.01f); // caught as soon as it fell
+        const float y = player.position.y;
+        drive(30, NONE, 1 / 60.0f); CHECK_NEAR(player.position.y, y, 0.0001f);
+        drive(20, W, 1 / 60.0f); CHECK_NEAR(player.position.y, y + 1, 0.02f);
+    }
+
+    // strafing or backing away leaves the ladder, and the next one to touch holds
+    static const player_input away[] = { { .strafe = 1, .jump = true }, { .strafe = -1, .jump = true }, { .forward = -1, .jump = true } };
+    for (int i = 0; i < 3; ++i) {
+        foot_of_ladder(8);
+        drive(40, W, 1 / 60.0f);
+        const vec3s from = player.position;
+        player_input in = away[i];
+        drive(1, in, 1 / 60.0f); in.jump = false; drive(10, in, 1 / 60.0f);
+        CHECK(player.position.y > from.y + 1);
+        CHECK(hypotf(player.position.x - from.x, player.position.z - from.z) > 0.7f);
+        drive(60, in, 1 / 60.0f);
+        CHECK(player.on_ground); CHECK(!player_on_ladder()); CHECK_NEAR(player.position.y, 9.501f, 0.0015f);
+        player_spawn((vec3s){ 12, 9.501f, 15 }); drive(90, W, 1 / 60.0f); CHECK(player.position.y > 11.5f);
+    }
+}
+
+static void test_step_off(void) {
+    foot_of_ladder(8);
+    drive(40, W, 1 / 60.0f); CHECK(player.position.y > 11);
+    drive(60, (player_input){ .strafe = 1 }, 1 / 60.0f);
+    CHECK(player.on_ground); CHECK(!player_on_ladder()); CHECK(player.position.z < 14);
+    // S and a strafe together: down and to the side, not away from the wall
+    foot_of_ladder(8);
+    drive(40, W, 1 / 60.0f);
+    const vec3s from = player.position;
+    drive(5, (player_input){ .forward = -1, .strafe = 1 }, 1 / 60.0f);
+    CHECK_NEAR(player.position.x, from.x, 0.0001f); CHECK(player.position.y < from.y - 0.2f); CHECK(player.position.z < from.z - 0.3f);
+}
+
+// The ground under the ladder is gone: S climbs off the bottom and falls, without hanging there.
+static void test_off_the_bottom(void) {
+    foot_of_ladder(4); air_box(10, 4, 10, 20, 9, 20);
+    drive(30, NONE, 1 / 60.0f); CHECK_NEAR(player.position.y, 9.501f, 0.0001f);
+    drive(120, S, 1 / 60.0f);
+    CHECK(player.on_ground); CHECK_NEAR(player.position.y, 3.501f, 0.0015f);
+}
+
+static void test_bridge(void) {
+    reset(); air_box(10, 10, 10, 20, 14, 20); air_box(13, 4, 10, 16, 9, 20);
+    ladder_plan b = { LADDER_ACROSS, BRIDGE_X, { 13, 9, 15 }, 4 }; CHECK(ladder_place(&g, &b));
+    player_spawn((vec3s){ 11, 9.501f, 15 }); face(0);
+    for (int i = 0; i < 180; ++i) { drive(1, W, 1 / 60.0f); CHECK(player.position.y > 9.49f); CHECK(player.on_ground); }
+    CHECK(player.position.x > 17.0f); CHECK(!player_on_ladder());
+    // underneath there is room to walk, and a jump ends at the bridge
+    player_spawn((vec3s){ 14, 3.501f, 12 }); face(90);
+    drive(90, W, 1 / 60.0f); CHECK(player.position.z > 17); CHECK_NEAR(player.position.y, 3.501f, 0.0015f);
+    player_spawn((vec3s){ 14, 6.4f, 15 }); player.velocity.y = 9;
+    for (int i = 0; i < 60; ++i) { player_physics(1 / 60.0f); CHECK(player.position.y + 1.8f <= 8.5f); }
+}
+
 int main(void) {
     test_types();
     test_up();
@@ -311,5 +505,15 @@ int main(void) {
     test_stock();
     test_consistency();
     test_random_cave();
+    test_blocks_player();
+    test_climb_to_ledge();
+    test_climb_to_ceiling();
+    test_climb_to_top();
+    test_climb_down();
+    test_back_onto_ladder();
+    test_jump();
+    test_step_off();
+    test_off_the_bottom();
+    test_bridge();
     PROBE_END();
 }

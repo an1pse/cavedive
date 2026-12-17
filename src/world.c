@@ -47,6 +47,10 @@ extern bool world_solid_at(int x, int y, int z) {
     return !in_world(x, y, z) || block_solid(world_get_block(x, y, z));
 }
 
+extern bool world_blocks_player(int x, int y, int z) {
+    return world_solid_at(x, y, z) || block_is_bridge(world_get_block(x, y, z));
+}
+
 extern bool world_free_at(int x, int y, int z) {
     return in_world(x, y, z) && world_get_block(x, y, z) == AIR;
 }

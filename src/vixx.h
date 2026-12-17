@@ -131,7 +131,10 @@ typedef struct {
     vec3s velocity;
     bool on_ground;
     bool flying;
+    bool jumped_off; // rising from a jump off a ladder: until the player falls, no ladder holds
 } player_state;
+
+typedef struct { float forward, strafe; bool jump; } player_input; // forward: W = 1, S = -1
 
 // LIGHT_FIXED: placed lamps. LIGHT_GREEN: the machine. LIGHT_PLAYER: the lantern or the lamp in hand.
 typedef enum { LIGHT_FIXED, LIGHT_GREEN, LIGHT_PLAYER, LIGHT_CHANNELS } light_channel;
@@ -269,6 +272,7 @@ extern void world_fill(block_type b);
 extern bool block_is_machine(block_type b);
 extern block_type world_get_block(int x, int y, int z);
 extern bool world_solid_at(int x, int y, int z); // everything outside the world is solid
+extern bool world_blocks_player(int x, int y, int z); // world_solid_at, or a bridge: what the player collides with and stands on
 extern bool world_free_at(int x, int y, int z); // air inside the world
 extern bool world_write_block(int x, int y, int z, block_type block); // generation and save loading, never a player edit
 extern bool world_set_block(int x, int y, int z, block_type block); // a player edit, kept in world_edits
@@ -359,7 +363,9 @@ extern bool debug_enabled(void); // CAVEDIVE_DEBUG=1
 extern void player_spawn(vec3s feet);
 extern void player_place_eye(vec3s eye);
 extern void player_update(float dt);
-extern void player_physics(float dt);
+extern void player_drive(player_input in, float dt); // walking and climbing: what player_update does with the keys, unless flying
+extern void player_physics(float dt); // moves the player as no input would, at the velocity it has
+extern bool player_on_ladder(void); // in a wall ladder's cell, or with the feet right on top of one
 extern void player_toggle_flying(void); // only with the debug switch
 extern bool player_overlaps_block(int x, int y, int z);
 
