@@ -9,12 +9,14 @@
 //   CAVEDIVE_SHOT=out.ppm              save the back buffer after 30 frames and exit
 //   CAVEDIVE_CAMERA="x,y,z,yaw,pitch"  override the spawn camera
 //   CAVEDIVE_DARK=<0..1>               with CAVEDIVE_SHOT: tool in hand, no lantern, and the dark meter at this value
-//   CAVEDIVE_HELD=tool|lamp            with CAVEDIVE_SHOT: what is in hand
+//   CAVEDIVE_LADDERS=<0..99>           with CAVEDIVE_SHOT: how many ladders are in stock
+//   CAVEDIVE_HELD=tool|lamp|ladder     with CAVEDIVE_SHOT: what is in hand; a ladder needs CAVEDIVE_LADDERS
 //   CAVEDIVE_TOOL=0|1|2                with CAVEDIVE_SHOT: the tool's tier
 //   CAVEDIVE_LANTERN=1                 with CAVEDIVE_SHOT: wear the lantern, full
+//   CAVEDIVE_LADDER_DEMO=1             with CAVEDIVE_SHOT: a ladder of each form, beside the machine's room
 //   CAVEDIVE_MENU=machine|pause        with CAVEDIVE_SHOT: start with that screen open
 //   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone
-// CAVEDIVE_DARK applies first, then HELD, TOOL and LANTERN change what they name, so they combine.
+// CAVEDIVE_DARK applies first, then LADDERS, HELD, TOOL and LANTERN change what they name, so they combine.
 // Runs with CAVEDIVE_SHOT or CAVEDIVE_CAMERA never load or write a save.
 extern bool capture_active(void) {
     return getenv("CAVEDIVE_SHOT") != NULL;
@@ -42,10 +44,45 @@ static void write_screenshot(const char *path) {
     scratch_end(mark);
 }
 
+static void fill_box(int x0, int y0, int z0, int x1, int y1, int z1, block_type b) {
+    for (int z = z0; z <= z1; ++z)
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x) world_write_block(x, y, z, b);
+}
+
+// The scene of CAVEDIVE_LADDER_DEMO, seen looking towards +x: a floor at y = 44, a trench across it, and behind the trench
+// a wall with a ledge. The ladders come from a stock of their own, and play's own functions plan and place them.
+// False if one doesn't fit.
+static bool ladder_demo_build(void) {
+    fill_box(264, 36, 244, 290, 58, 266, STONE); // whatever the cave has there
+    fill_box(267, 45, 248, 281, 54, 262, AIR);   // the chamber
+    fill_box(274, 40, 248, 278, 44, 262, AIR);   // the trench, 5 wide and 5 deep
+    fill_box(282, 50, 248, 286, 54, 262, AIR);   // over the ledge
+    world_write_block(280, 45, 252, LAMP);
+    world_write_block(276, 40, 255, LAMP);
+    world_write_block(283, 50, 257, LAMP);
+    light_rebuild_all();
+
+    static const struct { vec3s feet, front; ladder_form form; } clicks[] = {
+        { { 273, 44.501f, 251 }, {  1,  0,    0 }, LADDER_ACROSS }, // over the trench
+        { { 279, 44.501f, 257 }, { -0.1f, -1, 0 }, LADDER_DOWN },   // down its far side
+        { { 280, 44.501f, 254 }, {  1,  0,    0 }, LADDER_UP },     // up to the ledge
+    };
+    const int n = sizeof clicks / sizeof *clicks;
+    game_state builder = { .ladders = n };
+    for (int i = 0; i < n; ++i) {
+        const vec3s eye = glms_vec3_add(clicks[i].feet, (vec3s){ 0, 1.62f, 0 });
+        const ladder_plan plan = ladder_plan_for(eye, glms_vec3_normalize(clicks[i].front), clicks[i].feet);
+        if (plan.form != clicks[i].form || !ladder_place(&builder, &plan)) return false;
+    }
+    return true;
+}
+
 // Sets up the state that a capture asks for. A value that makes no sense is reported, and returns false.
 static bool capture_aids_apply(void) {
     const char *dark = getenv("CAVEDIVE_DARK"), *held = getenv("CAVEDIVE_HELD"), *tool = getenv("CAVEDIVE_TOOL");
     const char *lantern = getenv("CAVEDIVE_LANTERN"), *screen = getenv("CAVEDIVE_MENU");
+    const char *ladders = getenv("CAVEDIVE_LADDERS"), *demo = getenv("CAVEDIVE_LADDER_DEMO");
     if (dark) {
         char *end;
         float value = strtof(dark, &end);
@@ -58,11 +95,24 @@ static bool capture_aids_apply(void) {
         game.fuel = 0;
         game.dark = value;
     }
+    if (ladders) {
+        const size_t digits = strspn(ladders, "0123456789");
+        if (digits < 1 || digits > 2 || ladders[digits]) {
+            fprintf(stderr, "CAVEDIVE_LADDERS must be a whole number from 0 to 99\n");
+            return false;
+        }
+        game.ladders = atoi(ladders);
+    }
     if (held) {
         if (strcmp(held, "tool") == 0) game_select(&game, HELD_TOOL);
         else if (strcmp(held, "lamp") == 0) game_select(&game, HELD_LAMP); // a new game has one
-        else {
-            fprintf(stderr, "CAVEDIVE_HELD must be tool or lamp\n");
+        else if (strcmp(held, "ladder") == 0) {
+            if (!game_select(&game, HELD_LADDER)) {
+                fprintf(stderr, "CAVEDIVE_HELD=ladder needs CAVEDIVE_LADDERS of at least 1\n");
+                return false;
+            }
+        } else {
+            fprintf(stderr, "CAVEDIVE_HELD must be tool, lamp or ladder\n");
             return false;
         }
     }
@@ -80,6 +130,16 @@ static bool capture_aids_apply(void) {
         }
         game.has_lantern = true;
         game.fuel = game_fuel_max(&game);
+    }
+    if (demo) {
+        if (strcmp(demo, "1") != 0) {
+            fprintf(stderr, "CAVEDIVE_LADDER_DEMO must be 1\n");
+            return false;
+        }
+        if (!ladder_demo_build()) {
+            fprintf(stderr, "CAVEDIVE_LADDER_DEMO: a ladder doesn't fit its scene\n");
+            return false;
+        }
     }
     if (screen) {
         if (strcmp(screen, "machine") == 0) open_menu(MENU_MACHINE);

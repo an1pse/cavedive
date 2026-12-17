@@ -28,6 +28,9 @@ static void check_sprites(void) {
         g.tool_tier = tier;
         CHECK_INT(held_sprite(&g), tier);
     }
+    g.ladders = 1;
+    game_select(&g, HELD_LADDER);
+    CHECK_INT(held_sprite(&g), 4);
 }
 
 static void check_rest(void) {
@@ -214,12 +217,12 @@ static void check_drill(void) {
     }
 }
 
-static void check_lamp(void) {
-    game_state g = holding(HELD_LAMP, 0);
+static void check_sway(held_item item) {
+    game_state g = holding(item, 0);
     held_anim a = at_rest(&g);
     for (int i = 0; i < 300; ++i) {
         g.game_time += FRAME;
-        held_pose p = held_step(&a, &g, 0, i % 2, FRAME); // digging up a placed lamp doesn't shake it
+        held_pose p = held_step(&a, &g, 0, i % 2, FRAME); // digging up what was placed doesn't shake it
         CHECK_NEAR(p.dx, sin(g.game_time * 1.7), 1e-4);
         CHECK_NEAR(p.dy, 0, 0);
     }
@@ -272,7 +275,8 @@ int main(void) {
     check_walk();
     check_shovel();
     check_drill();
-    check_lamp();
+    check_sway(HELD_LAMP);
+    check_sway(HELD_LADDER);
     check_repeatable();
     check_never_above_rest();
     PROBE_END();

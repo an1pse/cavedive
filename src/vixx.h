@@ -212,7 +212,7 @@ typedef struct {
 
 typedef enum { DIG_NONE, DIG_PROGRESS, DIG_BROKE } dig_result;
 
-// What the crosshair shows. It says something only while the dig button is held on a block.
+// What the crosshair shows: how the dig goes while the button is held on a block, or with a ladder in hand whether one fits.
 typedef enum { CROSSHAIR_IDLE, CROSSHAIR_DIGGING, CROSSHAIR_BLOCKED } crosshair_kind;
 
 typedef struct {
@@ -240,6 +240,7 @@ typedef struct {
 } mineral_cache_list;
 
 #define LADDER_MAX 8 // cells
+#define LADDER_MAX_CHUNKS 4 // the most that ladder_affected_chunks returns
 
 typedef enum { LADDER_NONE, LADDER_UP, LADDER_DOWN, LADDER_ACROSS } ladder_form;
 
@@ -353,6 +354,8 @@ extern bool ladder_place(game_state *g, const ladder_plan *p); // the last one l
 extern bool ladder_take(game_state *g, int x, int y, int z); // the whole ladder that this cell is part of
 extern void ladder_cell(const ladder_record *r, int i, int out[3]);
 extern const ladder_record *ladder_at(int x, int y, int z); // NULL if none; placing and taking make it invalid
+// Every chunk to mesh again once this ladder is placed or taken, each listed once.
+extern size_t ladder_affected_chunks(const ladder_record *r, vx_chunk *out[LADDER_MAX_CHUNKS]);
 extern bool ladders_consistent(void); // records and ladder cells match; scans the whole world
 
 // Replaces the file at `path` in one step. On failure it is left as it was, and the reason goes to stderr.

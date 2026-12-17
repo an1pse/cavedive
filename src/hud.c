@@ -9,14 +9,17 @@
 #define CELL_W 5
 #define CELL_H 7 // as tall as a glyph
 #define CELL_STEP (CELL_W + 1)
-#define COUNT_GAP 3 // between the fuel bar, the carried count and the lamps
+#define COUNT_GAP 3 // between the fuel bar, the carried count, the lamps and the ladders
 #define ICON_W 4 // the lamp icon, as tall as a glyph
 #define ICON_H CELL_H
-#define ICON_GAP 1 // between the lamp icon and its count
+#define ICON_GAP 1 // between an icon and its count
+#define LADDER_ICON_SIZE 6 // square, on the same baseline
 #define DARK_GAP 3 // between DARK and its cells
-// The icon shows only the flame and the post of the lamp's tile, in texels: whole ones at scale 2, two per font pixel.
+// The lamp icon shows only the flame and the post of the lamp's tile, in texels: whole ones at scale 2, two per font pixel.
 #define ICON_TILE_X 4
 #define ICON_TILE_Y 1
+#define LADDER_ICON_TILE_X 2 // the ladder icon is its tile's two rails and the top three rungs
+#define LADDER_ICON_TILE_Y 0
 #define ICON_TEXELS 2 // per font pixel
 #define ICON_NUDGE (1 / 16.0f) // keeps pixel centres off the borders between texels at odd scales
 #define CROSSHAIR_SIZE 9
@@ -42,11 +45,12 @@ static const vec4s CROSSHAIR_COLOR = { 1.0f, 1.0f, 1.0f, 0.8f };
 static const vec4s BLOCKED_COLOR   = { 1.0f, 70 / 255.0f, 50 / 255.0f, 1.0f };
 static const vec4s RING_EMPTY      = { 1.0f, 1.0f, 1.0f, 0.25f };
 
-static vec4s lamp_icon_uv(void) {
+// The part of a block's tile that starts at this texel, w by h font pixels large.
+static vec4s icon_uv(block_type b, int tile_x, int tile_y, int w, int h) {
     const float texel = 1.0f / ATLAS_SIZE;
-    vec4s tile = atlas_tile_uv(LAMP - 1);
-    float u = tile.x + (ICON_TILE_X + ICON_NUDGE) * texel, v = tile.y + (ICON_TILE_Y + ICON_NUDGE) * texel;
-    return (vec4s){ u, v, u + ICON_W * ICON_TEXELS * texel, v + ICON_H * ICON_TEXELS * texel };
+    vec4s tile = atlas_tile_uv(b - 1);
+    float u = tile.x + (tile_x + ICON_NUDGE) * texel, v = tile.y + (tile_y + ICON_NUDGE) * texel;
+    return (vec4s){ u, v, u + w * ICON_TEXELS * texel, v + h * ICON_TEXELS * texel };
 }
 
 // Rounds up, so anything above zero shows a cell, but ignores float error just above a whole number.
@@ -125,10 +129,19 @@ extern void hud_draw(const game_state *g, crosshair_state crosshair, int px_w, i
     snprintf(count, sizeof count, "%d/%d", g->carried, game_capacity(g));
     ui_text(x, y, s, count, COUNT_COLOR);
     x += (int)ui_text_width(count, s) + COUNT_GAP * s;
-    ui_sprite(x, y, ICON_W * s, ICON_H * s, lamp_icon_uv(), ICON_TINT);
+    ui_sprite(x, y, ICON_W * s, ICON_H * s, icon_uv(LAMP, ICON_TILE_X, ICON_TILE_Y, ICON_W, ICON_H), ICON_TINT);
     x += (ICON_W + ICON_GAP) * s;
     snprintf(count, sizeof count, "%d", g->lamps);
     ui_text(x, y, s, count, COUNT_COLOR);
+    if (g->ladders > 0) {
+        const int size = LADDER_ICON_SIZE;
+        x += (int)ui_text_width(count, s) + COUNT_GAP * s;
+        ui_sprite(x, y + (CELL_H - size) * s, size * s, size * s,
+                  icon_uv(LADDER_PX, LADDER_ICON_TILE_X, LADDER_ICON_TILE_Y, size, size), ICON_TINT);
+        x += (size + ICON_GAP) * s;
+        snprintf(count, sizeof count, "%d", g->ladders);
+        ui_text(x, y, s, count, COUNT_COLOR);
+    }
 
     crosshair_draw(crosshair, px_w, px_h, s);
 

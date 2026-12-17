@@ -36,7 +36,7 @@ static void hold(held_item item) {
 }
 
 extern void on_mouse_wheel(float y) {
-    (void)y; // with two items, both directions lead to the other one
+    (void)y; // both directions go on to the next item
     if (menu.open != MENU_NONE) return;
     held_item before = game.held;
     game_toggle_held(&game);
@@ -53,6 +53,7 @@ extern void on_key_down(SDL_Scancode key) {
     case SDL_SCANCODE_E: if (edit_aims_at_machine()) open_menu(MENU_MACHINE); break;
     case SDL_SCANCODE_1: hold(HELD_TOOL); break;
     case SDL_SCANCODE_2: hold(HELD_LAMP); break;
+    case SDL_SCANCODE_3: hold(HELD_LADDER); break;
     case SDL_SCANCODE_F: player_toggle_flying(); break;
     default: break;
     }

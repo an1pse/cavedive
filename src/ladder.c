@@ -133,6 +133,23 @@ extern bool ladder_take(game_state *g, int x, int y, int z) {
     return true;
 }
 
+// A ladder is shorter than a chunk, so its two ends find every chunk: two along it at most, and as many beside them.
+extern size_t ladder_affected_chunks(const ladder_record *r, vx_chunk *out[LADDER_MAX_CHUNKS]) {
+    size_t n = 0;
+    for (int end = 0; end < 2; ++end) {
+        int c[3];
+        ladder_cell(r, end * (r->length - 1), c);
+        vx_chunk *around[3];
+        const size_t found = world_affected_chunks(c[0], c[2], around);
+        for (size_t i = 0; i < found; ++i) {
+            size_t k = 0;
+            while (k < n && out[k] != around[i]) ++k;
+            if (k == n) out[n++] = around[i];
+        }
+    }
+    return n;
+}
+
 extern bool ladders_consistent(void) {
     size_t recorded = 0, in_world = 0;
     for (size_t i = 0; i < placed_ladders.count; ++i) {

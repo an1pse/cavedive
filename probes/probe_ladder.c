@@ -300,6 +300,75 @@ static void test_random_cave(void) {
     printf("random cave: up %d, down %d, across %d\n", placed[LADDER_UP], placed[LADDER_DOWN], placed[LADDER_ACROSS]);
 }
 
+// A hash of every chunk's mesh.
+static void mesh_hashes(uint32_t out[GRID_AREA]) {
+    for (int i = 0; i < GRID_AREA; ++i) {
+        vx_mesh *m = &wrld.chunks[i].mesh;
+        chunk_mesh(&wrld.chunks[i]);
+        out[i] = 2166136261u;
+        for (size_t k = 0; k < m->count * sizeof *m->items; ++k) out[i] = (out[i] ^ ((unsigned char *)m->items)[k]) * 16777619u;
+        chunk_mesh_release(&wrld.chunks[i]);
+    }
+}
+
+// Plans, places and takes a ladder. ladder_affected_chunks must list `chunks` different ones, those whose mesh changes included.
+static void check_remesh(ladder_plan p, int length, int chunks, int changed) {
+    static uint32_t empty[GRID_AREA], with[GRID_AREA], after[GRID_AREA];
+    CHECK_INT(p.length, length);
+    mesh_hashes(empty);
+    CHECK(ladder_place(&g, &p)); CHECK(ladders_consistent()); CHECK_INT(g.ladders, 3);
+    const ladder_record *r = ladder_at(p.start[0], p.start[1], p.start[2]);
+    CHECK(r != NULL);
+    if (!r) return;
+    const ladder_record copy = *r;
+    vx_chunk *affected[LADDER_MAX_CHUNKS];
+    const size_t n = ladder_affected_chunks(&copy, affected);
+    CHECK_INT((int)n, chunks);
+    for (size_t i = 0; i < n; ++i) for (size_t k = 0; k < i; ++k) CHECK(affected[i] != affected[k]);
+    mesh_hashes(with);
+    int differ = 0;
+    for (int i = 0; i < GRID_AREA; ++i) {
+        bool listed = false;
+        for (size_t k = 0; k < n; ++k) listed |= affected[k] == &wrld.chunks[i];
+        differ += with[i] != empty[i];
+        CHECK(listed || with[i] == empty[i]);
+    }
+    CHECK_INT(differ, changed);
+    int c[3];
+    ladder_cell(&copy, copy.length - 1, c); // any cell will do
+    CHECK(ladder_take(&g, c[0], c[1], c[2])); CHECK_INT(g.ladders, 4); CHECK(ladders_consistent());
+    for (int i = 0; i < copy.length; ++i) { ladder_cell(&copy, i, c); CHECK(world_get_block(c[0], c[1], c[2]) == AIR); }
+    mesh_hashes(after);
+    CHECK(memcmp(after, empty, sizeof after) == 0);
+}
+
+// Chunks meet at 63/64 and 127/128.
+static void test_chunk_borders(void) {
+    // bridges along x, the gap's first and last cell, the row's z, and the chunks to mesh again and those that change
+    static const int bridges[][5] = {
+        { 61, 66, 100, 2, 2 }, { 60, 67, 100, 2, 2 }, { 57, 64, 100, 2, 2 }, { 63, 64, 100, 2, 2 }, // over the border
+        { 56, 63, 100, 2, 1 }, { 64, 71, 100, 2, 1 }, { 70, 75, 100, 1, 1 },                         // up to it, and clear of it
+        { 61, 66, 127, 4, 2 }, { 61, 66, 64, 4, 2 },                                                 // along another border too
+    };
+    for (size_t i = 0; i < sizeof bridges / sizeof *bridges; ++i) for (int along_z = 0; along_z <= 1; ++along_z) {
+        const int lo = bridges[i][0], hi = bridges[i][1], z = bridges[i][2];
+        reset();
+        if (along_z) { air_box(z - 1, 10, lo - 4, z + 1, 14, hi + 4); air_box(z - 1, 5, lo, z + 1, 9, hi); }
+        else { air_box(lo - 4, 10, z - 1, hi + 4, 14, z + 1); air_box(lo, 5, z - 1, hi, 9, z + 1); }
+        ladder_plan p = along_z ? plan_from(z, 9.501f, lo - 1, 90, 0) : plan_from(lo - 1, 9.501f, z, 0, 0);
+        if (along_z) check_plan(p, LADDER_ACROSS, BRIDGE_Z, z, 9, lo, hi - lo + 1);
+        else check_plan(p, LADDER_ACROSS, BRIDGE_X, lo, 9, z, hi - lo + 1);
+        check_remesh(p, hi - lo + 1, bridges[i][3], bridges[i][4]);
+    }
+    // a wall ladder: within one chunk, beside one border, and in a corner
+    static const int columns[][3] = { { 70, 100, 1 }, { 63, 100, 2 }, { 64, 127, 3 } };
+    for (int i = 0; i < 3; ++i) {
+        const int x = columns[i][0], z = columns[i][1];
+        reset(); air_box(x, 10, z, x + 4, 14, z);
+        check_remesh(plan_from(x + 3, 9.501f, z, 180, 0), 5, columns[i][2], 1);
+    }
+}
+
 // --- Climbing and walking
 
 // Faces along x or z. The probes have no camera_init, so the vector that strafing uses is set here too.
@@ -584,6 +653,7 @@ int main(void) {
     test_stock();
     test_consistency();
     test_random_cave();
+    test_chunk_borders();
     test_blocks_player();
     test_climb_to_ledge();
     test_climb_to_ceiling();
