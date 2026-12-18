@@ -63,6 +63,7 @@ typedef struct {
         GLint view;
         GLint chunk_offset;
         GLint flicker;
+        GLint light_box_on, light_box_min, light_box_max;
     } uniforms;
 } shader_interface;
 
@@ -87,6 +88,7 @@ extern GLuint ui_shader_create(void);
 extern GLuint post_shader_create(void);
 
 extern void draw(shader_interface *shader_interface, float game_time);
+extern void machine_draw(shader_interface *shader_interface); // the machine's model; the end of draw
 extern void on_mouse_button(Uint8 button);
 extern void on_mouse_wheel(float y); // once per burst of scrolling, with its first vertical step; y is never 0
 extern void on_key_down(SDL_Scancode key);

@@ -32,7 +32,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 ```
 
 - Captures are byte-deterministic. Before a refactoring, take a set with `captures.sh`, then compare after each step. The window must keep its size, so turn off a tiling window manager first.
-- The comment at the top of `src/capture.c` lists the variables that set the camera, the held item, the stocks, the dark meter and the open menu. `CAVEDIVE_BEACON_DEMO=1` places three beacons in the spawn room, and `tools/captures.sh` has them as `beacon_demo` and `beacon_in_hand`.
+- The comment at the top of `src/capture.c` lists the variables that set the camera, the held item, the stocks, the dark meter and the open menu. `CAVEDIVE_BEACON_DEMO=1` places three beacons in the spawn room, and `tools/captures.sh` has them as `beacon_demo` and `beacon_in_hand`. `CAVEDIVE_OBJECT_DEMO=1` places a lamp, a cache and a beacon on the floor, as `objects_demo`; `machine_close` looks at the machine from 3 blocks away, where its hood, keyboard and monitors must show lit.
 - The spawn point is in claimed light, where the dark meter refills. To capture darkness, add `CAVEDIVE_CAMERA="256,46.12,259,-90,0"`, and keep `CAVEDIVE_DARK` well above 0, or the capture ends in a loss.
 - A capture with the eye inside rock is black.
 
@@ -70,6 +70,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 ## Rendering
 
 - `light_tint_at` (`light.c`) repeats the voxel shader's light formulas, so change both together. The light constants in `vixx.h` must stay plain literals, because `shaders.c` pastes them into the shader.
+- `LAMP`, `CACHE` and `BEACON` cells are baked into the chunk mesh as models (`model_emit`), lit like blocks, and `block_box` is their model's bounds. `MACHINE_*` cells mesh to nothing, and rock beside them still hides its faces. `machine_draw` (`model_gl.c`) draws the machine once, at the end of `draw`, with the shader's light box on: a point inside the box takes the light of the cell its face looks out into, since the machine's own cells hold none. The shader's `sample_point` and `light_sample_point` (`model.c`) must change together.
 - Keep the near plane at 0.1. At 1.0 the player saw through nearby walls.
 - `chunk_mesh` must stay fast: one dig re-meshes up to 3 whole chunks in a frame. Time it with idle gaps between calls, as in play. A tight loop reads several times too fast.
 - `draw` expects blending to be off, and `ui_end` turns it off again.

@@ -17,6 +17,7 @@
 //   CAVEDIVE_LANTERN=1                 with CAVEDIVE_SHOT: wear the lantern, full
 //   CAVEDIVE_LADDER_DEMO=1             with CAVEDIVE_SHOT: a ladder of each form, beside the machine's room
 //   CAVEDIVE_BEACON_DEMO=1             with CAVEDIVE_SHOT: three beacons, colours 0 to 2, on the floor of the machine's room
+//   CAVEDIVE_OBJECT_DEMO=1             with CAVEDIVE_SHOT: a lamp, a cache of 3 units and a beacon on the floor of the machine's room
 //   CAVEDIVE_MENU=machine|pause        with CAVEDIVE_SHOT: start with that screen open
 //   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone
 // CAVEDIVE_DARK applies first, then LADDERS and BEACONS, HELD, TOOL and LANTERN change what they name, so they combine.
@@ -95,6 +96,16 @@ static bool beacon_demo_build(void) {
     return true;
 }
 
+// The scene of CAVEDIVE_OBJECT_DEMO: a lamp, a cache and a beacon in a row on the floor, south of the machine, for a camera
+// on the room's south side. Play's own place_lamp, cache_drop and beacon_place put them there. False if one doesn't fit.
+static bool object_demo_build(void) {
+    game_state builder = { .lamps = 1, .beacons = 1 };
+    const voxel_hit lamp = { .hit = true, .block = { 254, 44, 257 }, .normal = { 0, 1, 0 } };
+    const voxel_hit beacon = { .hit = true, .block = { 258, 44, 257 }, .normal = { 0, 1, 0 } };
+    int cache[3];
+    return place_lamp(&builder, &lamp) && cache_drop(256, 45, 257, 3, cache) && beacon_place(&builder, &beacon);
+}
+
 // Reads a whole number from 0 to 99 for a stock; reports and returns false for anything else.
 static bool stock_parse(const char *name, const char *text, int *out) {
     const size_t digits = strspn(text, "0123456789");
@@ -112,6 +123,7 @@ static bool capture_aids_apply(void) {
     const char *lantern = getenv("CAVEDIVE_LANTERN"), *screen = getenv("CAVEDIVE_MENU");
     const char *ladders = getenv("CAVEDIVE_LADDERS"), *demo = getenv("CAVEDIVE_LADDER_DEMO");
     const char *beacons = getenv("CAVEDIVE_BEACONS"), *beacon_demo = getenv("CAVEDIVE_BEACON_DEMO");
+    const char *object_demo = getenv("CAVEDIVE_OBJECT_DEMO");
     if (dark) {
         char *end;
         float value = strtof(dark, &end);
@@ -176,6 +188,16 @@ static bool capture_aids_apply(void) {
         }
         if (!beacon_demo_build()) {
             fprintf(stderr, "CAVEDIVE_BEACON_DEMO: a beacon doesn't fit its scene\n");
+            return false;
+        }
+    }
+    if (object_demo) {
+        if (strcmp(object_demo, "1") != 0) {
+            fprintf(stderr, "CAVEDIVE_OBJECT_DEMO must be 1\n");
+            return false;
+        }
+        if (!object_demo_build()) {
+            fprintf(stderr, "CAVEDIVE_OBJECT_DEMO: an object doesn't fit its scene\n");
             return false;
         }
     }

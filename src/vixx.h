@@ -95,13 +95,18 @@ static const struct { int normal[3], right[3], up[3]; } cube_faces[6] = {
 // Two counter-clockwise triangles, as positions along (right, up).
 static const int face_corners[6][2] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { 1, 1 }, { -1, 1 }, { -1, -1 } };
 
-// The box a block is drawn as, relative to the centre of its cell. Aiming hits the same box.
+// The box a block is drawn as, relative to the centre of its cell. Aiming hits the same box. A lamp, a cache and a beacon are
+// drawn as models, and take their bounds.
 static inline void block_box(block_type b, float lo[3], float hi[3]) {
     const float panel = 0.5f - 2 / 16.0f, slab = 0.5f - 3 / 16.0f; // the inner sides of a wall ladder and a bridge
-    const float half = b == LAMP ? 0.15f : b == CACHE ? 0.25f : 0.5f;
-    for (int a = 0; a < 3; ++a) { lo[a] = -half; hi[a] = half; }
+    for (int a = 0; a < 3; ++a) { lo[a] = -0.5f; hi[a] = 0.5f; }
     switch (b) {
-    case BEACON: lo[0] = lo[2] = -0.15f; hi[0] = hi[2] = 0.15f; lo[1] = -0.5f; hi[1] = 0.0f; break; // standing on the floor
+    case LAMP:   lo[0] = MODEL_LAMP_LO_X;   lo[1] = MODEL_LAMP_LO_Y;   lo[2] = MODEL_LAMP_LO_Z;
+                 hi[0] = MODEL_LAMP_HI_X;   hi[1] = MODEL_LAMP_HI_Y;   hi[2] = MODEL_LAMP_HI_Z;   break;
+    case CACHE:  lo[0] = MODEL_CACHE_LO_X;  lo[1] = MODEL_CACHE_LO_Y;  lo[2] = MODEL_CACHE_LO_Z;
+                 hi[0] = MODEL_CACHE_HI_X;  hi[1] = MODEL_CACHE_HI_Y;  hi[2] = MODEL_CACHE_HI_Z;  break;
+    case BEACON: lo[0] = MODEL_BEACON_LO_X; lo[1] = MODEL_BEACON_LO_Y; lo[2] = MODEL_BEACON_LO_Z;
+                 hi[0] = MODEL_BEACON_HI_X; hi[1] = MODEL_BEACON_HI_Y; hi[2] = MODEL_BEACON_HI_Z; break;
     case LADDER_PX: lo[0] = panel; break;
     case LADDER_NX: hi[0] = -panel; break;
     case LADDER_PZ: lo[2] = panel; break;

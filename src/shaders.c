@@ -37,6 +37,11 @@ static const char *voxel_fragment_source =
 "uniform sampler2D atlas;\n"
 "uniform sampler3D light_tex;\n" // levels 0-15 as 0-1: red is warm, green the machine
 "uniform float flicker;\n"
+// The machine's cells are solid and hold no light, so faces inside its box take the light of the cell they look out into.
+// light_sample_point (model.c) does the same.
+"uniform int light_box_on;\n"
+"uniform vec3 light_box_min;\n"
+"uniform vec3 light_box_max;\n"
 
 // From vixx.h. light_tint_at (light.c) does the same maths as brightness(), warm_light() and the sum in main().
 "const float WARM_STRENGTH = " VALUE(WARM_STRENGTH) ";\n"
@@ -56,6 +61,18 @@ static const char *voxel_fragment_source =
                      VALUE(WARM_BLUE_DIM) " + " VALUE(WARM_BLUE_RISE) " * b * b) * b * WARM_STRENGTH;\n"
 "}\n"
 
+// Where light is sampled for the point p on a face looking along n.
+"vec3 sample_point(vec3 p, vec3 n) {\n"
+"   const float eps = 0.0001f;\n"
+"   if (light_box_on == 0 || any(lessThan(p, light_box_min - eps)) || any(greaterThan(p, light_box_max + eps))) return p;\n"
+"   float t = 1.0e30f;\n" // the distance to the first face that n leaves the box through
+"   for (int a = 0; a < 3; ++a) {\n"
+"       if (n[a] == 0.0f) continue;\n"
+"       t = min(t, ((n[a] > 0.0f ? light_box_max[a] : light_box_min[a]) - p[a]) / n[a]);\n"
+"   }\n"
+"   return t == 1.0e30f ? p : p + n * t;\n"
+"}\n"
+
 "void main() {\n"
 "   vec4 texel = texture(atlas, uv);\n"
 // The gaps of a ladder. Nearest filtering never mixes their 0 with the alpha beside them.
@@ -68,7 +85,8 @@ static const char *voxel_fragment_source =
 // Sampled level with the centre of the cell the face looks into: the next block for a full
 // face, the block's own cell for a face inside it, like a lamp's or a ladder's front. Along the face, filtering blends in the
 // blocks beside it, and solid ones hold 0, which darkens corners softly.
-"   vec3 cell = mix(frag_pos, floor(frag_pos + normal * 0.01f + 0.5f), abs(normal));\n"
+"   vec3 at = sample_point(frag_pos, normal);\n"
+"   vec3 cell = mix(at, floor(at + normal * 0.01f + 0.5f), abs(normal));\n"
 "   vec2 level = texture(light_tex, (cell + 0.5f) / vec3(textureSize(light_tex, 0))).rg * 15.0f;\n"
 "   vec3 light = warm_light(brightness(level.r) * flicker) + GREEN_LIGHT * brightness(level.g) + AMBIENT;\n"
 "   frag_color = vec4(texel.rgb * light, 1.0f);\n"
@@ -195,6 +213,13 @@ extern void voxel_shader_create(shader_interface *shader_interface) {
     assert(shader_interface->uniforms.chunk_offset > -1);
     shader_interface->uniforms.flicker = glGetUniformLocation(shader_interface->shader, "flicker");
     assert(shader_interface->uniforms.flicker > -1);
+
+    shader_interface->uniforms.light_box_on = glGetUniformLocation(shader_interface->shader, "light_box_on");
+    assert(shader_interface->uniforms.light_box_on > -1);
+    shader_interface->uniforms.light_box_min = glGetUniformLocation(shader_interface->shader, "light_box_min");
+    assert(shader_interface->uniforms.light_box_min > -1);
+    shader_interface->uniforms.light_box_max = glGetUniformLocation(shader_interface->shader, "light_box_max");
+    assert(shader_interface->uniforms.light_box_max > -1);
 
     GLint atlas = glGetUniformLocation(shader_interface->shader, "atlas");
     assert(atlas > -1);

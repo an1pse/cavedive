@@ -65,8 +65,9 @@ static void check_face(const float *face, block_type b, float half) {
 static void check_cubes(void) {
     for (int b = SOFT; b < BLOCK_COUNT; ++b) {
         if (block_is_ladder(b)) continue; // not cubes: check_ladders
-        if (b == BEACON) continue; // a box on the floor, not a cube: check_beacon
-        float half = b == LAMP ? 0.15f : b == CACHE ? 0.25f : 0.5f;
+        if (b == LAMP || b == CACHE || b == BEACON) continue; // models: check_models, check_beacon
+        if (block_is_machine(b)) continue; // drawn as one model, not by cell: check_machine
+        const float half = 0.5f;
         world_fill(AIR);
         world_set_block(5, 5, 5, b);
         vx_chunk *c = &wrld.chunks[0];
@@ -80,32 +81,76 @@ static void check_cubes(void) {
     }
 }
 
-// A beacon is a 0.3 wide, 0.5 tall box on the floor of its cell, in the tile of its colour (22 + colour).
-static void check_beacon_mesh(int tile) {
-    vx_chunk *c = &wrld.chunks[0];
-    CHECK_INT(mesh_floats(c), 6 * FACE_FLOATS); // meshes again
-    const float u0 = (tile % 8) * ATLAS_TILE_U, v0 = (tile / 8) * ATLAS_TILE_V;
-    for (size_t i = 0; i < c->mesh.count; i += VERTEX_FLOATS) {
-        const float *p = c->mesh.items + i;
-        CHECK(p[0] >= 4.85f - 1e-5f && p[0] <= 5.15f + 1e-5f);
-        CHECK(p[2] >= 4.85f - 1e-5f && p[2] <= 5.15f + 1e-5f);
-        CHECK(p[1] >= 4.5f - 1e-5f && p[1] <= 5.0f + 1e-5f);
-        CHECK(p[6] >= u0 && p[6] <= u0 + ATLAS_TILE_U);
-        CHECK(p[7] >= v0 && p[7] <= v0 + ATLAS_TILE_V);
+// A lamp or a cache in the middle of the chunk meshes as its model: every box's six faces, within the cell plus the bounds.
+static void check_models(void) {
+    const struct { block_type b; model_id m; } cases[2] = { { LAMP, MODEL_LAMP }, { CACHE, MODEL_CACHE } };
+    for (int i = 0; i < 2; ++i) {
+        const model_def *def = &MODELS[cases[i].m];
+        world_fill(AIR);
+        world_set_block(5, 5, 5, cases[i].b);
+        vx_chunk *c = &wrld.chunks[0];
+        CHECK_INT(mesh_floats(c), (size_t)def->count * 36 * VERTEX_FLOATS);
+        for (size_t k = 0; k < c->mesh.count; k += VERTEX_FLOATS)
+            for (int a = 0; a < 3; ++a) {
+                CHECK(c->mesh.items[k + a] >= 5 + def->lo[a] - 1e-5f);
+                CHECK(c->mesh.items[k + a] <= 5 + def->hi[a] + 1e-5f);
+            }
     }
+    world_fill(AIR);
 }
 
-static void check_beacon(void) {
+// The meshed beacon with a list entry of `colour` (-1: no entry).
+static void beacon_mesh(int colour, vx_mesh *out) {
     world_fill(AIR);
     placed_beacons.count = 0;
-    placed_beacon entry = { .pos = { 5, 5, 5 }, .colour = 3 };
-    nob_da_append(&placed_beacons, entry);
+    if (colour >= 0) {
+        placed_beacon entry = { .pos = { 5, 5, 5 }, .colour = colour };
+        nob_da_append(&placed_beacons, entry);
+    }
     world_set_block(5, 5, 5, BEACON);
-    check_beacon_mesh(22 + 3);
+    vx_chunk *c = &wrld.chunks[0];
+    CHECK_INT(mesh_floats(c), (size_t)MODELS[MODEL_BEACON].count * 36 * VERTEX_FLOATS);
+    out->count = 0;
+    for (size_t i = 0; i < c->mesh.count; ++i) nob_da_append(out, c->mesh.items[i]);
+}
 
-    // No list entry, which a valid state never has: the first colour, not a crash.
+// Gem faces take the art of the entry's colour, 16 pixels apart; with no entry, which a valid state never has, the first.
+static void check_beacon(void) {
+    vx_mesh first = {0}, fourth = {0}, none = {0};
+    beacon_mesh(0, &first);
+    beacon_mesh(4, &fourth);
+    beacon_mesh(-1, &none);
+    CHECK_INT(fourth.count, first.count);
+    int shifted = 0;
+    for (size_t i = 0; i < first.count; i += VERTEX_FLOATS) {
+        for (int k = 0; k < VERTEX_FLOATS; ++k) {
+            if (k == 6) continue;
+            CHECK(fourth.items[i + k] == first.items[i + k]);
+        }
+        const float du = fourth.items[i + 6] - first.items[i + 6];
+        if (fabsf(du) > 1e-7f) { CHECK_NEAR(du, 4.0f * MODEL_GEM_STRIDE / ATLAS_W, 1e-6); ++shifted; }
+    }
+    CHECK(shifted > 0);
+    CHECK_INT(none.count, first.count);
+    for (size_t i = 0; i < first.count; ++i) CHECK(none.items[i] == first.items[i]);
     placed_beacons.count = 0;
-    check_beacon_mesh(22);
+    world_fill(AIR);
+}
+
+// The machine's 27 cells mesh to nothing, and rock against them shows no face there.
+static void check_machine(void) {
+    world_fill(AIR);
+    for (int dz = 0; dz < 3; ++dz) for (int dy = 0; dy < 3; ++dy) for (int dx = 0; dx < 3; ++dx)
+        world_write_block(10 + dx, 10 + dy, 10 + dz, dz < 2 ? MACHINE_BODY : dy > 0 ? MACHINE_SCREEN : dx == 1 ? MACHINE_KEYS : MACHINE_PANEL);
+    vx_chunk *c = &wrld.chunks[0];
+    CHECK_INT(mesh_floats(c), 0);
+    world_write_block(13, 11, 11, STONE); // against the machine's +x side
+    CHECK_INT(mesh_floats(c), 5 * FACE_FLOATS);
+    for (size_t i = 0; i < c->mesh.count; i += VERTEX_FLOATS) {
+        const float *p = c->mesh.items + i;
+        CHECK(!(p[0] < 12.5f - 1e-4f && p[1] > 9.5f + 1e-4f && p[1] < 12.5f - 1e-4f && p[2] > 9.5f + 1e-4f && p[2] < 12.5f - 1e-4f));
+        CHECK(p[3] != -1 || p[0] > 12.5f + 1e-4f); // no -x face at the machine's side
+    }
     world_fill(AIR);
 }
 
@@ -244,15 +289,18 @@ static void check_neighbours(void) {
     // Rock and the object beside it both keep all six faces.
     const block_type objects[8] = { LAMP, CACHE, LADDER_PX, LADDER_NX, LADDER_PZ, LADDER_NZ, BRIDGE_X, BRIDGE_Z };
     for (int i = 0; i < 8; ++i) {
+        // A model's faces are its boxes' six each; a ladder's or bridge's are six in all.
+        const int model = i == 0 ? MODEL_LAMP : i == 1 ? MODEL_CACHE : -1;
+        const int object_faces = model < 0 ? 6 : MODELS[model].count * 6;
         world_fill(AIR);
         world_set_block(5, 5, 5, STONE);
         world_set_block(6, 5, 5, objects[i]);
-        CHECK_INT(mesh_floats(c), 12 * FACE_FLOATS);
+        CHECK_INT(mesh_floats(c), (6 + object_faces) * FACE_FLOATS);
 
         // Walled in, the object still has six and each wall around it has one.
         world_fill(STONE);
         world_set_block(5, 5, 5, objects[i]);
-        CHECK_INT(mesh_floats(c), 12 * FACE_FLOATS);
+        CHECK_INT(mesh_floats(c), (6 + object_faces) * FACE_FLOATS);
     }
 
     world_fill(AIR);
@@ -319,7 +367,9 @@ int main(void) {
     CHECK_INT(VERTEX_FLOATS, 8);
     if (VERTEX_FLOATS != 8) PROBE_END(); // the checks below read the UV
     check_cubes();
+    check_models();
     check_beacon();
+    check_machine();
     check_ladders();
     check_bridge_borders();
     check_neighbours();

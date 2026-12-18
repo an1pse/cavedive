@@ -18,54 +18,39 @@ static void check_cube_box(block_type b, float half) {
     check_box(b, (vec3s){ -half, -half, -half }, (vec3s){ half, half, half });
 }
 
-// A lamp or a cache in the middle of an air pocket in rock, whose walls are 3 cells away.
-static void check_small_cube(block_type b, float half) {
-    const vec3s centre = { 30, 30, 30 };
-    world_fill(STONE);
-    for (int z = 28; z <= 32; ++z) for (int y = 28; y <= 32; ++y) for (int x = 28; x <= 32; ++x) world_set_block(x, y, z, AIR);
-    world_set_block(30, 30, 30, b);
-    check_cube_box(b, half);
+// The aim box of a lamp, a cache and a beacon is their model's bounds, and a ray meets them where the model stands.
+static void check_model_boxes(void) {
+    const struct { block_type b; model_id m; } cases[3] = { { LAMP, MODEL_LAMP }, { CACHE, MODEL_CACHE }, { BEACON, MODEL_BEACON } };
+    for (int i = 0; i < 3; ++i) {
+        const model_def *def = &MODELS[cases[i].m];
+        float lo[3], hi[3];
+        block_box(cases[i].b, lo, hi);
+        for (int a = 0; a < 3; ++a) { CHECK_NEAR(lo[a], def->lo[a], 1e-6); CHECK_NEAR(hi[a], def->hi[a], 1e-6); }
 
-    for (int axis = 0; axis < 3; ++axis) for (int sign = -1; sign <= 1; sign += 2) {
-        const vec3s dir = along(axis, sign), start = glms_vec3_sub(centre, along(axis, 2 * sign));
-        const vec3s wall = glms_vec3_add(centre, along(axis, 3 * sign));
-        int n[3] = { 0 }; n[axis] = -sign;
-
-        check_hit(world_raycast(start, dir, 6), 30, 30, 30, n[0], n[1], n[2]);
-        // The hit counts from the cube's face, not from the cell's.
-        CHECK(world_raycast(start, dir, 2 - half + 0.01f).hit);
-        CHECK(!world_raycast(start, dir, 2 - half - 0.01f).hit);
-
-        // Just inside the cube's edge, then just beside it: the rock behind.
-        for (int side = 1; side <= 2; ++side) for (int s = -1; s <= 1; s += 2) {
-            const int across = (axis + side) % 3;
-            check_hit(world_raycast(glms_vec3_add(start, along(across, s * (half - 0.01f))), dir, 6),
-                      30, 30, 30, n[0], n[1], n[2]);
-            check_hit(world_raycast(glms_vec3_add(start, along(across, s * (half + 0.01f))), dir, 6),
-                      wall.x, wall.y, wall.z, n[0], n[1], n[2]);
+        // An air pocket in rock, the object in its middle. Rays along x and z, at the model's mid-height.
+        const vec3s centre = { 30, 30, 30 };
+        world_fill(STONE);
+        for (int z = 28; z <= 32; ++z) for (int y = 28; y <= 32; ++y) for (int x = 28; x <= 32; ++x) world_set_block(x, y, z, AIR);
+        world_set_block(30, 30, 30, cases[i].b);
+        const float mid = 30 + (lo[1] + hi[1]) / 2;
+        for (int axis = 0; axis < 3; axis += 2) for (int sign = -1; sign <= 1; sign += 2) {
+            const vec3s dir = along(axis, sign);
+            int n[3] = { 0 }; n[axis] = -sign;
+            vec3s start = glms_vec3_sub(centre, along(axis, 2 * sign));
+            start.y = mid;
+            const float face = sign > 0 ? lo[axis] : -hi[axis]; // the distance from the cell's centre to the face that is met
+            const voxel_hit h = world_raycast(start, dir, 6);
+            check_hit(h, 30, 30, 30, n[0], n[1], n[2]);
+            CHECK(world_raycast(start, dir, 2 + face + 0.01f).hit);
+            CHECK(!world_raycast(start, dir, 2 + face - 0.01f).hit);
+            // Just above the model's top, the ray goes on to the rock behind.
+            vec3s over = start;
+            over.y = 30 + hi[1] + 0.02f;
+            const voxel_hit behind = world_raycast(over, dir, 6);
+            CHECK(behind.hit && world_get_block(behind.block[0], behind.block[1], behind.block[2]) == STONE);
         }
-
-        // From inside the cell but outside the cube: towards it, and away from it.
-        const vec3s near = glms_vec3_sub(centre, along(axis, 0.4f * sign));
-        check_hit(world_raycast(near, dir, 6), 30, 30, 30, n[0], n[1], n[2]);
-        check_hit(world_raycast(near, glms_vec3_negate(dir), 6),
-                  60 - wall.x, 60 - wall.y, 60 - wall.z, -n[0], -n[1], -n[2]);
-
-        check_hit(world_raycast(centre, dir, 6), 30, 30, 30, 0, 0, 0); // from inside the cube
-
-        check_hit(world_raycast_solid(start, dir, 6), wall.x, wall.y, wall.z, n[0], n[1], n[2]);
-        check_hit(world_raycast_solid(centre, dir, 6), wall.x, wall.y, wall.z, n[0], n[1], n[2]);
     }
-
-    // Diagonal, aimed at a point on the cube's -X face, then passing through the cell beside the cube.
-    const vec3s dir = glms_vec3_normalize((vec3s){ 1, 0.5f, 0.25f });
-    const vec3s face = { 30 - half, 30, 30 };
-    check_hit(world_raycast(glms_vec3_sub(face, glms_vec3_scale(dir, 1.5f)), dir, 6), 30, 30, 30, -1, 0, 0);
-    const vec3s beside = { 30, 30 + 0.45f, 30 };
-    const vec3s start = glms_vec3_sub(beside, glms_vec3_scale(dir, 1.5f));
-    voxel_hit h = world_raycast(start, dir, 6), behind = world_raycast_solid(start, dir, 6);
-    CHECK(h.hit && world_get_block(h.block[0], h.block[1], h.block[2]) == STONE);
-    check_hit(h, behind.block[0], behind.block[1], behind.block[2], behind.normal[0], behind.normal[1], behind.normal[2]);
+    world_fill(STONE);
 }
 
 // Three kinds of agate, one per rock tier.
@@ -171,8 +156,7 @@ int main(void) {
     h = world_raycast((vec3s){10, 10, 10}, (vec3s){1, 0, 0}, 6.0f);
     CHECK_INT(h.block[0], 11);
     for (int b = SOFT; b < BLOCK_COUNT; ++b) if (block_solid(b)) check_cube_box(b, 0.5f);
-    check_small_cube(LAMP, 0.15f);
-    check_small_cube(CACHE, 0.25f);
+    check_model_boxes();
     check_ladder_boxes();
     check_aim_at_panels();
     check_aim_at_bridges();

@@ -82,4 +82,5 @@ extern void draw(shader_interface *shader_interface, float game_time) {
             glDrawArrays(GL_TRIANGLES, 0, wrld.chunks[i].vertex_count);
         }
     }
+    if (wrld.has_machine) machine_draw(shader_interface);
 }

@@ -3,6 +3,9 @@
 
 #define ALL_FACES  0x3f
 
+// Blocks drawn as models, whole, in their own cell.
+static bool block_is_model(block_type b) { return b == LAMP || b == CACHE || b == BEACON; }
+
 // Keeps interpolated UVs off the tile's edge, where rounding could pick a texel of the next tile.
 #define TEXEL_INSET (1.0f / 32)
 #define UV_INSET_U (TEXEL_INSET / ATLAS_W)
@@ -14,16 +17,6 @@
 #define STRIP_TEXELS 2 // the width of a rail, and of the gap
 // From a ladder's side to the outer edge of its rail, in blocks, as the wide faces draw it.
 #define RAIL_MARGIN ((RAIL_TEXEL - TEXEL_INSET) / (ATLAS_TILE_TEXELS - 2 * TEXEL_INSET))
-
-// The machine's screen and keys are only on its front, +Z; their other faces are plain chassis.
-static int face_tile(block_type b, int face) {
-    bool front = cube_faces[face].normal[2] > 0;
-    if ((b == MACHINE_SCREEN || b == MACHINE_KEYS) && !front) b = MACHINE_BODY;
-    return b - 1;
-}
-
-// A beacon shows the tile of its colour, 22 + colour.
-#define BEACON_TILE_BASE 22
 
 // The part of the atlas that a face shows: from lo to hi, in texels from the tile's top left. The face is drawn `inset`
 // blocks inside its box.
@@ -54,14 +47,14 @@ static face_art ladder_art(block_type b, int face, const float size[3]) {
 // The vertices of one face of a block at chunk-local (0, 0, 0).
 typedef float face_vertices[6][VERTEX_FLOATS];
 
-// `shown_tile` is what the face shows: face_tile, except on a beacon, whose colour decides it.
-static void make_face(block_type b, int face, int shown_tile, face_vertices out) {
+// Block b's face in its tile, b - 1.
+static void make_face(block_type b, int face, face_vertices out) {
     const int *n = cube_faces[face].normal, *r = cube_faces[face].right, *u = cube_faces[face].up;
     float lo[3], hi[3], size[3];
     block_box(b, lo, hi);
     for (int a = 0; a < 3; ++a) size[a] = hi[a] - lo[a];
 
-    face_art art = { .tile = shown_tile, .hi = { ATLAS_TILE_TEXELS, ATLAS_TILE_TEXELS } };
+    face_art art = { .tile = b - 1, .hi = { ATLAS_TILE_TEXELS, ATLAS_TILE_TEXELS } };
     if (block_is_ladder(b)) art = ladder_art(b, face, size);
     lo[axis_of(n)] += art.inset;
     hi[axis_of(n)] -= art.inset;
@@ -125,7 +118,7 @@ static void find_shown_faces(const vx_chunk *chunk, int y, int z, uint8_t shown[
     mark_open(shown, block_row(chunk, y - 1, z), 4);
     mark_open(shown, block_row(chunk, y + 1, z), 5);
     for (int x = 0; x < CHUNK_SIZE; ++x) {
-        // Lamps, caches and ladders don't fill their cells, so rock beside them hides nothing. hide_joints handles ladders end to end.
+        // Lamps, caches, beacons and ladders don't fill their cells, so rock beside them hides nothing. hide_joints handles ladders end to end.
         uint8_t not_full = row[x] == AIR ? 0 : ALL_FACES;
         shown[x] = block_solid(row[x]) ? shown[x] : not_full;
     }
@@ -160,10 +153,7 @@ extern void chunk_mesh(vx_chunk *chunk) {
 
     face_vertices faces[BLOCK_COUNT][6];
     for (int b = AIR + 1; b < BLOCK_COUNT; ++b)
-        for (int f = 0; f < 6; ++f) make_face(b, f, face_tile(b, f), faces[b][f]);
-    face_vertices beacon_faces[BEACON_MAX][6];
-    for (int c = 0; c < BEACON_MAX; ++c)
-        for (int f = 0; f < 6; ++f) make_face(BEACON, f, BEACON_TILE_BASE + c, beacon_faces[c][f]);
+        if (!block_is_model(b) && !block_is_machine(b)) for (int f = 0; f < 6; ++f) make_face(b, f, faces[b][f]);
 
     for (int z = 0; z < CHUNK_SIZE; ++z) {
         for (int y = 0; y < CHUNK_SIZE; ++y) {
@@ -171,14 +161,17 @@ extern void chunk_mesh(vx_chunk *chunk) {
             find_shown_faces(chunk, y, (int)chunk->chunk_pos.z + z, shown);
             for (int x = 0; x < CHUNK_SIZE; ++x) {
                 if (!shown[x]) continue;
-                block_type b = chunk->blocks[BLOCK_INDEX(x, y, z)];
-                if (block_is_ladder(b)) shown[x] = hide_joints(b, (int)chunk->chunk_pos.x + x, y, (int)chunk->chunk_pos.z + z);
-                // With no entry in the list, which a valid state never has, a beacon takes the first colour.
-                const int colour = b == BEACON ? beacon_colour_at((int)chunk->chunk_pos.x + x, y, (int)chunk->chunk_pos.z + z) : 0;
-                for (int f = 0; f < 6; ++f) {
-                    if (!(shown[x] >> f & 1)) continue;
-                    emit_face(&chunk->mesh, b == BEACON ? beacon_faces[colour < 0 ? 0 : colour][f] : faces[b][f], x, y, z);
+                const block_type b = chunk->blocks[BLOCK_INDEX(x, y, z)];
+                if (block_is_machine(b)) continue; // drawn as one model, by machine_draw
+                if (block_is_model(b)) {
+                    // With no entry in the list, which a valid state never has, a beacon takes the first colour.
+                    const int colour = b == BEACON ? beacon_colour_at((int)chunk->chunk_pos.x + x, y, (int)chunk->chunk_pos.z + z) : 0;
+                    model_emit(&chunk->mesh, b == LAMP ? MODEL_LAMP : b == CACHE ? MODEL_CACHE : MODEL_BEACON, colour, (float)x, (float)y, (float)z);
+                    continue;
                 }
+                if (block_is_ladder(b)) shown[x] = hide_joints(b, (int)chunk->chunk_pos.x + x, y, (int)chunk->chunk_pos.z + z);
+                for (int f = 0; f < 6; ++f)
+                    if (shown[x] >> f & 1) emit_face(&chunk->mesh, faces[b][f], x, y, z);
             }
         }
     }

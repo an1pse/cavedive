@@ -38,6 +38,7 @@ extern int app_run(void) {
     shader_interface shader_interface = {0};
     voxel_shader_create(&shader_interface);
     shader_interface.atlas = atlas_load();
+    models_gl_init();
     ui_init(shader_interface.atlas);
     int px_w, px_h;
     window_pixel_size(&px_w, &px_h);

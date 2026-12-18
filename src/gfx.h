@@ -28,6 +28,7 @@ static inline vec4s atlas_held_uv(int index) {
     return (vec4s){ u, v, u + w, v + h };
 }
 
+extern void models_gl_init(void); // builds the GPU buffers of the models that are drawn on their own: the machine; after the atlas
 extern void chunk_upload(vx_chunk *chunk); // sends chunk->mesh to the GPU and releases it
 extern void chunk_rebuild_around(int x, int z); // re-mesh and upload every chunk a block change there affects
 
