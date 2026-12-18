@@ -124,9 +124,11 @@ class Canvas:
         elif self.w >= 3 and self.h >= 3:
             for x, y in ((0, 0), (self.w - 1, 0), (0, self.h - 1), (self.w - 1, self.h - 1)):
                 self.set(x, y, screw)
-        elif self.w >= 4:
-            self.set(1, self.h // 2, screw)
-            self.set(self.w - 2, self.h // 2, screw)
+        elif self.w >= 4:  # a thin face: a bright and a dark pixel make a screw, two of them when there is room
+            xs = (1, self.w - 3) if self.w >= 6 else ((self.w - 2) // 2,)
+            for x in xs:
+                self.set(x, self.h // 2, (200, 196, 180))
+                self.set(x + 1, self.h // 2, screw)
 
     def scuffs(self, rng, density, chip):
         for _ in range(max(1, int(self.w * self.h * density))):
@@ -331,8 +333,8 @@ def k_hood_in(w, h, rng):
     return c
 
 
-def k_post(w, h, rng):
-    c = k_panel(w, h, rng, BE, seams=(("h", 0.5),), scuff=0.18, chip=STL)
+def k_post(w, h, rng, base=BE):
+    c = k_panel(w, h, rng, base, seams=(("h", 0.5),), scuff=0.18, chip=STL)
     return c
 
 
@@ -342,21 +344,21 @@ def k_flame(w, h, rng):
     for y in range(h):
         for x in range(w):
             d = abs(x - (w - 1) / 2) / max(1, w / 2) + abs(y - (h - 1) * 0.6) / max(1, h / 2)
-            c.set(x, y, (255, 215, 120, EMISSIVE) if d < 0.7 else (255, 170, 70, EMISSIVE) if d < 1.1 else (255, 120, 40, EMISSIVE))
+            c.set(x, y, (235, 165, 70, EMISSIVE) if d < 0.7 else (215, 110, 40, EMISSIVE) if d < 1.1 else (170, 70, 24, EMISSIVE))
     for _ in range(max(1, w * h // 10)):
-        c.set(rng.randrange(w), rng.randrange(h), (255, 235, 160, EMISSIVE))
+        c.set(rng.randrange(w), rng.randrange(h), (250, 200, 110, EMISSIVE))
     if w >= 3 and h >= 4:  # the hot core: a white-yellow wick with a blue-white root and a dark stem under it
         for y in range(1, h - 2):
-            c.set((w - 1) // 2, y, (255, 250, 215, EMISSIVE))
+            c.set((w - 1) // 2, y, (255, 214, 120, EMISSIVE))
             if w >= 4:
-                c.set(w // 2, y, (255, 244, 190, EMISSIVE))
-        c.set((w - 1) // 2, h - 2, (170, 200, 255, EMISSIVE))
+                c.set(w // 2, y, (255, 190, 90, EMISSIVE))
+        c.set((w - 1) // 2, h - 2, (150, 190, 255, EMISSIVE))
         c.set(0, h - 1, (120, 50, 22, EMISSIVE))
         c.set(w - 1, h - 1, (120, 50, 22, EMISSIVE))
     if w >= 3 and h >= 3:
-        c.set(0, 0, (255, 245, 225, EMISSIVE))  # a glint on the glass
-        c.set(0, 1, (255, 225, 175, EMISSIVE))
-        c.set(1, 0, (255, 225, 175, EMISSIVE))
+        c.set(0, 0, (255, 235, 200, EMISSIVE))  # a glint on the glass
+        c.set(0, 1, (240, 200, 140, EMISSIVE))
+        c.set(1, 0, (240, 200, 140, EMISSIVE))
     return c
 
 
@@ -676,11 +678,12 @@ def lamp_def():
     """The lamp as (lo, size, faces): the one definition behind the world's lamp and the held one. y is up, and the origin is the
     middle of the model's footprint."""
     steel_base = Tex("panel", base=DK, screws=True, scuff=0.1, chip=GR)
-    plate = Tex("panel", base=BE, screws=True, seams=(("h", 0.5),), scuff=0.1)
-    cap = Tex("panel", base=RO, screws=True, scuff=0.12, chip=STL)
+    frame = (118, 98, 70)  # a deeper beige than the machine's: the lamp lights itself, and a pale paint would clip to white
+    plate = Tex("panel", base=frame, screws=True, seams=(("h", 0.5),), scuff=0.14, chip=DK)
+    cap = Tex("panel", base=(170, 56, 34), screws=True, scuff=0.14, chip=DK)
     cap2 = Tex("panel", base=RD, scuff=0.12, chip=RO, seams=(("v", 0.5),))
     knob = Tex("panel", base=DG, scuff=0.2, chip=GR)
-    post = Tex("post")
+    post = Tex("post", base=frame)
     out = [
         ((-3, -8, -3), (6, 1, 6), dict(all=steel_base, ny=UNDER)),
         ((-3, -7, -3), (6, 1, 6), dict(all=plate, ny=UNDER)),
@@ -697,7 +700,7 @@ def lamp_def():
 
 def beacon_def():
     """The beacon the same way. The gem is None, since the world's gem is lit in the colour of the beacon and the held one is white."""
-    foot = Tex("panel", base=(66, 64, 62), screws=True, scuff=0.1, chip=GR)
+    foot = Tex("panel", base=(66, 64, 62), screws=True, scuff=0.3, chip=GR, noise=0.12, ops=(("rivets", 2),))
     collar = Tex("panel", base=(124, 128, 136), screws=True, scuff=0.12, chip=GR, seams=(("h", 0.5),))
     underside = Tex("panel", base=DM, screws=True, scuff=0.12, chip=GR, noise=0.1, grime=0.3)  # the collar's, seen from the floor
     return [
@@ -771,7 +774,10 @@ def build_machine():
     # The base slab and the back plate close the model's silhouette along y and z. Rock lies flush against the back and the
     # floor, and its faces there are culled, so a gap in the model would show the void behind it. See check_closed.
     m((0, 0, 0), (48, 1, 48), all=UNDER, sides=foot)
-    m((0, 1, 0), (48, 29, 1), all=UNDER)  # the part behind the body
+    m((2, 1, 0), (44, 29, 1), all=UNDER)  # the part behind the body
+    edge = Tex("panel", base=BE, screws=True, scuff=0.1, grime=0.4, chip=STL, seams=(("h", 0.5),))
+    for x in (0, 46):  # its ends, which show beside the body
+        m((x, 1, 0), (2, 29, 1), all=edge)
     m((0, 30, 0), (48, 18, 1), all=UNDER, pz=back_face)  # the part above it shows through the slot behind the monitors
     m((0, 1, 1), (48, 3, 47), sides=Tex("hazard"), py=dark_top, ny=UNDER)
     m((2, 4, 1), (44, 26, 35), pz=body_front, nz=body_back, nx=body_side, px=body_side, py=beige_top, ny=UNDER)
