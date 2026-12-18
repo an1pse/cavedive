@@ -25,6 +25,19 @@ shot beacon_demo CAVEDIVE_BEACON_DEMO=1 CAVEDIVE_CAMERA="256,46.12,260,-90,-12"
 shot beacon_in_hand CAVEDIVE_BEACONS=1 CAVEDIVE_HELD=beacon
 shot objects_demo CAVEDIVE_OBJECT_DEMO=1 CAVEDIVE_CAMERA="256,46.1,259.5,-90,-25"
 shot machine_close CAVEDIVE_CAMERA="256,46.6,255.6,-90,0"
+# Close captures, one per model. The held ones look down a tunnel with the lantern lit, past the model.
+tunnel="256,46.12,259,90,0"
+shot drill_close CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
+shot better_drill_close CAVEDIVE_HELD=tool CAVEDIVE_TOOL=1 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
+shot best_drill_close CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
+shot lamp_in_hand_close CAVEDIVE_HELD=lamp CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
+shot ladder_in_hand_close CAVEDIVE_LADDERS=5 CAVEDIVE_HELD=ladder CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
+shot beacon_in_hand_close CAVEDIVE_BEACONS=5 CAVEDIVE_HELD=beacon CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
+# The placed objects, about 1.5 blocks away, with the drill in hand (the camera is to the right of each, so the drill doesn't hide it).
+shot lamp_close CAVEDIVE_OBJECT_DEMO=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_CAMERA="254.7,45.3,258.5,-90,-12"
+shot cache_close CAVEDIVE_OBJECT_DEMO=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_CAMERA="256.7,45.5,258.6,-90,-22"
+shot beacon_close CAVEDIVE_OBJECT_DEMO=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_CAMERA="258.7,45.3,258.5,-90,-12"
+shot machine_keys CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_CAMERA="256,46.6,257.6,-90,-20"
 [ -n "$original" ] || exit 0
 for f in "$original"/*.ppm; do cmp "$f" "$out/$(basename "$f")"; done
 echo "all captures identical"

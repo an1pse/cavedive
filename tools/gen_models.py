@@ -118,9 +118,9 @@ class Canvas:
         if self.w >= 8 and self.h >= 8:
             for x, y in ((1, 1), (self.w - 3, 1), (1, self.h - 3), (self.w - 3, self.h - 3)):
                 self.set(x, y, (200, 196, 180))
-                self.set(x + 1, y, (60, 58, 54))
-                self.set(x, y + 1, (60, 58, 54))
-                self.set(x + 1, y + 1, (36, 34, 32))
+                self.set(x + 1, y, (118, 114, 102))
+                self.set(x, y + 1, (118, 114, 102))
+                self.set(x + 1, y + 1, (66, 62, 56))
         elif self.w >= 3 and self.h >= 3:
             for x, y in ((0, 0), (self.w - 1, 0), (0, self.h - 1), (self.w - 1, self.h - 1)):
                 self.set(x, y, screw)
@@ -136,7 +136,11 @@ class Canvas:
                     x = 0 if x < self.w / 2 else self.w - 1
                 else:
                     y = 0 if y < self.h / 2 else self.h - 1
-            self.set(x, y, chip if rng.random() < 0.55 else shade(self.px[y][x], 0.72))
+            if rng.random() < 0.55:  # a chip shows the metal under the paint, half blended in so it doesn't speckle
+                old = self.px[y][x]
+                self.set(x, y, tuple((old[i] + chip[i]) / 2 for i in range(3)) + (old[3],))
+            else:
+                self.set(x, y, shade(self.px[y][x], 0.72))
         if self.w >= 6 and self.h >= 6:  # a scratch
             x, y = rng.randrange(self.w - 4), rng.randrange(self.h - 3)
             for i in range(4):
@@ -148,10 +152,21 @@ class Canvas:
             for x in range(self.w):
                 self.mul(x, y, k)
 
+    def frame(self, x, y, w, h, c):
+        """A recessed hatch: a dark outline with a light lip under it, and a latch pixel."""
+        for i in range(w):
+            self.set(x + i, y, c)
+            self.set(x + i, y + h - 1, shade(c, 1.6))
+        for j in range(h):
+            self.set(x, y + j, c)
+            self.set(x + w - 1, y + j, shade(c, 1.6))
+        self.set(x, y, c)
+        self.set(x + w - 2, y + h // 2, (190, 186, 170))
+
     def vent(self, x, y, w, h):
         for i in range(h):
             for xx in range(x, x + w):
-                self.mul(xx, y + i, 0.35 if i % 2 == 0 else 1.08)
+                self.mul(xx, y + i, 0.5 if i % 2 == 0 else 1.08)
 
     def text(self, x, y, s, c):
         for i, ch in enumerate(s):
@@ -173,18 +188,10 @@ def k_panel(w, h, rng, base=BE, screws=False, seams=(), scuff=0.05, grime=0.0, c
         c.seam(direction == "h", int((h if direction == "h" else w) * f))
     if bevel:
         c.bevel()
-    if screws:
-        c.screws()
-    for op in ops:
+    for op in ops:  # what the wear may cover: grilles and rivets
         kind = op[0]
         if kind == "vent":
             c.vent(at(op[1], w), at(op[2], h), op[3], op[4])
-        elif kind == "text":
-            c.text(at(op[1], w), at(op[2], h), op[3], op[4])
-        elif kind == "led":
-            c.set(at(op[1], w), at(op[2], h), op[3])
-        elif kind == "rect":
-            c.rect(at(op[1], w), at(op[2], h), op[3], op[4], op[5])
         elif kind == "rivets":  # a row of rivets along the top and bottom edges, every op[1] texels
             for x in range(2, w - 1, op[1]):
                 for y in (1, h - 2):
@@ -193,6 +200,18 @@ def k_panel(w, h, rng, base=BE, screws=False, seams=(), scuff=0.05, grime=0.0, c
     c.scuffs(rng, scuff, chip)
     if grime:
         c.grime(grime)
+    for op in ops:  # what stays crisp over the wear: stencils, lamps and hatches
+        kind = op[0]
+        if kind == "text":
+            c.text(at(op[1], w), at(op[2], h), op[3], op[4])
+        elif kind == "led":
+            c.set(at(op[1], w), at(op[2], h), op[3])
+        elif kind == "rect":
+            c.rect(at(op[1], w), at(op[2], h), op[3], op[4], op[5])
+        elif kind == "frame":
+            c.frame(at(op[1], w), at(op[2], h), op[3], op[4], op[5])
+    if screws:  # last, so that no chip eats a one-pixel screw
+        c.screws()
     return c
 
 
@@ -250,21 +269,30 @@ def k_tray(w, h, rng):
     return c
 
 
-def k_keytop(w, h, rng, base=LB):
+def k_keytop(w, h, rng, base=LB, v=0):
+    """A keycap's top, 4 worn variants: v picks where the finger rubbed it shiny or grimed it. Different keys use different v."""
     c = Canvas(w, h, base)
+    c.noise(rng, 0.04)
     c.rect(0, 0, w, 1, shade(base, 1.1))
     c.rect(0, h - 1, w, 1, shade(base, 0.8))
     if w > 1:
         c.rect(w - 1, 0, 1, h, shade(base, 0.86))
+    x, y = v % 2, (v // 2) % 2
+    if w > 1 and h > 1:
+        c.set(x, y, shade(base, 1.2 if v in (0, 3) else 0.62))  # a shiny rub or a dark smudge
+        c.set(w - 1 - x, h - 1 - y, shade(base, 0.7 if v != 1 else 1.18))
     return c
 
 
-def k_keyside(w, h, rng, base=LB):
+def k_keyside(w, h, rng, base=LB, v=0):
     c = Canvas(w, h, shade(base, 0.82))
+    c.noise(rng, 0.05)
     if h > 1:
         c.rect(0, 0, w, 1, shade(base, 0.7))
     if w > 1:
         c.rect(w - 1, 0, 1, h, shade(base, 0.62))
+    if v >= 2 and w > 1:
+        c.set(0, h - 1, shade(base, 0.5))  # grime at the foot
     return c
 
 
@@ -276,6 +304,23 @@ def k_hazard(w, h, rng):
             c.set(x, h // 2, RO)
     for x in range(3, w, 8):
         c.set(x, 0, (150, 150, 146))
+    return c
+
+
+def k_base(w, h, rng):
+    """The side of the machine's base slab, one texel tall: four foot pads (two show on each side, one at each end, dark steel
+    with a bright top edge) and a deep shadowed recess between them."""
+    c = Canvas(w, h, DK)
+    pad = min(8, w // 4)
+    for x in range(w):
+        if x < pad or x >= w - pad:
+            c.set(x, 0, shade(DM, 1.2 if x in (0, w - 1) else 1.0 + 0.08 * ((x + 1) % 2)))
+        else:
+            c.set(x, 0, shade((24, 22, 22), 0.9 + 0.2 * rng.random()))
+    for x in (2, w - 3):
+        c.set(x, 0, (150, 150, 146))  # a bolt in each pad
+    c.set(pad, 0, (10, 10, 10))
+    c.set(w - 1 - pad, 0, (10, 10, 10))
     return c
 
 
@@ -292,7 +337,7 @@ def k_post(w, h, rng):
 
 
 def k_flame(w, h, rng):
-    """Emissive: orange at the glass, hotter toward the middle."""
+    """Emissive: orange at the glass, hotter toward the middle, with a bright wick up the centre and a glint on the glass."""
     c = Canvas(w, h, (255, 135, 45, EMISSIVE))
     for y in range(h):
         for x in range(w):
@@ -300,13 +345,18 @@ def k_flame(w, h, rng):
             c.set(x, y, (255, 215, 120, EMISSIVE) if d < 0.7 else (255, 170, 70, EMISSIVE) if d < 1.1 else (255, 120, 40, EMISSIVE))
     for _ in range(max(1, w * h // 10)):
         c.set(rng.randrange(w), rng.randrange(h), (255, 235, 160, EMISSIVE))
-    return c
-
-
-def k_core(w, h, rng):
-    c = Canvas(w, h, (255, 232, 150, EMISSIVE))
-    for _ in range(max(1, w * h // 4)):
-        c.set(rng.randrange(w), rng.randrange(h), (255, 250, 220, EMISSIVE) if rng.random() < 0.6 else (255, 205, 110, EMISSIVE))
+    if w >= 3 and h >= 4:  # the hot core: a white-yellow wick with a blue-white root and a dark stem under it
+        for y in range(1, h - 2):
+            c.set((w - 1) // 2, y, (255, 250, 215, EMISSIVE))
+            if w >= 4:
+                c.set(w // 2, y, (255, 244, 190, EMISSIVE))
+        c.set((w - 1) // 2, h - 2, (170, 200, 255, EMISSIVE))
+        c.set(0, h - 1, (120, 50, 22, EMISSIVE))
+        c.set(w - 1, h - 1, (120, 50, 22, EMISSIVE))
+    if w >= 3 and h >= 3:
+        c.set(0, 0, (255, 245, 225, EMISSIVE))  # a glint on the glass
+        c.set(0, 1, (255, 225, 175, EMISSIVE))
+        c.set(1, 0, (255, 225, 175, EMISSIVE))
     return c
 
 
@@ -320,10 +370,10 @@ def k_soot(w, h, rng):
 
 def k_ribs(w, h, rng):
     """The beacon's post: a gripped, ribbed dark post."""
-    c = Canvas(w, h, DK)
+    c = Canvas(w, h, (62, 60, 58))
     for y in range(h):
         for x in range(w):
-            c.mul(x, y, 1.25 if y % 2 == 0 else 0.9)
+            c.mul(x, y, 1.3 if y % 2 == 0 else 0.85)
     c.noise(rng, 0.06)
     c.set(0, 0, (110, 112, 120))
     return c
@@ -469,41 +519,63 @@ def k_agate_glow(w, h, rng, seed=0):
 
 
 def k_gem_white(w, h, rng):
-    """The held beacon's gem: white, glowing, cut in diagonal facets that catch the light from the upper left."""
-    tones = [(255, 255, 255, EMISSIVE), (238, 242, 250, EMISSIVE), (218, 225, 241, EMISSIVE), (196, 205, 226, EMISSIVE)]
+    """The held beacon's gem: white, glowing, cut in facets. Four triangular facets meet at the centre, each a tone darker as it
+    turns from the light in the upper left, with a bright rim on the two lit edges, a bright table at the centre, and a few sparkles."""
+    tones = [(255, 255, 255, EMISSIVE), (226, 233, 249, EMISSIVE), (192, 205, 238, EMISSIVE), (150, 168, 214, EMISSIVE)]
     c = Canvas(w, h, tones[1])
+    cx, cy = (w - 1) / 2, (h - 1) / 2
     for y in range(h):
         for x in range(w):
-            c.set(x, y, tones[min(3, (x + y) * 4 // (w + h - 1))])
-    for x in range(w):
+            dx, dy = x - cx, y - cy
+            if abs(dx) >= abs(dy):
+                t = 1 if dx < 0 else 3  # the left facet is lit, the right one is in shade
+            else:
+                t = 0 if dy < 0 else 2
+            c.set(x, y, tones[t])
+    for x in range(w):  # the lit rim and the shaded rim
         c.set(x, 0, tones[0])
+        c.set(x, h - 1, shade(tones[3], 0.9))
     for y in range(h):
         c.set(0, y, tones[0])
-    for _ in range(max(1, w * h // 10)):
+        c.set(w - 1, y, shade(tones[3], 0.9))
+    c.set(0, h - 1, tones[2])
+    c.set(w - 1, 0, tones[2])
+    if w >= 4:
+        for x in range(w // 2 - 1, w // 2 + 1):  # the table
+            for y in range(h // 2 - 1, h // 2 + 1):
+                c.set(x, y, tones[0])
+    for _ in range(max(1, w * h // 16)):
         c.set(rng.randrange(1, max(2, w - 1)), rng.randrange(1, max(2, h - 1)), tones[0])
     return c
 
 
+RUNG_TEXELS = (3, 9, 15, 21)  # where the held ladder's four rungs sit along a 26 texel rail, the same from either end
+
+
 def k_rail(w, h, rng):
-    """A ladder rail: beige, with a seam and a rivet at each rung, worn at the edges."""
-    c = k_panel(w, h, rng, BE, scuff=0.1, chip=STL, grime=0.2)
+    """A ladder rail: beige, with a seam and a rivet at each rung, worn at the edges. A rail is 26 texels long (the held ladder's)."""
+    c = k_panel(w, h, rng, BE, scuff=0.08, chip=STL, grime=0.2)
     along_x = w >= h
-    n = (w if along_x else h)
-    for at_ in range(1, n, 6):
-        if along_x:
-            c.mul(at_, 0, 0.7)
-            if h > 2:
-                c.set(at_, h // 2, (60, 58, 54))
-        else:
-            c.mul(0, at_, 0.7)
-            if w > 2:
-                c.set(w // 2, at_, (60, 58, 54))
+    n = w if along_x else h
+    if n == 26:
+        for p in RUNG_TEXELS:
+            for q in (p, p + 1):  # a rivet two texels wide at each rung, in the middle of the rail's width
+                if along_x:
+                    c.set(q, h // 2, (60, 58, 54) if q == p + 1 else (206, 200, 186))
+                else:
+                    c.set(w // 2, q, (60, 58, 54) if q == p + 1 else (206, 200, 186))
+            if along_x:
+                c.mul(p - 1, 0, 0.7)
+                c.mul(p - 1, h - 1, 0.7)
+            else:
+                c.mul(0, p - 1, 0.7)
+                c.mul(w - 1, p - 1, 0.7)
     return c
 
 
 KINDS = {"panel": k_panel, "plate": k_plate, "screen": k_screen, "glass_edge": k_glass_edge, "tray": k_tray,
-         "keytop": k_keytop, "keyside": k_keyside, "hazard": k_hazard, "hood_in": k_hood_in, "post": k_post,
-         "flame": k_flame, "core": k_core, "soot": k_soot, "ribs": k_ribs, "wood": k_wood, "crate_in": k_crate_in,
+         "keytop": k_keytop, "keyside": k_keyside, "hazard": k_hazard, "base": k_base, "hood_in": k_hood_in, "post": k_post,
+         "flame": k_flame, "soot": k_soot, "ribs": k_ribs, "wood": k_wood, "crate_in": k_crate_in,
          "agate": k_agate, "bracket": k_bracket, "slat": k_slat, "cell": k_cell, "steel": k_steel, "hose": k_hose,
          "warn": k_warn, "fin": k_fin, "agate_glow": k_agate_glow, "gem_white": k_gem_white, "rail": k_rail}
 
@@ -600,29 +672,55 @@ def gem_box(lo, size):
 UNDER = Tex("panel", cap=(8, 8), exact=True, base=DM, scuff=0.12, bevel=False, noise=0.1)  # faces that look at the floor or at another box
 
 
-def build_lamp():
+def lamp_def():
+    """The lamp as (lo, size, faces): the one definition behind the world's lamp and the held one. y is up, and the origin is the
+    middle of the model's footprint."""
     steel_base = Tex("panel", base=DK, screws=True, scuff=0.1, chip=GR)
     plate = Tex("panel", base=BE, screws=True, seams=(("h", 0.5),), scuff=0.1)
     cap = Tex("panel", base=RO, screws=True, scuff=0.12, chip=STL)
     cap2 = Tex("panel", base=RD, scuff=0.12, chip=RO, seams=(("v", 0.5),))
     knob = Tex("panel", base=DG, scuff=0.2, chip=GR)
     post = Tex("post")
-    glass = Tex("flame")
-    core = Tex("core")
-    soot = Tex("soot")
-    b = [
-        box((-3, -8, -3), (6, 1, 6), all=steel_base, ny=UNDER),
-        box((-3, -7, -3), (6, 1, 6), all=plate, ny=UNDER),
-        box((-2, -6, -2), (4, 5, 4), all=glass),
-        box((-1, -5, -1), (2, 3, 2), all=core),
-        box((-3, -1, -3), (6, 1, 6), all=cap, ny=soot),
-        box((-2, 0, -2), (4, 1, 4), all=cap2, ny=UNDER),
-        box((-1, 1, -1), (2, 1, 2), all=knob, ny=UNDER),
+    out = [
+        ((-3, -8, -3), (6, 1, 6), dict(all=steel_base, ny=UNDER)),
+        ((-3, -7, -3), (6, 1, 6), dict(all=plate, ny=UNDER)),
+        ((-2, -6, -2), (4, 5, 4), dict(all=Tex("flame"))),  # its texture carries the hot core
+        ((-3, -1, -3), (6, 1, 6), dict(all=cap, ny=Tex("soot"))),
+        ((-2, 0, -2), (4, 1, 4), dict(all=cap2, ny=UNDER)),
+        ((-1, 1, -1), (2, 1, 2), dict(all=knob, ny=UNDER)),
     ]
     for x in (-3, 2):
         for z in (-3, 2):
-            b.append(box((x, -6, z), (1, 5, 1), all=post, ny=UNDER, py=UNDER))
-    return b
+            out.append(((x, -6, z), (1, 5, 1), dict(all=post, ny=UNDER, py=UNDER)))
+    return out
+
+
+def beacon_def():
+    """The beacon the same way. The gem is None, since the world's gem is lit in the colour of the beacon and the held one is white."""
+    foot = Tex("panel", base=(66, 64, 62), screws=True, scuff=0.1, chip=GR)
+    collar = Tex("panel", base=(124, 128, 136), screws=True, scuff=0.12, chip=GR, seams=(("h", 0.5),))
+    underside = Tex("panel", base=DM, screws=True, scuff=0.12, chip=GR, noise=0.1, grime=0.3)  # the collar's, seen from the floor
+    return [
+        ((-2.5, -8, -2.5), (5, 1, 5), dict(all=foot, ny=UNDER)),
+        ((-1, -7, -1), (2, 3, 2), dict(all=Tex("ribs"), ny=UNDER, py=UNDER)),
+        ((-2.5, -4, -2.5), (5, 2, 5), dict(all=collar, ny=underside)),
+        ((-2, -2, -2), (4, 4, 4), None),
+    ]
+
+
+def build_lamp():
+    return [box(lo, size, **f) for lo, size, f in lamp_def()]
+
+
+def held_from(defs, dy, dz, gem=None):
+    """A held model from the world's definition: raised by dy and pushed out by dz in front of the hand, painted at 2 texels per unit."""
+    out = []
+    for lo, size, f in defs:
+        if f is None:
+            out.append(hbox(lo[0], lo[1] + dy, lo[2] + dz, *size, all=gem))
+        else:
+            out.append(hbox(lo[0], lo[1] + dy, lo[2] + dz, *size, **f))
+    return out
 
 
 def build_cache():
@@ -647,14 +745,7 @@ def build_cache():
 
 
 def build_beacon():
-    foot = Tex("panel", base=DK, screws=True, scuff=0.1, chip=GR)
-    collar = Tex("panel", base=DG, screws=True, scuff=0.12, chip=GR, seams=(("h", 0.5),))
-    return [
-        box((-2.5, -8, -2.5), (5, 1, 5), all=foot, ny=UNDER),
-        box((-1, -7, -1), (2, 3, 2), all=Tex("ribs"), ny=UNDER, py=UNDER),
-        box((-2.5, -4, -2.5), (5, 2, 5), all=collar, ny=UNDER),
-        gem_box((-2, -2, -2), (4, 4, 4)),
-    ]
+    return [gem_box(lo, size) if f is None else box(lo, size, **f) for lo, size, f in beacon_def()]
 
 
 def build_machine():
@@ -673,12 +764,15 @@ def build_machine():
     bevel = Tex("panel", base=LB, scuff=0.08, noise=0.03)
     bevel_edge = Tex("panel", base=LB, seams=(("v", 0.3),), scuff=0.1)
     dark_top = Tex("panel", base=DK, scuff=0.1, noise=0.07)
-    foot = Tex("panel", base=DK, scuff=0.15, chip=GR)
+    foot = Tex("base")
+    back_face = Tex("panel", base=BE, screws=True, seams=(("h", 0.5),), scuff=0.1, grime=0.3, chip=STL,
+                    ops=(("vent", 4, 4, 16, 8), ("vent", 28, 4, 16, 8), ("text", 20, 13, "MK-1", DK)))  # seen through the slot behind the monitors
 
     # The base slab and the back plate close the model's silhouette along y and z. Rock lies flush against the back and the
     # floor, and its faces there are culled, so a gap in the model would show the void behind it. See check_closed.
     m((0, 0, 0), (48, 1, 48), all=UNDER, sides=foot)
-    m((0, 1, 0), (48, 47, 1), all=UNDER)
+    m((0, 1, 0), (48, 29, 1), all=UNDER)  # the part behind the body
+    m((0, 30, 0), (48, 18, 1), all=UNDER, pz=back_face)  # the part above it shows through the slot behind the monitors
     m((0, 1, 1), (48, 3, 47), sides=Tex("hazard"), py=dark_top, ny=UNDER)
     m((2, 4, 1), (44, 26, 35), pz=body_front, nz=body_back, nx=body_side, px=body_side, py=beige_top, ny=UNDER)
     m((3, 30, 2), (42, 2, 32), all=bevel_edge, py=bevel, ny=UNDER)
@@ -696,7 +790,8 @@ def build_machine():
     hood_edge = Tex("panel", base=SHD, scuff=0.12)
     hood_in = Tex("hood_in")
     m((5, 30, 36), (38, 2, 8), all=hood_edge, py=hood_out, pz=hood_out, ny=hood_in)
-    m((7, 12, 36), (34, 2, 8), all=hood_edge, pz=hood_out, py=hood_in, ny=UNDER)
+    m((7, 12, 36), (34, 2, 8), all=hood_edge, pz=hood_out, py=hood_in,
+      ny=Tex("panel", base=SHD, screws=True, scuff=0.15, grime=0.4, noise=0.08))  # seen from the keyboard, looking up
     m((5, 12, 36), (2, 18, 8), all=hood_edge, nx=hood_out, px=hood_in, pz=hood_out)
     m((41, 12, 36), (2, 18, 8), all=hood_edge, px=hood_out, nx=hood_in, pz=hood_out)
     bezel = Tex("panel", base=DK, screws=True, scuff=0.07, noise=0.08, ops=(("led", -2, -2, RO),))
@@ -712,13 +807,14 @@ def build_machine():
         m((x, 4, 36), (4, 5, 12), all=red, ny=UNDER)
     for row in range(3):
         for col in range(12):
-            base = RO if row == 2 and col >= 9 else LB
-            m((6 + 3 * col, 9, 38 + 3 * row), (2, 1, 2), all=Tex("keyside", base=base), py=Tex("keytop", base=base))
+            base = RO if row == 2 and col >= 9 or (row, col) in ((0, 0), (1, 5)) else LB  # a few keys dyed red-orange
+            v = (row * 5 + col * 3) % 4
+            m((6 + 3 * col, 9, 38 + 3 * row), (2, 1, 2), all=Tex("keyside", base=base, v=v), py=Tex("keytop", base=base, v=v))
 
     # The deck over the keyboard, and the twin monitors rising behind it.
     deck_top = Tex("panel", base=BE, screws=True, seams=(("v", 0.5),), scuff=0.07,
                    ops=(("vent", 3, 3, 16, 8), ("led", -5, 3, RO), ("led", -8, 3, GN + (EMISSIVE,)), ("led", -11, 3, AG)))
-    m((3, 32, 20), (42, 7, 14), all=Tex("panel", base=BE, scuff=0.1), pz=Tex("plate"), py=deck_top, nz=UNDER, ny=UNDER)
+    m((3, 32, 20), (42, 7, 14), all=Tex("panel", base=BE, scuff=0.1), pz=Tex("plate"), py=deck_top, nz=Tex("panel", base=SHD, screws=True, scuff=0.12, grime=0.3), ny=UNDER)
     mon_front = Tex("panel", base=BE, screws=True, seams=(("h", 0.5),), scuff=0.08, ops=(("led", -3, 1, GN + (EMISSIVE,)),))
     mon_back = Tex("panel", base=BE, scuff=0.08, seams=(("h", 0.4),), ops=(("vent", 3, 3, 12, 6), ("rect", 14, -4, 3, 2, DK)))
     mon_side = Tex("panel", base=BE, seams=(("v", 0.5),), scuff=0.1, ops=(("vent", 3, 3, 10, 6),))
@@ -752,10 +848,10 @@ def build_drill(t):
         out.append(hbox(*a, **kw))
 
     # The receiver, with the tier stencilled on both sides, and its back flush (tier 0) or hidden by the battery.
-    side_a = Tex("panel", base=body, screws=True, seams=(("v", 0.62),), scuff=0.1, grime=0.3, chip=STL, ops=(("text", -4, 2, mark, DK), ("vent", 1, 3, 4, 3)))
-    side_b = Tex("panel", base=body, screws=True, seams=(("v", 0.4),), scuff=0.1, grime=0.3, chip=STL, ops=(("text", 2, 2, mark, DK),))
+    side_a = Tex("panel", base=body, screws=True, seams=(("v", 0.62),), scuff=0.1, grime=0.3, chip=STL, ops=(("text", -4, 2, mark, DK), ("frame", 1, 2, 9, 5, DK), ("vent", 11, 4, 3, 3)))
+    side_b = Tex("panel", base=body, screws=True, seams=(("v", 0.4),), scuff=0.1, grime=0.3, chip=STL, ops=(("text", 2, 2, mark, DK), ("frame", -10, 2, 9, 5, DK), ("vent", 7, 4, 3, 3)))
     back = Tex("panel", base=body, screws=True, seams=(("h", 0.5),), scuff=0.1, grime=0.25, chip=STL,
-               ops=(("text", 2, 2, "CAVE", DK), ("led", -4, -4, GN + (EMISSIVE,)), ("led", -6, -4, RO)))
+               ops=(("text", 1, 1, "CD", DK), ("led", -3, -3, GN + (EMISSIVE,)), ("led", -5, -3, RO)))
     front = Tex("panel", base=SHD, scuff=0.12, chip=STL)
     top = Tex("panel", base=body, scuff=0.12, chip=STL, grime=0.2)
     P(-w, -h, 0, W, H, L, all=side_a, nx=side_a, px=side_b, pz=back, nz=front, py=top, ny=UNDER)
@@ -802,7 +898,7 @@ def build_drill(t):
 
     # The battery pack at the back and the hose from it to the shroud.
     if t >= 1:
-        cell = Tex("panel", base=(DM if t == 2 else SHD), screws=True, scuff=0.12, chip=GR, seams=(("h", 0.5),), ops=(("text", 2, 2, "BAT", DK),))
+        cell = Tex("panel", base=(DM if t == 2 else SHD), screws=True, scuff=0.12, chip=GR, seams=(("h", 0.5),), ops=(("rect", 1, 2, 5, 1, DK), ("led", 1, 4, GN + (EMISSIVE,)), ("led", 3, 4, GN + (EMISSIVE,)), ("led", 5, 4, RO)))
         pack = Tex("panel", base=(DM if t == 2 else SHD), scuff=0.15, chip=GR, seams=(("v", 0.5),), ops=(("vent", 2, 2, 4, 4),))
         P(-w + 0.5, -h - 0.25, -2.5, W - 1, H * 0.8, 2.5, all=pack, pz=cell)
         P(-w + 1, -h + 0.5, -3, W - 2, 1, 0.5, all=Tex("cell"))
@@ -848,26 +944,7 @@ def build_drill(t):
 
 
 def build_held_lamp():
-    """The world lamp, painted at 2 texels per unit and moved to hang in front of the hand."""
-    steel_base = Tex("panel", base=DK, screws=True, scuff=0.1, chip=GR)
-    plate = Tex("panel", base=BE, screws=True, seams=(("h", 0.5),), scuff=0.1)
-    cap = Tex("panel", base=RO, screws=True, scuff=0.12, chip=STL)
-    cap2 = Tex("panel", base=RD, scuff=0.12, chip=RO, seams=(("v", 0.5),))
-    knob = Tex("panel", base=DG, scuff=0.2, chip=GR)
-    post = Tex("post")
-    out = [
-        hbox(-3, -5, 2, 6, 1, 6, all=steel_base, ny=UNDER),
-        hbox(-3, -4, 2, 6, 1, 6, all=plate, ny=UNDER),
-        hbox(-2, -3, 3, 4, 5, 4, all=Tex("flame")),
-        hbox(-1, -2, 4, 2, 3, 2, all=Tex("core")),
-        hbox(-3, 2, 2, 6, 1, 6, all=cap, ny=Tex("soot")),
-        hbox(-2, 3, 3, 4, 1, 4, all=cap2, ny=UNDER),
-        hbox(-1, 4, 4, 2, 1, 2, all=knob, ny=UNDER),
-    ]
-    for x in (-3, 2):
-        for z in (2, 7):
-            out.append(hbox(x, -3, z, 1, 5, 1, all=post, ny=UNDER, py=UNDER))
-    return out
+    return held_from(lamp_def(), 3, 5)
 
 
 def build_held_ladder():
@@ -883,15 +960,7 @@ def build_held_ladder():
 
 
 def build_held_beacon():
-    """The world beacon, with a white gem, at 2 texels per unit and moved to stand in front of the hand."""
-    out = []
-    foot = Tex("panel", base=DK, screws=True, scuff=0.1, chip=GR)
-    collar = Tex("panel", base=DG, screws=True, scuff=0.12, chip=GR, seams=(("h", 0.5),))
-    out.append(hbox(-2.5, -5, 2.5, 5, 1, 5, all=foot, ny=UNDER))
-    out.append(hbox(-1, -4, 4, 2, 3, 2, all=Tex("ribs"), ny=UNDER, py=UNDER))
-    out.append(hbox(-2.5, -1, 2.5, 5, 2, 5, all=collar, ny=UNDER))
-    out.append(hbox(-2, 1, 3, 4, 4, 4, all=Tex("gem_white")))
-    return out
+    return held_from(beacon_def(), 3, 5, gem=Tex("gem_white"))
 
 
 # Name, builder, texels per model unit.

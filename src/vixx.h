@@ -153,10 +153,10 @@ extern int model_emit_bit(vx_mesh *mesh, model_id m, bool bit);
 
 // Where the shader samples light for a point p on a face with normal n. With use_box, a p inside the box (lo, hi) moves along n to
 // the box's face on that side; the shader's step past that face then lands in the cell outside. Otherwise p stays.
+extern vec3s light_sample_point(vec3s p, vec3s n, bool use_box, vec3s box_lo, vec3s box_hi);
+
 // The matrix of the held pass for a window of this aspect, with a pose's dx and dy (units of HELD_OFFSET_NDC) applied.
 extern mat4s held_mvp(float aspect, float dx, float dy);
-
-extern vec3s light_sample_point(vec3s p, vec3s n, bool use_box, vec3s box_lo, vec3s box_hi);
 
 typedef struct {
     block_type blocks[CHUNK_VOLUME];
