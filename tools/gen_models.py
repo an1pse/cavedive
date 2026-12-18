@@ -106,18 +106,20 @@ class Canvas:
                 self.mul(at + 1, y, 1.07)
 
     def screws(self):
-        if self.w < 5 or self.h < 5:
-            return
-        big = self.w >= 8 and self.h >= 8
-        for x, y in ((1, 1), (self.w - (3 if big else 2), 1), (1, self.h - (3 if big else 2)),
-                     (self.w - (3 if big else 2), self.h - (3 if big else 2))):
-            if big:
+        """2 x 2 screws in the corners of big faces, a pixel in each corner of small ones, a pixel at each end of thin ones."""
+        screw = (58, 56, 52)
+        if self.w >= 8 and self.h >= 8:
+            for x, y in ((1, 1), (self.w - 3, 1), (1, self.h - 3), (self.w - 3, self.h - 3)):
                 self.set(x, y, (200, 196, 180))
                 self.set(x + 1, y, (60, 58, 54))
                 self.set(x, y + 1, (60, 58, 54))
                 self.set(x + 1, y + 1, (36, 34, 32))
-            else:
-                self.set(x, y, (58, 56, 52))
+        elif self.w >= 3 and self.h >= 3:
+            for x, y in ((0, 0), (self.w - 1, 0), (0, self.h - 1), (self.w - 1, self.h - 1)):
+                self.set(x, y, screw)
+        elif self.w >= 4:
+            self.set(1, self.h // 2, screw)
+            self.set(self.w - 2, self.h // 2, screw)
 
     def scuffs(self, rng, density, chip):
         for _ in range(max(1, int(self.w * self.h * density))):
@@ -507,10 +509,10 @@ def build_cache():
     ]
     for x in (-5, 3):
         for z in (-4, 2):
-            b.append(box((x, -8, z), (2, 4, 2), all=bracket, ny=UNDER))
+            b.append(box((x, -8, z), (2, 3, 2), all=bracket, ny=UNDER))
     for x in (-4, 2):
         b.append(box((x, -5, 3), (2, 2, 1), all=hinge))
-    chunks = [((-4, -4, -2), (3, 3, 3)), ((-1, -4, -2), (3, 3, 3)), ((2, -4, -1), (2, 3, 3)), ((-3, -4, 1), (3, 2, 2)),
+    chunks = [((-4, -4, -2), (3, 3, 3)), ((-1, -4, -2), (3, 3, 3)), ((2, -4, -1), (2, 3, 3)), ((-3, -4, 1), (3, 2, 1)),
               ((-2, -1, -1), (3, 2, 3)), ((1, -8, -6), (2, 2, 2))]
     for i, (lo, size) in enumerate(chunks):
         b.append(box(lo, size, all=Tex("agate", seed=i)))
@@ -522,8 +524,8 @@ def build_beacon():
     collar = Tex("panel", base=DG, screws=True, scuff=0.12, chip=GR, seams=(("h", 0.5),))
     return [
         box((-2.5, -8, -2.5), (5, 1, 5), all=foot, ny=UNDER),
-        box((-1, -7, -1), (2, 4, 2), all=Tex("ribs"), ny=UNDER, py=UNDER),
-        box((-2, -3, -2), (4, 1, 4), all=collar, ny=UNDER),
+        box((-1, -7, -1), (2, 3, 2), all=Tex("ribs"), ny=UNDER, py=UNDER),
+        box((-2.5, -4, -2.5), (5, 2, 5), all=collar, ny=UNDER),
         gem_box((-2, -2, -2), (4, 4, 4)),
     ]
 
@@ -539,11 +541,11 @@ def build_machine():
     body_front = Tex("panel", base=BE, screws=True, seams=(("v", 0.5),), scuff=0.07, grime=0.35)
     body_back = Tex("panel", base=BE, screws=True, seams=(("h", 0.6),), scuff=0.07, grime=0.3,
                     ops=(("vent", 6, 4, 20, 8), ("text", -14, -6, "MK-1", DK), ("led", -4, 3, RO), ("led", -6, 3, GN + (EMISSIVE,))))
-    body_side = Tex("panel", cap=(18, 13), base=BE, seams=(("h", 0.5),), scuff=0.1, grime=0.3)
-    beige_top = Tex("panel", cap=(22, 18), base=BE, scuff=0.1)
-    bevel = Tex("panel", cap=(21, 16), base=LB, scuff=0.08, noise=0.03)
+    body_side = Tex("panel", base=BE, seams=(("h", 0.5),), scuff=0.1, grime=0.3)
+    beige_top = Tex("panel", base=BE, scuff=0.1)
+    bevel = Tex("panel", base=LB, scuff=0.08, noise=0.03)
     bevel_edge = Tex("panel", base=LB, seams=(("v", 0.3),), scuff=0.1)
-    dark_top = Tex("panel", cap=(24, 24), base=DK, scuff=0.1, noise=0.07)
+    dark_top = Tex("panel", base=DK, scuff=0.1, noise=0.07)
     foot = Tex("panel", base=DK, scuff=0.15, chip=GR)
 
     for x, z in ((2, 2), (40, 2), (2, 40), (40, 40)):
@@ -565,7 +567,7 @@ def build_machine():
     hood_edge = Tex("panel", base=SHD, scuff=0.12)
     hood_in = Tex("hood_in")
     m((5, 30, 36), (38, 2, 8), all=hood_edge, py=hood_out, pz=hood_out, ny=hood_in)
-    m((5, 12, 36), (38, 2, 8), all=hood_edge, pz=hood_out, py=hood_in, ny=UNDER)
+    m((7, 12, 36), (34, 2, 8), all=hood_edge, pz=hood_out, py=hood_in, ny=UNDER)
     m((5, 12, 36), (2, 18, 8), all=hood_edge, nx=hood_out, px=hood_in, pz=hood_out)
     m((41, 12, 36), (2, 18, 8), all=hood_edge, px=hood_out, nx=hood_in, pz=hood_out)
     bezel = Tex("panel", base=DK, screws=True, scuff=0.07, noise=0.08, ops=(("led", -2, -2, RO),))
@@ -649,10 +651,27 @@ def paint(put):
 models = {}
 
 
+def check_coplanar(name, boxes):
+    """No two boxes of a model may have faces with the same normal in one plane that overlap in area: they would z-fight."""
+    floor = min(b.lo[1] for b in boxes)  # bottoms on the floor are never seen
+    for i, a in enumerate(boxes):
+        for b in boxes[i + 1:]:
+            for axis in range(3):
+                u, v = [k for k in range(3) if k != axis]
+                for plane in ("lo", "hi"):
+                    if abs(getattr(a, plane)[axis] - getattr(b, plane)[axis]) > 1e-9:
+                        continue
+                    if axis == 1 and plane == "lo" and abs(a.lo[1] - floor) < 1e-9:
+                        continue
+                    if min(a.hi[u], b.hi[u]) - max(a.lo[u], b.lo[u]) > 1e-9 and min(a.hi[v], b.hi[v]) - max(a.lo[v], b.lo[v]) > 1e-9:
+                        raise AssertionError(f"{name}: boxes {a.lo}-{a.hi} and {b.lo}-{b.hi} share a {plane} face on axis {axis}")
+
+
 def build():
     patches.clear()
     for name, builder in MODEL_BUILDERS:
         models[name] = builder()
+        check_coplanar(name, models[name])
 
 
 def fmt(v):
