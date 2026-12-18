@@ -119,7 +119,14 @@ static void check_sample_point(void) {
     q = light_sample_point((vec3s){ 256, 46, 251.9f }, (vec3s){ 0, 0, 1 }, false, lo, hi);
     CHECK_NEAR(q.z, 251.9f, 1e-6);
     q = light_sample_point((vec3s){ 256, 46, 251.9f }, (vec3s){ 0, 0, -1 }, true, lo, hi);   // looks toward -z
-    CHECK_NEAR(q.z, 249.5f, 1e-5);
+    CHECK_NEAR(q.z, 252.5f, 1e-5);   // the back borders rock: out the front instead
+    q = light_sample_point((vec3s){ 256, 46.375f, 252.1f }, (vec3s){ 0, -1, 0 }, true, lo, hi);   // a downward face
+    CHECK_NEAR(q.z, 252.5f, 1e-5);
+    CHECK_NEAR(q.y, 46.375f, 1e-6);
+    CHECK_NEAR(q.x, 256, 1e-6);
+    q = light_sample_point((vec3s){ 255, 46, 251 }, (vec3s){ -1, 0, 0 }, true, lo, hi);   // sides still exit along n
+    CHECK_NEAR(q.x, 254.5f, 1e-5);
+    CHECK_NEAR(q.z, 251, 1e-6);
 }
 
 int main(void) {

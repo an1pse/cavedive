@@ -71,12 +71,15 @@ vec3s light_sample_point(vec3s p, vec3s n, bool use_box, vec3s box_lo, vec3s box
 
     const float pv[3] = { p.x, p.y, p.z }, nv[3] = { n.x, n.y, n.z }, lo[3] = { box_lo.x, box_lo.y, box_lo.z }, hi[3] = { box_hi.x, box_hi.y, box_hi.z };
     float t = INFINITY; // the distance to the first face that n leaves the box through
+    int out = -1;
     for (int a = 0; a < 3; ++a) {
         if (nv[a] == 0) continue;
         const float d = ((nv[a] > 0 ? hi[a] : lo[a]) - pv[a]) / nv[a];
-        if (d < t) t = d;
+        if (d < t) { t = d; out = a; }
     }
     if (t == INFINITY) return p;
+    // The bottom and the back border rock, so a face that would leave there is lit from the front instead.
+    if (nv[out] < 0 && out != 0) return (vec3s){ p.x, p.y, box_hi.z };
     return (vec3s){ p.x + n.x * t, p.y + n.y * t, p.z + n.z * t };
 }
 

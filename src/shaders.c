@@ -66,11 +66,16 @@ static const char *voxel_fragment_source =
 "   const float eps = 0.0001f;\n"
 "   if (light_box_on == 0 || any(lessThan(p, light_box_min - eps)) || any(greaterThan(p, light_box_max + eps))) return p;\n"
 "   float t = 1.0e30f;\n" // the distance to the first face that n leaves the box through
+"   int side = -1;\n"
 "   for (int a = 0; a < 3; ++a) {\n"
 "       if (n[a] == 0.0f) continue;\n"
-"       t = min(t, ((n[a] > 0.0f ? light_box_max[a] : light_box_min[a]) - p[a]) / n[a]);\n"
+"       float d = ((n[a] > 0.0f ? light_box_max[a] : light_box_min[a]) - p[a]) / n[a];\n"
+"       if (d < t) { t = d; side = a; }\n"
 "   }\n"
-"   return t == 1.0e30f ? p : p + n * t;\n"
+"   if (t == 1.0e30f) return p;\n"
+// The bottom and the back border rock, so a face that would leave there is lit from the front instead.
+"   if (n[side] < 0.0f && side != 0) return vec3(p.x, p.y, light_box_max.z);\n"
+"   return p + n * t;\n"
 "}\n"
 
 "void main() {\n"

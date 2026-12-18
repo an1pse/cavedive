@@ -24,7 +24,7 @@ shot ladder_in_hand CAVEDIVE_LADDERS=1 CAVEDIVE_HELD=ladder
 shot beacon_demo CAVEDIVE_BEACON_DEMO=1 CAVEDIVE_CAMERA="256,46.12,260,-90,-12"
 shot beacon_in_hand CAVEDIVE_BEACONS=1 CAVEDIVE_HELD=beacon
 shot objects_demo CAVEDIVE_OBJECT_DEMO=1 CAVEDIVE_CAMERA="256,46.1,259.5,-90,-25"
-shot machine_close CAVEDIVE_LADDERS=1 CAVEDIVE_HELD=ladder CAVEDIVE_CAMERA="256,46.6,255.6,-90,0"
+shot machine_close CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_CAMERA="256,46.6,255.6,-90,0"
 # Close captures, one per model. The held ones look down a tunnel with the lantern lit, past the model.
 tunnel="256,46.12,259,90,0"
 shot drill_close CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
