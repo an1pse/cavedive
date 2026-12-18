@@ -9,7 +9,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from png import write_png
 
-SIZE = 128
+WIDTH = 128
+HEIGHT = 192
 TILE = 16
 TILES_PER_ROW = 8
 CELL = 8
@@ -433,10 +434,10 @@ TILES = [
 
 
 def main():
-    pixels = bytearray(SIZE * SIZE * 4)
+    pixels = bytearray(WIDTH * HEIGHT * 4)
 
     def put(x, y, r, g, b, a=LIT):
-        i = (y * SIZE + x) * 4
+        i = (y * WIDTH + x) * 4
         pixels[i:i + 4] = bytes(min(255, max(0, round(c))) for c in (r, g, b, a))
 
     for tile, (draw, edged) in enumerate(TILES):
@@ -471,7 +472,7 @@ def main():
     put(*WHITE_TEXEL, 255, 255, 255)
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    write_png(os.path.join(root, "assets", "atlas.png"), SIZE, SIZE, bytes(pixels))
+    write_png(os.path.join(root, "assets", "atlas.png"), WIDTH, HEIGHT, bytes(pixels))
 
 
 if __name__ == "__main__":

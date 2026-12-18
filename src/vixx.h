@@ -22,14 +22,16 @@
 // Mesh vertex: chunk-local position (3) + normal (3) + atlas UV (2).
 #define VERTEX_FLOATS 8
 
-// The atlas is square. UV (0, 0) is the PNG's top-left corner, and v grows downward.
-#define ATLAS_SIZE 128 // pixels
+// UV (0, 0) is the PNG's top-left corner, and v grows downward. Every u divides by ATLAS_W and every v by ATLAS_H.
+#define ATLAS_W 128 // pixels
+#define ATLAS_H 192
 #define ATLAS_TILES_PER_ROW 8
-#define ATLAS_TILE_SIZE (1.0f / ATLAS_TILES_PER_ROW) // in UV units
-#define ATLAS_TILE_TEXELS (ATLAS_SIZE / ATLAS_TILES_PER_ROW)
+#define ATLAS_TILE_TEXELS (ATLAS_W / ATLAS_TILES_PER_ROW)
+#define ATLAS_TILE_U ((float)ATLAS_TILE_TEXELS / ATLAS_W) // a tile's size in UV units
+#define ATLAS_TILE_V ((float)ATLAS_TILE_TEXELS / ATLAS_H)
 
 static inline vec2s atlas_tile_origin(int tile) {
-    return (vec2s){ tile % ATLAS_TILES_PER_ROW * ATLAS_TILE_SIZE, tile / ATLAS_TILES_PER_ROW * ATLAS_TILE_SIZE };
+    return (vec2s){ tile % ATLAS_TILES_PER_ROW * ATLAS_TILE_U, tile / ATLAS_TILES_PER_ROW * ATLAS_TILE_V };
 }
 
 typedef uint8_t block_type;

@@ -75,9 +75,9 @@ extern void ui_text(float x, float y, float scale, const char *s, vec4s rgba) {
         int c = *s >= 'a' && *s <= 'z' ? *s - 'a' + 'A' : *s;
         if (c <= ' ' || c > '_') continue; // a space, or not in the font
         int cell = c - ' ';
-        vec2s uv = { (float)(cell % FONT_CELLS_PER_ROW * FONT_CELL) / ATLAS_SIZE,
-                     (float)(FONT_TOP + cell / FONT_CELLS_PER_ROW * FONT_CELL) / ATLAS_SIZE };
-        vec2s uv_end = { uv.x + (float)FONT_CELL / ATLAS_SIZE, uv.y + (float)FONT_CELL / ATLAS_SIZE };
+        vec2s uv = { (float)(cell % FONT_CELLS_PER_ROW * FONT_CELL) / ATLAS_W,
+                     (float)(FONT_TOP + cell / FONT_CELLS_PER_ROW * FONT_CELL) / ATLAS_H };
+        vec2s uv_end = { uv.x + (float)FONT_CELL / ATLAS_W, uv.y + (float)FONT_CELL / ATLAS_H };
         quad(x, y, size, size, uv, uv_end, rgba);
     }
 }

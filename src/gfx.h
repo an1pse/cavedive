@@ -7,12 +7,12 @@
 extern GLuint atlas_load(void);
 
 // Centre of the atlas's opaque white texel, for drawing untextured shapes.
-#define ATLAS_WHITE_UV ((vec2s){ 127.5f / ATLAS_SIZE, 63.5f / ATLAS_SIZE })
+#define ATLAS_WHITE_UV ((vec2s){ 127.5f / ATLAS_W, 63.5f / ATLAS_H })
 
 // Parts of the atlas for ui_sprite, as (u0, v0, u1, v1).
 static inline vec4s atlas_tile_uv(int tile) {
     vec2s uv = atlas_tile_origin(tile);
-    return (vec4s){ uv.x, uv.y, uv.x + ATLAS_TILE_SIZE, uv.y + ATLAS_TILE_SIZE };
+    return (vec4s){ uv.x, uv.y, uv.x + ATLAS_TILE_U, uv.y + ATLAS_TILE_V };
 }
 
 #define HELD_SPRITE_SIZE 32 // atlas pixels
@@ -22,8 +22,9 @@ static inline vec4s atlas_tile_uv(int tile) {
 // sits on its own among the tiles, at (64, 32).
 static inline vec4s atlas_held_uv(int index) {
     const int x = index == 4 ? 64 : index * HELD_SPRITE_SIZE, y = index == 4 ? 32 : HELD_SPRITE_TOP;
-    const float size = (float)HELD_SPRITE_SIZE / ATLAS_SIZE, u = (float)x / ATLAS_SIZE, v = (float)y / ATLAS_SIZE;
-    return (vec4s){ u, v, u + size, v + size };
+    const float w = (float)HELD_SPRITE_SIZE / ATLAS_W, h = (float)HELD_SPRITE_SIZE / ATLAS_H;
+    const float u = (float)x / ATLAS_W, v = (float)y / ATLAS_H;
+    return (vec4s){ u, v, u + w, v + h };
 }
 
 extern void chunk_upload(vx_chunk *chunk); // sends chunk->mesh to the GPU and releases it

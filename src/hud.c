@@ -65,10 +65,10 @@ static const vec4s MARK_MACHINE_TOP     = { 93 / 255.0f, 255 / 255.0f, 154 / 255
 
 // The part of a block's tile that starts at this texel, w by h font pixels large.
 static vec4s icon_uv(block_type b, int tile_x, int tile_y, int w, int h) {
-    const float texel = 1.0f / ATLAS_SIZE;
+    const float texel_u = 1.0f / ATLAS_W, texel_v = 1.0f / ATLAS_H;
     vec4s tile = atlas_tile_uv(b - 1);
-    float u = tile.x + (tile_x + ICON_NUDGE) * texel, v = tile.y + (tile_y + ICON_NUDGE) * texel;
-    return (vec4s){ u, v, u + w * ICON_TEXELS * texel, v + h * ICON_TEXELS * texel };
+    float u = tile.x + (tile_x + ICON_NUDGE) * texel_u, v = tile.y + (tile_y + ICON_NUDGE) * texel_v;
+    return (vec4s){ u, v, u + w * ICON_TEXELS * texel_u, v + h * ICON_TEXELS * texel_v };
 }
 
 // Rounds up, so anything above zero shows a cell, but ignores float error just above a whole number.

@@ -5,7 +5,8 @@
 
 // Keeps interpolated UVs off the tile's edge, where rounding could pick a texel of the next tile.
 #define TEXEL_INSET (1.0f / 32)
-#define UV_INSET (TEXEL_INSET / ATLAS_SIZE)
+#define UV_INSET_U (TEXEL_INSET / ATLAS_W)
+#define UV_INSET_V (TEXEL_INSET / ATLAS_H)
 
 // Where a ladder's tile has its first rail, across the rails, and a place between two rungs, along them. In texels.
 #define RAIL_TEXEL 2
@@ -74,8 +75,8 @@ static void make_face(block_type b, int face, face_vertices out) {
     lo[axis_of(n)] += art.inset;
     hi[axis_of(n)] -= art.inset;
     const vec2s tile = atlas_tile_origin(art.tile);
-    const float u0 = tile.x + (float)art.lo[0] / ATLAS_SIZE + UV_INSET, u1 = tile.x + (float)art.hi[0] / ATLAS_SIZE - UV_INSET;
-    const float v0 = tile.y + (float)art.lo[1] / ATLAS_SIZE + UV_INSET, v1 = tile.y + (float)art.hi[1] / ATLAS_SIZE - UV_INSET;
+    const float u0 = tile.x + (float)art.lo[0] / ATLAS_W + UV_INSET_U, u1 = tile.x + (float)art.hi[0] / ATLAS_W - UV_INSET_U;
+    const float v0 = tile.y + (float)art.lo[1] / ATLAS_H + UV_INSET_V, v1 = tile.y + (float)art.hi[1] / ATLAS_H - UV_INSET_V;
 
     for (int i = 0; i < 6; ++i) {
         int s = face_corners[i][0], t = face_corners[i][1];

@@ -19,8 +19,8 @@ extern GLuint atlas_load(void) {
         fprintf(stderr, "Couldn't load the texture atlas %s: %s\n", path, stbi_failure_reason());
         exit(EXIT_FAILURE);
     }
-    if (w != ATLAS_SIZE || h != ATLAS_SIZE) {
-        fprintf(stderr, "The texture atlas %s is %dx%d, expected %dx%d\n", path, w, h, ATLAS_SIZE, ATLAS_SIZE);
+    if (w != ATLAS_W || h != ATLAS_H) {
+        fprintf(stderr, "The texture atlas %s is %dx%d, expected %dx%d\n", path, w, h, ATLAS_W, ATLAS_H);
         exit(EXIT_FAILURE);
     }
 
