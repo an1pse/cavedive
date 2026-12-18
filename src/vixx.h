@@ -39,6 +39,7 @@ enum {
     AGATE_STONE, AGATE_HARD,
     // A wall ladder is named for the side its wall is on: LADDER_PX hugs a wall at +x.
     LADDER_PX, LADDER_NX, LADDER_PZ, LADDER_NZ, BRIDGE_X, BRIDGE_Z,
+    BEACON, // tile 19; the coloured beacon tiles are 22 + colour
     BLOCK_COUNT
 };
 
@@ -47,7 +48,7 @@ static inline bool block_is_bridge(block_type b) { return b == BRIDGE_X || b == 
 static inline bool block_is_ladder(block_type b) { return block_is_wall_ladder(b) || block_is_bridge(b); }
 
 static inline bool block_solid(block_type b) {
-    return b != AIR && b != LAMP && b != CACHE && !block_is_ladder(b);
+    return b != AIR && b != LAMP && b != CACHE && b != BEACON && !block_is_ladder(b);
 }
 
 static inline bool block_is_agate(block_type b) {
@@ -83,6 +84,7 @@ static inline void block_box(block_type b, float lo[3], float hi[3]) {
     const float half = b == LAMP ? 0.15f : b == CACHE ? 0.25f : 0.5f;
     for (int a = 0; a < 3; ++a) { lo[a] = -half; hi[a] = half; }
     switch (b) {
+    case BEACON: lo[0] = lo[2] = -0.15f; hi[0] = hi[2] = 0.15f; lo[1] = -0.5f; hi[1] = 0.0f; break; // standing on the floor
     case LADDER_PX: lo[0] = panel; break;
     case LADDER_NX: hi[0] = -panel; break;
     case LADDER_PZ: lo[2] = panel; break;
@@ -187,7 +189,7 @@ static inline void cell_from_index(uint32_t index, int cell[3]) {
 #define TOOL_TIERS 3
 #define PACK_TIERS 4
 
-typedef enum { HELD_TOOL, HELD_LAMP, HELD_LADDER } held_item;
+typedef enum { HELD_TOOL, HELD_LAMP, HELD_LADDER, HELD_BEACON } held_item;
 
 typedef struct {
     int credits, stake; // stake: percent of the machine owned, 0..100
@@ -195,13 +197,14 @@ typedef struct {
     bool has_lantern; // worn, and lit while there is fuel
     int pack_tier;
     int lamps; // placeable lamps in stock, the one in hand included
-    held_item held; // HELD_LAMP only while lamps > 0, HELD_LADDER only while ladders > 0
+    held_item held; // HELD_LAMP only while lamps > 0, HELD_LADDER only while ladders > 0, HELD_BEACON only while beacons > 0
     int carried;
     float fuel; // seconds of lantern left
     float dark; // 1 full .. 0 lost
     bool machine_owned;
     float game_time;
     int ladders; // placeable ladders in stock, the one in hand included
+    int beacons; // placeable beacons in stock, the one in hand included
 } game_state;
 
 typedef struct {
@@ -254,6 +257,20 @@ typedef struct {
     size_t capacity;
 } ladder_list;
 
+#define BEACON_MAX 6
+#define BEACON_COST 50
+// Colour index i is drawn with atlas tile 22 + i.
+static const uint8_t BEACON_RGB[BEACON_MAX][3] = {
+    { 230, 80, 200 }, { 80, 220, 230 }, { 240, 220, 70 }, { 150, 110, 255 }, { 240, 240, 240 }, { 255, 120, 90 } };
+
+typedef struct { int pos[3]; int colour; } placed_beacon;
+
+typedef struct {
+    placed_beacon *items;
+    size_t count;
+    size_t capacity;
+} beacon_list;
+
 #define MENU_COLS 48      // a line's characters, terminator included
 #define MENU_MAX_LINES 16 // at least as many as any screen has
 
@@ -267,7 +284,7 @@ typedef struct {
     bool spared;     // the machine gave a free lamp as its screen opened
 } menu_state;
 
-typedef enum { ECON_TOOL, ECON_LANTERN, ECON_PACK, ECON_LAMP, ECON_LADDER, ECON_STAKE } econ_kind;
+typedef enum { ECON_TOOL, ECON_LANTERN, ECON_PACK, ECON_LAMP, ECON_LADDER, ECON_BEACON, ECON_STAKE } econ_kind;
 
 extern vx_world wrld;
 extern world_edit_list world_edits; // every player edit since world_generate, in order
@@ -275,6 +292,7 @@ extern player_state player;
 extern game_state game;
 extern mineral_cache_list caches; // one entry per CACHE block
 extern ladder_list placed_ladders; // every ladder cell is in exactly one
+extern beacon_list placed_beacons; // one entry per BEACON cell
 extern menu_state menu; // while one is open, the world takes no input
 
 extern void world_generate(uint32_t seed);
@@ -319,6 +337,7 @@ extern bool econ_buy_lantern(game_state *g); // it comes full
 extern bool econ_buy_pack(game_state *g);
 extern bool econ_buy_lamp(game_state *g);
 extern bool econ_buy_ladder(game_state *g);
+extern bool econ_buy_beacon(game_state *g);
 extern int econ_next_cost(econ_kind kind, const game_state *g); // -1 when maxed
 extern bool game_valid(const game_state *g); // a state that play can reach; loading accepts no other
 extern int game_capacity(const game_state *g);
@@ -341,6 +360,7 @@ extern int dig_required_tier(int x, int y, int z);
 // The functions below change blocks and light. The caller re-meshes the chunks around the change.
 extern dig_result dig_step(dig_state *d, game_state *g, const voxel_hit *hit, bool held, float dt);
 extern crosshair_kind dig_crosshair(const game_state *g, const voxel_hit *hit, bool held); // ask before dig_step, which may remove the block
+extern bool place_target(const voxel_hit *hit, int out[3]); // the cell place_block would fill; false if it would fill none
 extern bool place_block(const voxel_hit *hit, block_type b); // only into air inside the world, clear of the player
 extern bool place_lamp(game_state *g, const voxel_hit *hit); // the last one leaves the tool in hand
 extern bool spawn_floor_mend(int out[3]); // puts rock back under the spawn point if there is only air, and returns where
@@ -356,7 +376,14 @@ extern void ladder_cell(const ladder_record *r, int i, int out[3]);
 extern const ladder_record *ladder_at(int x, int y, int z); // NULL if none; placing and taking make it invalid
 // Every chunk to mesh again once this ladder is placed or taken, each listed once.
 extern size_t ladder_affected_chunks(const ladder_record *r, vx_chunk *out[LADDER_MAX_CHUNKS]);
-extern bool ladders_consistent(void); // records and ladder cells match; scans the whole world
+extern bool ladders_consistent(void);
+
+// Beacons, like ladders, change blocks and light and the caller re-meshes. Each cell has exactly one entry in placed_beacons.
+extern int beacon_colour_at(int x, int y, int z); // -1 if no entry
+extern bool beacon_can_place(const game_state *g, const voxel_hit *hit); // stock, fewer than BEACON_MAX placed, and a free cell
+extern bool beacon_place(game_state *g, const voxel_hit *hit); // takes the lowest free colour; the last one leaves the tool in hand
+extern bool beacon_take(game_state *g, int x, int y, int z); // removes the cell and its entry, and puts the beacon back in stock
+extern bool beacons_consistent(void); // entries and BEACON cells match, colours distinct; scans the whole world // records and ladder cells match; scans the whole world
 
 // Replaces the file at `path` in one step. On failure it is left as it was, and the reason goes to stderr.
 extern bool save_write(const char *path, vec3s feet, float yaw, float pitch);

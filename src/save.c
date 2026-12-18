@@ -21,7 +21,7 @@
 #define CACHE_BYTES 16
 #define LADDER_BYTES 14
 
-_Static_assert(sizeof(game_state) == 52, "game_state changed: save and load the new field, and raise VERSION and FIXED_BYTES");
+_Static_assert(sizeof(game_state) == 56, "game_state changed: save and load the new field, and raise VERSION and FIXED_BYTES");
 
 // Bytes being written, in scratch memory. It has room for all of them from the start.
 typedef struct {
@@ -194,6 +194,7 @@ static bool take_game(reader *r, uint32_t version, game_state *g) {
     g->machine_owned = owned;
     g->game_time = take_f32(r);
     g->ladders   = version >= 3 ? take_i32(r) : 0;
+    g->beacons   = 0; // not saved yet
     return lantern <= 1 && owned <= 1 && game_valid(g);
 }
 
@@ -340,6 +341,7 @@ static void apply(const save_data *s) {
         mineral_cache m = { .pos = { get_i32(c), get_i32(c + 4), get_i32(c + 8) }, .units = get_i32(c + 12) };
         nob_da_append(&caches, m);
     }
+    placed_beacons.count = 0; // saving `beacons` and the list comes with a later version bump; a loaded world has no beacon cells
     placed_ladders.count = 0;
     for (uint32_t i = 0; i < s->n_ladders; ++i) {
         const ladder_record r = get_ladder(s->ladders + (size_t)i * LADDER_BYTES);

@@ -151,6 +151,20 @@ static void test_valid(void) {
     g.fuel = NAN; CHECK(!game_valid(&g));
 }
 
+static void test_beacons(void) {
+    game_state g; game_new(&g);
+    CHECK_INT(g.beacons, 0); CHECK(!game_select(&g, HELD_BEACON));
+    g.credits = 49; CHECK(!econ_buy_beacon(&g)); g.credits = 100; CHECK(econ_buy_beacon(&g)); CHECK(econ_buy_beacon(&g));
+    CHECK_INT(g.beacons, 2); CHECK_INT(g.credits, 0); CHECK_INT(econ_next_cost(ECON_BEACON, &g), 50);
+    g.ladders = 1; game_select(&g, HELD_TOOL);
+    game_toggle_held(&g); CHECK(g.held == HELD_LAMP); game_toggle_held(&g); CHECK(g.held == HELD_LADDER);
+    game_toggle_held(&g); CHECK(g.held == HELD_BEACON); game_toggle_held(&g); CHECK(g.held == HELD_TOOL);
+    g.lamps = 0; g.ladders = 0; game_toggle_held(&g); CHECK(g.held == HELD_BEACON);
+    CHECK_INT(game_light_level(&g), 0);
+    game_state bad = g; bad.beacons = 0; CHECK(!game_valid(&bad));
+    g.credits = 100; game_apply_loss(&g); CHECK_INT(g.beacons, 2);
+}
+
 int main(void) {
     game_state g;
     game_new(&g);
@@ -205,6 +219,7 @@ int main(void) {
 
     test_start_and_holding();
     test_ladders();
+    test_beacons();
     test_lantern();
     test_survival();
     test_lifeline();

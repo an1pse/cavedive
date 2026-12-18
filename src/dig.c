@@ -3,7 +3,7 @@
 
 // Hardness is the seconds a block takes at tool speed 1.
 static const float ROCK_HARDNESS[3] = { 1.0f, 2.0f, 3.5f }; // by rock tier, agate included
-#define OBJECT_HARDNESS 0.2f // lamps, caches and ladders
+#define OBJECT_HARDNESS 0.2f // lamps, caches, ladders and beacons
 #define UNDIGGABLE      -1.0f
 
 #define CACHE_DROP_RADIUS 2 // a dropped cache lands in the 5x5x5 box around the spot
@@ -24,13 +24,13 @@ extern float dig_hardness(int x, int y, int z) {
     block_type b = world_get_block(x, y, z);
     int tier = block_rock_tier(b);
     if (tier >= 0) return ROCK_HARDNESS[tier];
-    return b == LAMP || b == CACHE || block_is_ladder(b) ? OBJECT_HARDNESS : UNDIGGABLE;
+    return b == LAMP || b == CACHE || b == BEACON || block_is_ladder(b) ? OBJECT_HARDNESS : UNDIGGABLE;
 }
 
 static bool can_dig(const game_state *g, int x, int y, int z) {
     if (dig_hardness(x, y, z) < 0 || g->tool_tier < dig_required_tier(x, y, z)) return false;
     block_type b = world_get_block(x, y, z);
-    if (g->held != HELD_TOOL && b != LAMP && !block_is_ladder(b)) return false; // a lamp or ladder in hand only picks those up
+    if (g->held != HELD_TOOL && b != LAMP && b != BEACON && !block_is_ladder(b)) return false; // an item in hand only picks those up
     return (!block_is_agate(b) && b != CACHE) || g->carried < game_capacity(g);
 }
 
@@ -38,6 +38,7 @@ static bool can_dig(const game_state *g, int x, int y, int z) {
 static bool collect(game_state *g, int x, int y, int z) {
     block_type b = world_get_block(x, y, z);
     if (block_is_ladder(b)) return ladder_take(g, x, y, z);
+    if (b == BEACON) return beacon_take(g, x, y, z);
     switch (b) {
     case CACHE:
         g->carried += cache_take(x, y, z, game_capacity(g) - g->carried);
@@ -74,7 +75,7 @@ extern crosshair_kind dig_crosshair(const game_state *g, const voxel_hit *hit, b
     return g->held == HELD_TOOL ? CROSSHAIR_BLOCKED : CROSSHAIR_IDLE; // red means the tool in hand fails
 }
 
-extern bool place_block(const voxel_hit *hit, block_type b) {
+extern bool place_target(const voxel_hit *hit, int out[3]) {
     const int *n = hit->normal;
     if (!hit->hit || (!n[0] && !n[1] && !n[2])) return false;
     // On a ladder, the look meets it from inside its cell, and the cell in front of that face is behind the player.
@@ -82,7 +83,14 @@ extern bool place_block(const voxel_hit *hit, block_type b) {
     if (block_is_ladder(world_get_block(at[0], at[1], at[2])) && player_overlaps_block(at[0], at[1], at[2])) return false;
     int x = at[0] + n[0], y = at[1] + n[1], z = at[2] + n[2];
     if (!world_free_at(x, y, z) || player_overlaps_block(x, y, z)) return false;
-    change_block(x, y, z, b);
+    out[0] = x; out[1] = y; out[2] = z;
+    return true;
+}
+
+extern bool place_block(const voxel_hit *hit, block_type b) {
+    int cell[3];
+    if (!place_target(hit, cell)) return false;
+    change_block(cell[0], cell[1], cell[2], b);
     return true;
 }
 

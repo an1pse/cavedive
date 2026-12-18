@@ -298,13 +298,13 @@ static void test_crosshair(void) {
     }
 }
 
-// A lamp or a ladder in hand digs only placed lamps and ladders, whatever the tool, and the crosshair never turns red.
+// A lamp, ladder or beacon in hand digs only placed lamps, ladders and beacons, whatever the tool, and the crosshair never turns red.
 static void test_object_in_hand(void) {
     const voxel_hit h = hit_at(60, 60, 10, 0, 1, 0);
-    for (held_item held = HELD_LAMP; held <= HELD_LADDER; ++held) for (int tool = 0; tool < TOOL_TIERS; ++tool)
+    for (held_item held = HELD_LAMP; held <= HELD_BEACON; ++held) for (int tool = 0; tool < TOOL_TIERS; ++tool)
         for (block_type b = SOFT; b < BLOCK_COUNT; ++b) {
-            game_state g; game_new(&g); g.tool_tier = tool; g.ladders = 1; game_select(&g, held);
-            const bool object = b == LAMP || block_is_ladder(b);
+            game_state g; game_new(&g); g.tool_tier = tool; g.ladders = 1; g.beacons = 1; game_select(&g, held);
+            const bool object = b == LAMP || b == BEACON || block_is_ladder(b);
             world_set_block(60, 60, 10, b);
             check_crosshair(g, h, object ? CROSSHAIR_DIGGING : CROSSHAIR_IDLE);
             if (object) continue;

@@ -60,9 +60,10 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - A player's edit is `world_set_block`, then `light_block_changed`, then `chunk_rebuild_around`. Generation and save loading use `world_write_block`, which isn't logged as an edit.
 - After you replace the world, call `light_rebuild_all`, then `upload_world`.
 - A `CACHE` block and its entry in `caches` exist together, as do ladder cells and their record in `placed_ladders`. Change them only through `cache_drop` and `cache_take`, or `ladder_place` and `ladder_take`. `world_generate` clears neither list.
+- A `BEACON` block and its entry in `placed_beacons` (position and colour 0..5) exist together, at most 6. Change them only through `beacon_place` and `beacon_take`. A beacon is non-solid, lights nothing, and stands on the floor as a 0.3 wide, 0.5 tall box. `world_generate` doesn't clear the list, and the save format doesn't hold it yet.
 - A ladder spans up to 8 cells. Copy its record before `dig_step`, which makes the pointer invalid, and re-mesh what `ladder_affected_chunks` returns.
-- "Solid" has three meanings. `block_solid` is for meshing and light. `world_blocks_player` adds bridges. `world_raycast` also hits lamps, caches and ladders, where they are drawn.
-- Change `game.held` through `game_select` or `game_toggle_held`, because a lamp or ladder can be in hand only while one is in stock.
+- "Solid" has three meanings. `block_solid` is for meshing and light. `world_blocks_player` adds bridges. `world_raycast` also hits lamps, caches, ladders and beacons, where they are drawn.
+- Change `game.held` through `game_select` or `game_toggle_held`, because a lamp, ladder or beacon can be in hand only while one is in stock.
 - Probes and captures rely on the coordinates of the machine room and the spawn point (`gen.c`).
 
 ## Rendering
@@ -86,6 +87,6 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 | y 64 to 95 | The font, ASCII 32 to 95, in 8×8 cells, 16 per row |
 | y 96 to 127 | 32×32 sprites in hand: shovel, drill, better drill, lamp |
 
-- Alpha 255 is lit, 200 is emissive, and 0 is cut out. Among the tiles only ladders may have cut-outs. In a solid block the player would see through the rock.
+- Alpha 255 is lit, 200 is emissive, and 0 is cut out. Among the tiles only ladders may have cut-outs. Beacons use tile 19, and tiles 22 to 27 (`22 + colour`) for their six colours. In a solid block the player would see through the rock.
 - The tiles share one random stream. Give new art a generator of its own, or every later tile changes.
 - A held sprite may be cut off only at its bottom edge, which sits on the screen's bottom edge. So `held_pose.dy` is never negative.

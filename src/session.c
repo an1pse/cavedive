@@ -77,6 +77,7 @@ static void new_game(void) {
     world_generate(WORLD_SEED);
     caches.count = 0;
     placed_ladders.count = 0;
+    placed_beacons.count = 0;
     game_new(&game);
     light_rebuild_all();
     respawn();

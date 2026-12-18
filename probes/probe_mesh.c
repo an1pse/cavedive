@@ -65,6 +65,7 @@ static void check_face(const float *face, block_type b, float half) {
 static void check_cubes(void) {
     for (int b = SOFT; b < BLOCK_COUNT; ++b) {
         if (block_is_ladder(b)) continue; // not cubes: check_ladders
+        if (b == BEACON) continue; // a box on the floor, not a cube; Task 3 adds its own mesh test
         float half = b == LAMP ? 0.15f : b == CACHE ? 0.25f : 0.5f;
         world_fill(AIR);
         world_set_block(5, 5, 5, b);
