@@ -26,8 +26,8 @@ The game is developed and tested on an Apple M2. Other platforms are untested.
 | Mouse | Look around |
 | Space | Jump, or jump off a ladder |
 | Hold left click | Dig the block under the crosshair |
-| Right click | Place the lamp or ladder in your hand |
-| 1, 2, 3 | Take the tool, a lamp, or a ladder in hand |
+| Right click | Place the lamp, ladder or beacon in your hand |
+| 1, 2, 3, 4 | Take the tool, a lamp, a ladder, or a beacon in hand |
 | Mouse wheel | Switch to the next item |
 | E | Use the machine |
 | Escape | Pause, or close a screen |

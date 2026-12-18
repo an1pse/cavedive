@@ -9,7 +9,7 @@
 #define CELL_W 5
 #define CELL_H 7 // as tall as a glyph
 #define CELL_STEP (CELL_W + 1)
-#define COUNT_GAP 3 // between the fuel bar, the carried count, the lamps and the ladders
+#define COUNT_GAP 3 // between the fuel bar, the carried count, the lamps, the ladders and the beacons
 #define ICON_W 4 // the lamp icon, as tall as a glyph
 #define ICON_H CELL_H
 #define ICON_GAP 1 // between an icon and its count
@@ -20,6 +20,9 @@
 #define ICON_TILE_Y 1
 #define LADDER_ICON_TILE_X 2 // the ladder icon is its tile's two rails and the top three rungs
 #define LADDER_ICON_TILE_Y 0
+#define BEACON_ICON_W 4 // the beacon icon is the middle of tile 19, post and gem, as tall as a glyph
+#define BEACON_ICON_TILE_X 4
+#define BEACON_ICON_TILE_Y 1
 #define ICON_TEXELS 2 // per font pixel
 #define ICON_NUDGE (1 / 16.0f) // keeps pixel centres off the borders between texels at odd scales
 #define CROSSHAIR_SIZE 9
@@ -224,6 +227,14 @@ extern void hud_draw(const game_state *g, crosshair_state crosshair, int px_w, i
                   icon_uv(LADDER_PX, LADDER_ICON_TILE_X, LADDER_ICON_TILE_Y, size, size), ICON_TINT);
         x += (size + ICON_GAP) * s;
         snprintf(count, sizeof count, "%d", g->ladders);
+        ui_text(x, y, s, count, COUNT_COLOR);
+    }
+    if (g->beacons > 0) {
+        x += (int)ui_text_width(count, s) + COUNT_GAP * s;
+        ui_sprite(x, y, BEACON_ICON_W * s, ICON_H * s,
+                  icon_uv(BEACON, BEACON_ICON_TILE_X, BEACON_ICON_TILE_Y, BEACON_ICON_W, ICON_H), ICON_TINT);
+        x += (BEACON_ICON_W + ICON_GAP) * s;
+        snprintf(count, sizeof count, "%d", g->beacons);
         ui_text(x, y, s, count, COUNT_COLOR);
     }
 

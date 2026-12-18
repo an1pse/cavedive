@@ -31,6 +31,9 @@ static void check_sprites(void) {
     g.ladders = 1;
     game_select(&g, HELD_LADDER);
     CHECK_INT(held_sprite(&g), 4);
+    g.beacons = 1;
+    game_select(&g, HELD_BEACON);
+    CHECK_INT(held_sprite(&g), 5);
 }
 
 static void check_rest(void) {
@@ -280,6 +283,7 @@ int main(void) {
     check_drill();
     check_sway(HELD_LAMP);
     check_sway(HELD_LADDER);
+    check_sway(HELD_BEACON);
     check_repeatable();
     check_never_above_rest();
     PROBE_END();

@@ -54,6 +54,7 @@ extern void on_key_down(SDL_Scancode key) {
     case SDL_SCANCODE_1: hold(HELD_TOOL); break;
     case SDL_SCANCODE_2: hold(HELD_LAMP); break;
     case SDL_SCANCODE_3: hold(HELD_LADDER); break;
+    case SDL_SCANCODE_4: hold(HELD_BEACON); break;
     case SDL_SCANCODE_F: player_toggle_flying(); break;
     default: break;
     }

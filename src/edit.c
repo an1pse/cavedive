@@ -42,13 +42,14 @@ extern bool edit_aims_at_machine(void) {
     return hit.hit && block_is_machine(world_get_block(hit.block[0], hit.block[1], hit.block[2]));
 }
 
-// Holding the left button digs the block under the crosshair. With a ladder in hand, the crosshair says instead whether
-// a click would place it, and leaves the digging to be seen in the world.
+// Holding the left button digs the block under the crosshair. With a ladder or a beacon in hand, the crosshair says instead
+// whether a click would place it, and leaves the digging to be seen in the world.
 extern void edit_update(float dt) {
     if (menu.open != MENU_NONE) return;
     bool held = SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK;
     voxel_hit hit = aim();
     if (game.held == HELD_LADDER) crosshair = plan_ladder().form == LADDER_NONE ? CROSSHAIR_BLOCKED : CROSSHAIR_IDLE;
+    else if (game.held == HELD_BEACON) crosshair = beacon_can_place(&game, &hit) ? CROSSHAIR_IDLE : CROSSHAIR_BLOCKED;
     else crosshair = dig_crosshair(&game, &hit, held);
 
     // Digging one cell of a ladder removes all of it, and its record.
@@ -65,7 +66,8 @@ static void place_ladder_in_hand(void) {
     if (ladder_place(&game, &plan)) rebuild_ladder(ladder_at(plan.start[0], plan.start[1], plan.start[2]));
 }
 
-// Right click places what is in hand, a lamp against the face under the crosshair or a ladder, and does nothing with the tool.
+// Right click places what is in hand, a lamp against the face under the crosshair, a ladder or a beacon, and does nothing
+// with the tool.
 // With the debug switch, middle click places stone.
 extern void on_mouse_button(Uint8 button) {
     if (menu.open != MENU_NONE) return;
@@ -76,6 +78,7 @@ extern void on_mouse_button(Uint8 button) {
     voxel_hit hit = aim();
     bool placed = false;
     if (button == SDL_BUTTON_RIGHT && game.held == HELD_LAMP) placed = place_lamp(&game, &hit);
+    else if (button == SDL_BUTTON_RIGHT && game.held == HELD_BEACON) placed = beacon_place(&game, &hit);
     else if (button == SDL_BUTTON_MIDDLE && debug_enabled()) placed = place_block(&hit, STONE);
     if (placed) chunk_rebuild_around(hit.block[0] + hit.normal[0], hit.block[2] + hit.normal[2]);
 }

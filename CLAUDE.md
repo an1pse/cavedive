@@ -32,7 +32,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 ```
 
 - Captures are byte-deterministic. Before a refactoring, take a set with `captures.sh`, then compare after each step. The window must keep its size, so turn off a tiling window manager first.
-- The comment at the top of `src/capture.c` lists the variables that set the camera, the held item, the dark meter and the open menu.
+- The comment at the top of `src/capture.c` lists the variables that set the camera, the held item, the stocks, the dark meter and the open menu. `CAVEDIVE_BEACON_DEMO=1` places three beacons in the spawn room, and `tools/captures.sh` has them as `beacon_demo` and `beacon_in_hand`.
 - The spawn point is in claimed light, where the dark meter refills. To capture darkness, add `CAVEDIVE_CAMERA="256,46.12,259,-90,0"`, and keep `CAVEDIVE_DARK` well above 0, or the capture ends in a loss.
 - A capture with the eye inside rock is black.
 
@@ -42,7 +42,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - Any change of the save format, a new `game_state` field included, must raise `VERSION` in `save.c`, and `FIXED_BYTES` if the part before the edits changes. Decide what happens to older versions, and add a fixture written once by the new build.
 - **Never regenerate `probes/fixtures/*.bin`.** If their tests fail, players' saves are broken.
 - `game_valid` (`game.c`) must accept every state that play can reach. A state that it rejects can't be saved.
-- Append new block types at the end of the enum, because saves and atlas tiles use the numbers. The next one gets tile 19, and the one after that would land on the ladder sprite.
+- Append new block types at the end of the enum, because saves and atlas tiles use the numbers. `BEACON` took tile 19, so the next one would land on the ladder sprite.
 
 ## Structure
 
@@ -78,7 +78,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 
 ## Atlas
 
-`python3 tools/gen_atlas.py` draws `assets/atlas.png` and overwrites any repainting by hand. It is 128×128 RGBA, with v growing downward.
+`python3 tools/gen_atlas.py` draws `assets/atlas.png` and overwrites any repainting by hand. It is 128×192 RGBA, with v growing downward. In code, u divides by `ATLAS_W` and v by `ATLAS_H`, never one size for both.
 
 | Where | What |
 | --- | --- |
@@ -87,6 +87,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 | (127, 63) | The white pixel for untextured shapes, so tile 31 must stay unused |
 | y 64 to 95 | The font, ASCII 32 to 95, in 8×8 cells, 16 per row |
 | y 96 to 127 | 32×32 sprites in hand: shovel, drill, better drill, lamp |
+| y 128 to 191 | The 32×32 sprite of the beacon in hand at (0, 128). The rest is free |
 
 - Alpha 255 is lit, 200 is emissive, and 0 is cut out. Among the tiles only ladders may have cut-outs. Beacons use tile 19, and tiles 22 to 27 (`22 + colour`) for their six colours. In a solid block the player would see through the rock.
 - The tiles share one random stream. Give new art a generator of its own, or every later tile changes.

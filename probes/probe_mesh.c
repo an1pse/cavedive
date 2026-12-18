@@ -32,7 +32,7 @@ static block_type shown_on(block_type b, const float n[3]) {
 static void check_face(const float *face, block_type b, float half) {
     const float *n = face + 3;
     const int tile = shown_on(b, n) - 1;
-    const float u0 = (tile % 8) / 8.0f, v0 = (tile / 8) / 8.0f;
+    const float u0 = (tile % 8) * ATLAS_TILE_U, v0 = (tile / 8) * ATLAS_TILE_V;
     float umin = 1, umax = 0, vmin = 1, vmax = 0;
 
     CHECK_NEAR(dot(n, n), 1, 1e-6);
@@ -44,12 +44,12 @@ static void check_face(const float *face, block_type b, float half) {
         umin = fminf(umin, p[6]); umax = fmaxf(umax, p[6]);
         vmin = fminf(vmin, p[7]); vmax = fmaxf(vmax, p[7]);
         // v grows downward in the image, so the top of a side face has the smaller v.
-        if (n[1] == 0) CHECK((d[1] > 0) == (p[7] < v0 + 1 / 16.0f));
+        if (n[1] == 0) CHECK((d[1] > 0) == (p[7] < v0 + ATLAS_TILE_V / 2));
     }
     // Strictly inside the tile, so rounding can't reach a neighbour, yet less than 1/10 texel short of its edges.
-    const float slack = 0.1f / 128;
-    CHECK(umin > u0); CHECK(umin < u0 + slack); CHECK(umax < u0 + 0.125f); CHECK(umax > u0 + 0.125f - slack);
-    CHECK(vmin > v0); CHECK(vmin < v0 + slack); CHECK(vmax < v0 + 0.125f); CHECK(vmax > v0 + 0.125f - slack);
+    const float su = 0.1f / ATLAS_W, sv = 0.1f / ATLAS_H;
+    CHECK(umin > u0); CHECK(umin < u0 + su); CHECK(umax < u0 + ATLAS_TILE_U); CHECK(umax > u0 + ATLAS_TILE_U - su);
+    CHECK(vmin > v0); CHECK(vmin < v0 + sv); CHECK(vmax < v0 + ATLAS_TILE_V); CHECK(vmax > v0 + ATLAS_TILE_V - sv);
 
     for (int t = 0; t < 2; ++t) {
         const float *p0 = face + 3 * t * VERTEX_FLOATS, *p1 = p0 + VERTEX_FLOATS, *p2 = p1 + VERTEX_FLOATS;
@@ -65,7 +65,7 @@ static void check_face(const float *face, block_type b, float half) {
 static void check_cubes(void) {
     for (int b = SOFT; b < BLOCK_COUNT; ++b) {
         if (block_is_ladder(b)) continue; // not cubes: check_ladders
-        if (b == BEACON) continue; // a box on the floor, not a cube; Task 3 adds its own mesh test
+        if (b == BEACON) continue; // a box on the floor, not a cube: check_beacon
         float half = b == LAMP ? 0.15f : b == CACHE ? 0.25f : 0.5f;
         world_fill(AIR);
         world_set_block(5, 5, 5, b);
@@ -78,6 +78,35 @@ static void check_cubes(void) {
         }
         for (int a = 0; a < 3; ++a) CHECK(sum[a] == 0); // opposite faces pair up
     }
+}
+
+// A beacon is a 0.3 wide, 0.5 tall box on the floor of its cell, in the tile of its colour (22 + colour).
+static void check_beacon_mesh(int tile) {
+    vx_chunk *c = &wrld.chunks[0];
+    CHECK_INT(mesh_floats(c), 6 * FACE_FLOATS); // meshes again
+    const float u0 = (tile % 8) * ATLAS_TILE_U, v0 = (tile / 8) * ATLAS_TILE_V;
+    for (size_t i = 0; i < c->mesh.count; i += VERTEX_FLOATS) {
+        const float *p = c->mesh.items + i;
+        CHECK(p[0] >= 4.85f - 1e-5f && p[0] <= 5.15f + 1e-5f);
+        CHECK(p[2] >= 4.85f - 1e-5f && p[2] <= 5.15f + 1e-5f);
+        CHECK(p[1] >= 4.5f - 1e-5f && p[1] <= 5.0f + 1e-5f);
+        CHECK(p[6] >= u0 && p[6] <= u0 + ATLAS_TILE_U);
+        CHECK(p[7] >= v0 && p[7] <= v0 + ATLAS_TILE_V);
+    }
+}
+
+static void check_beacon(void) {
+    world_fill(AIR);
+    placed_beacons.count = 0;
+    placed_beacon entry = { .pos = { 5, 5, 5 }, .colour = 3 };
+    nob_da_append(&placed_beacons, entry);
+    world_set_block(5, 5, 5, BEACON);
+    check_beacon_mesh(22 + 3);
+
+    // No list entry, which a valid state never has: the first colour, not a crash.
+    placed_beacons.count = 0;
+    check_beacon_mesh(22);
+    world_fill(AIR);
 }
 
 // The axis a ladder's rails run along, and the one it is thin along.
@@ -100,12 +129,12 @@ static void check_ladder_face(const float *face, int i) {
     CHECK_NEAR(dot(n, n), 1, 1e-6);
 
     float lo[3] = { 9, 9, 9 }, hi[3] = { -9, -9, -9 }, tlo[2] = { 999, 999 }, thi[2] = { -1, -1 };
-    const int tile = (int)(face[7] * 8) * 8 + (int)(face[6] * 8);
+    const int tile = (int)(face[7] * ATLAS_H / ATLAS_TILE_TEXELS) * ATLAS_TILES_PER_ROW + (int)(face[6] * 8);
     CHECK(tile >= LADDER_PX - 1 && tile <= BRIDGE_Z - 1);
     for (int k = 0; k < 6; ++k) {
         const float *p = face + k * VERTEX_FLOATS;
         for (int a = 0; a < 3; ++a) { lo[a] = fminf(lo[a], p[a] - 5); hi[a] = fmaxf(hi[a], p[a] - 5); CHECK(p[3 + a] == n[a]); }
-        const float texel[2] = { p[6] * 128 - tile % 8 * 16, p[7] * 128 - tile / 8 * 16 };
+        const float texel[2] = { p[6] * ATLAS_W - tile % 8 * 16, p[7] * ATLAS_H - tile / 8 * 16 };
         for (int c = 0; c < 2; ++c) { tlo[c] = fminf(tlo[c], texel[c]); thi[c] = fmaxf(thi[c], texel[c]); }
     }
     for (int a = 0; a < 3; ++a) {
@@ -128,7 +157,7 @@ static void check_ladder_face(const float *face, int i) {
     const int rail = tile == BRIDGE_X - 1 ? 0 : 1, over = 1 - rail;
     for (int k = 1; k < 6; ++k) {
         const float *p = face, *q = face + k * VERTEX_FLOATS;
-        if (out != run && p[run] != q[run]) CHECK(fabsf(p[6 + rail] - q[6 + rail]) > 0.1f);
+        if (out != run && p[run] != q[run]) CHECK(fabsf(p[6 + rail] - q[6 + rail]) > 12.0f / (rail ? ATLAS_H : ATLAS_W)); // most of the tile along the rails
         if (out != run && p[run] == q[run]) CHECK(p[6 + rail] == q[6 + rail]);
     }
     // The wide faces show the whole tile, the edges beside the rails a rail, and the ends the two rails cut across.
@@ -290,6 +319,7 @@ int main(void) {
     CHECK_INT(VERTEX_FLOATS, 8);
     if (VERTEX_FLOATS != 8) PROBE_END(); // the checks below read the UV
     check_cubes();
+    check_beacon();
     check_ladders();
     check_bridge_borders();
     check_neighbours();

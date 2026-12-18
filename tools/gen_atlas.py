@@ -19,6 +19,9 @@ FONT_Y = 64
 SPRITE = 32
 SPRITE_Y = 96
 LADDER_SPRITE = 64, 32  # the bottom row is full, so this one takes the place of tiles 20, 21, 28 and 29
+BEACON_SPRITE = 0, 128  # the first of the rows below, with room for 3 more
+BEACON_TILE = 19  # white gem; the coloured ones are BEACON_COLOUR_TILE + colour
+BEACON_COLOUR_TILE = 22
 LIT = 255
 EMISSIVE = 200
 EDGE_SHADE = 0.8
@@ -246,6 +249,35 @@ HELD_LADDER = """
 .............BbbcooOO.......Bbbc
 """
 
+def beacon_sprite():
+    """A post with a white gem on top, in a fist whose sleeve leaves at the bottom. The light falls from the upper left."""
+    grid = [["."] * SPRITE for _ in range(SPRITE)]
+
+    def fill(x0, x1, y0, y1, key):
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                grid[y][x] = key
+
+    fill(9, 13, 13, 28, "M")  # the post, lit on its left and shaded on its right
+    fill(9, 9, 13, 28, "L")
+    fill(13, 13, 13, 28, "D")
+    fill(8, 14, 13, 14, "g")  # the collar under the gem
+    fill(8, 14, 14, 14, "K")
+    for y in range(-5, 6):  # the gem, a diamond
+        for x in range(-5, 6):
+            d = abs(x) + abs(y)
+            if d <= 5:
+                grid[7 + y][11 + x] = "G" if d >= 4 or x + y < 0 else "J" if d >= 2 or x + y == 0 else "H"
+    for y in range(21, 27):  # the fist
+        for x in range(7, 16):
+            grid[y][x] = "z" if x == 7 or y == 26 else "S" if y < 24 and x < 13 else "s"
+    for y in range(27, SPRITE):  # the arm, down and to the right
+        k = y - 27
+        for x in range(9 + k, min(SPRITE, 17 + 2 * k)):
+            grid[y][x] = "s" if y < 29 else "v" if x >= 15 + 2 * k else "e" if y == SPRITE - 1 or x < 11 + k else "C"
+    return "\n".join("".join(row) for row in grid)
+
+
 SPRITE_COLORS = {
     # steel, from light to dark
     "h": (190, 197, 206), "l": (154, 160, 168), "m": (122, 128, 136), "d": (85, 90, 97),
@@ -262,7 +294,10 @@ SPRITE_COLORS = {
     # sleeve
     "C": (92, 104, 74), "e": (70, 80, 57), "v": (48, 55, 40),
     # the lamp's iron collar, and the same flame as its tile
-    "g": (86, 80, 73), "K": (50, 46, 43), "F": (255, 215, 120, EMISSIVE), "f": (255, 135, 45, EMISSIVE),
+    "g": (86, 80, 73), "K": (50, 46, 43),
+    # the beacon's gem, in the white that tile 19 has
+    "G": (214, 218, 226, EMISSIVE), "J": (240, 242, 248, EMISSIVE), "H": (255, 255, 255, EMISSIVE),
+    "F": (255, 215, 120, EMISSIVE), "f": (255, 135, 45, EMISSIVE),
 }
 
 rng = random.Random(1337)
@@ -406,6 +441,7 @@ def machine_keys(x, y):
     return (224, 110, 60) if x > 12 and y < 6 else (235, 225, 200)
 
 
+BEACON_RGB = [(230, 80, 200), (80, 220, 230), (240, 220, 70), (150, 110, 255), (240, 240, 240), (255, 120, 90)]  # BEACON_RGB in vixx.h
 LADDER_RAIL = (217, 203, 168), (180, 166, 134)  # lit and shaded
 LADDER_RUNG = (196, 69, 44), (150, 48, 30)
 
@@ -422,6 +458,34 @@ def ladder(x, y):
 def ladder_along_x(x, y):
     return ladder(y, x)
 
+
+# Beacons have a generator of their own, so that no other tile changes with them.
+beacon_rng = random.Random(1341)
+BEACON_GEM_CENTRE = 7.5, 5.5
+BEACON_GEM_RADIUS = 3.5
+
+
+def beacon_post(gem):
+    """A dark post with a gem near its top. The tile wraps all four sides of a 0.3 by 0.5 box, so there are no cut-outs."""
+    def draw(x, y):
+        grain = beacon_rng.random()
+        dx, dy = abs(x - BEACON_GEM_CENTRE[0]), abs(y - BEACON_GEM_CENTRE[1])
+        d = dx + dy
+        if d <= BEACON_GEM_RADIUS + 0.5:
+            if d > BEACON_GEM_RADIUS - 0.5:
+                return tuple(c * 0.6 for c in gem) + (EMISSIVE,)  # the gem's rim
+            shine = 1.15 if x < BEACON_GEM_CENTRE[0] and y < BEACON_GEM_CENTRE[1] else 1
+            return tuple(min(255, c * shine) for c in gem) + (EMISSIVE,)
+        if d <= BEACON_GEM_RADIUS + 1.5:
+            return 20, 20, 26  # a dark setting round it
+        if y >= 11 and x % 5 == 2:
+            return 78, 80, 88  # a stripe down the foot of the post
+        k = 1 + (grain - 0.5) * 0.12
+        return 46 * k, 48 * k, 56 * k
+    return draw
+
+
+BEACON_TILES = [(BEACON_TILE, (255, 255, 255))] + [(BEACON_COLOUR_TILE + i, rgb) for i, rgb in enumerate(BEACON_RGB)]
 
 # (draw, has the darker edge), in block_type order from SOFT: the tile of block b is b - 1.
 TILES = [
@@ -448,6 +512,13 @@ def main():
                 k = EDGE_SHADE if edged and (x in (0, TILE - 1) or y in (0, TILE - 1)) else 1
                 put(left + x, top + y, r * k, g * k, b * k, *alpha)
 
+    for tile, gem in BEACON_TILES:
+        left, top = tile % TILES_PER_ROW * TILE, tile // TILES_PER_ROW * TILE
+        draw = beacon_post(gem)
+        for y in range(TILE):
+            for x in range(TILE):
+                put(left + x, top + y, *draw(x, y))
+
     for row, block in enumerate(FONT):
         for y, line in enumerate(block.split("\n")[1:-1]):
             glyphs = line.split()
@@ -468,6 +539,7 @@ def main():
     for i, art in enumerate(HELD):
         put_sprite(i * SPRITE, SPRITE_Y, art)
     put_sprite(*LADDER_SPRITE, HELD_LADDER)
+    put_sprite(*BEACON_SPRITE, beacon_sprite())
 
     put(*WHITE_TEXEL, 255, 255, 255)
 

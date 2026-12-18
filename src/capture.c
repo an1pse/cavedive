@@ -10,13 +10,16 @@
 //   CAVEDIVE_CAMERA="x,y,z,yaw,pitch"  override the spawn camera
 //   CAVEDIVE_DARK=<0..1>               with CAVEDIVE_SHOT: tool in hand, no lantern, and the dark meter at this value
 //   CAVEDIVE_LADDERS=<0..99>           with CAVEDIVE_SHOT: how many ladders are in stock
-//   CAVEDIVE_HELD=tool|lamp|ladder     with CAVEDIVE_SHOT: what is in hand; a ladder needs CAVEDIVE_LADDERS
+//   CAVEDIVE_BEACONS=<0..99>           with CAVEDIVE_SHOT: how many beacons are in stock
+//   CAVEDIVE_HELD=tool|lamp|ladder|beacon  with CAVEDIVE_SHOT: what is in hand; a ladder needs CAVEDIVE_LADDERS, a beacon
+//                                      CAVEDIVE_BEACONS
 //   CAVEDIVE_TOOL=0|1|2                with CAVEDIVE_SHOT: the tool's tier
 //   CAVEDIVE_LANTERN=1                 with CAVEDIVE_SHOT: wear the lantern, full
 //   CAVEDIVE_LADDER_DEMO=1             with CAVEDIVE_SHOT: a ladder of each form, beside the machine's room
+//   CAVEDIVE_BEACON_DEMO=1             with CAVEDIVE_SHOT: three beacons, colours 0 to 2, on the floor of the machine's room
 //   CAVEDIVE_MENU=machine|pause        with CAVEDIVE_SHOT: start with that screen open
 //   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone
-// CAVEDIVE_DARK applies first, then LADDERS, HELD, TOOL and LANTERN change what they name, so they combine.
+// CAVEDIVE_DARK applies first, then LADDERS and BEACONS, HELD, TOOL and LANTERN change what they name, so they combine.
 // Runs with CAVEDIVE_SHOT or CAVEDIVE_CAMERA never load or write a save.
 extern bool capture_active(void) {
     return getenv("CAVEDIVE_SHOT") != NULL;
@@ -78,11 +81,37 @@ static bool ladder_demo_build(void) {
     return true;
 }
 
+// The scene of CAVEDIVE_BEACON_DEMO: three beacons on the floor, north of the spawn point, so that a camera on the room's
+// south side sees them ahead. They come from a stock of their own, through the play's own beacon_place.
+// False if one doesn't fit.
+static bool beacon_demo_build(void) {
+    static const int floor_cells[][2] = { { 253, 255 }, { 259, 254 }, { 256, 254 } }; // x, z; the floor is layer 44
+    const int n = sizeof floor_cells / sizeof *floor_cells;
+    game_state builder = { .beacons = n };
+    for (int i = 0; i < n; ++i) {
+        const voxel_hit hit = { .hit = true, .block = { floor_cells[i][0], 44, floor_cells[i][1] }, .normal = { 0, 1, 0 } };
+        if (!beacon_place(&builder, &hit)) return false;
+    }
+    return true;
+}
+
+// Reads a whole number from 0 to 99 for a stock; reports and returns false for anything else.
+static bool stock_parse(const char *name, const char *text, int *out) {
+    const size_t digits = strspn(text, "0123456789");
+    if (digits < 1 || digits > 2 || text[digits]) {
+        fprintf(stderr, "%s must be a whole number from 0 to 99\n", name);
+        return false;
+    }
+    *out = atoi(text);
+    return true;
+}
+
 // Sets up the state that a capture asks for. A value that makes no sense is reported, and returns false.
 static bool capture_aids_apply(void) {
     const char *dark = getenv("CAVEDIVE_DARK"), *held = getenv("CAVEDIVE_HELD"), *tool = getenv("CAVEDIVE_TOOL");
     const char *lantern = getenv("CAVEDIVE_LANTERN"), *screen = getenv("CAVEDIVE_MENU");
     const char *ladders = getenv("CAVEDIVE_LADDERS"), *demo = getenv("CAVEDIVE_LADDER_DEMO");
+    const char *beacons = getenv("CAVEDIVE_BEACONS"), *beacon_demo = getenv("CAVEDIVE_BEACON_DEMO");
     if (dark) {
         char *end;
         float value = strtof(dark, &end);
@@ -95,14 +124,8 @@ static bool capture_aids_apply(void) {
         game.fuel = 0;
         game.dark = value;
     }
-    if (ladders) {
-        const size_t digits = strspn(ladders, "0123456789");
-        if (digits < 1 || digits > 2 || ladders[digits]) {
-            fprintf(stderr, "CAVEDIVE_LADDERS must be a whole number from 0 to 99\n");
-            return false;
-        }
-        game.ladders = atoi(ladders);
-    }
+    if (ladders && !stock_parse("CAVEDIVE_LADDERS", ladders, &game.ladders)) return false;
+    if (beacons && !stock_parse("CAVEDIVE_BEACONS", beacons, &game.beacons)) return false;
     if (held) {
         if (strcmp(held, "tool") == 0) game_select(&game, HELD_TOOL);
         else if (strcmp(held, "lamp") == 0) game_select(&game, HELD_LAMP); // a new game has one
@@ -111,8 +134,13 @@ static bool capture_aids_apply(void) {
                 fprintf(stderr, "CAVEDIVE_HELD=ladder needs CAVEDIVE_LADDERS of at least 1\n");
                 return false;
             }
+        } else if (strcmp(held, "beacon") == 0) {
+            if (!game_select(&game, HELD_BEACON)) {
+                fprintf(stderr, "CAVEDIVE_HELD=beacon needs CAVEDIVE_BEACONS of at least 1\n");
+                return false;
+            }
         } else {
-            fprintf(stderr, "CAVEDIVE_HELD must be tool, lamp or ladder\n");
+            fprintf(stderr, "CAVEDIVE_HELD must be tool, lamp, ladder or beacon\n");
             return false;
         }
     }
@@ -138,6 +166,16 @@ static bool capture_aids_apply(void) {
         }
         if (!ladder_demo_build()) {
             fprintf(stderr, "CAVEDIVE_LADDER_DEMO: a ladder doesn't fit its scene\n");
+            return false;
+        }
+    }
+    if (beacon_demo) {
+        if (strcmp(beacon_demo, "1") != 0) {
+            fprintf(stderr, "CAVEDIVE_BEACON_DEMO must be 1\n");
+            return false;
+        }
+        if (!beacon_demo_build()) {
+            fprintf(stderr, "CAVEDIVE_BEACON_DEMO: a beacon doesn't fit its scene\n");
             return false;
         }
     }

@@ -20,6 +20,8 @@ shot machine CAVEDIVE_MENU=machine
 shot pause CAVEDIVE_MENU=pause
 shot ladder_demo CAVEDIVE_LADDER_DEMO=1 CAVEDIVE_CAMERA="268,51.5,254.5,0,-28"
 shot ladder_in_hand CAVEDIVE_LADDERS=1 CAVEDIVE_HELD=ladder
+shot beacon_demo CAVEDIVE_BEACON_DEMO=1 CAVEDIVE_CAMERA="256,46.12,260,-90,-12"
+shot beacon_in_hand CAVEDIVE_BEACONS=1 CAVEDIVE_HELD=beacon
 [ -n "$original" ] || exit 0
 for f in "$original"/*.ppm; do cmp "$f" "$out/$(basename "$f")"; done
 echo "all captures identical"

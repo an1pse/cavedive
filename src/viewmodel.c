@@ -1,10 +1,11 @@
 #include <math.h>
 #include "vixx.h"
 
-// The sprites' order in the atlas: one for each tool tier, then the lamp and the ladder.
+// The sprites' order in the atlas: one for each tool tier, then the lamp, the ladder and the beacon.
 #define SPRITE_SHOVEL 0
 #define SPRITE_LAMP 3
 #define SPRITE_LADDER 4
+#define SPRITE_BEACON 5
 _Static_assert(SPRITE_LAMP == TOOL_TIERS, "every tool tier has a sprite");
 
 // Distances are in sprite pixels, times in seconds. Sprites are cut off at their lower edge, so nothing may lift
@@ -23,7 +24,12 @@ _Static_assert(SPRITE_LAMP == TOOL_TIERS, "every tool tier has a sprite");
 #define SWAY_SPEED 1.7f // radians per second
 
 extern int held_sprite(const game_state *g) {
-    return g->held == HELD_LAMP ? SPRITE_LAMP : g->held == HELD_LADDER ? SPRITE_LADDER : g->tool_tier;
+    switch (g->held) {
+    case HELD_LAMP: return SPRITE_LAMP;
+    case HELD_LADDER: return SPRITE_LADDER;
+    case HELD_BEACON: return SPRITE_BEACON;
+    default: return g->tool_tier;
+    }
 }
 
 // Returns how far the sprite is down. What is held when the old sprite is out of sight is what comes up.
@@ -59,7 +65,7 @@ extern held_pose held_step(held_anim *a, const game_state *g, float walked, bool
     p.dx -= SWING_LEFT * swing;
     p.dy += SWING_DOWN * swing;
 
-    if (a->shown == SPRITE_LAMP || a->shown == SPRITE_LADDER) p.dx += SWAY_SIZE * sinf(g->game_time * SWAY_SPEED);
+    if (a->shown == SPRITE_LAMP || a->shown == SPRITE_LADDER || a->shown == SPRITE_BEACON) p.dx += SWAY_SIZE * sinf(g->game_time * SWAY_SPEED);
     else if (a->shown != SPRITE_SHOVEL && digging)
         p.dx += fmodf(g->game_time, 2 * SHAKE_TIME) < SHAKE_TIME ? SHAKE_SIZE : -SHAKE_SIZE;
     return p;
