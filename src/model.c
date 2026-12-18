@@ -79,3 +79,34 @@ vec3s light_sample_point(vec3s p, vec3s n, bool use_box, vec3s box_lo, vec3s box
     if (t == INFINITY) return p;
     return (vec3s){ p.x + n.x * t, p.y + n.y * t, p.z + n.z * t };
 }
+
+// The held pass. The model is seen through its own projection with a fixed vertical field of view, turned to point away and to
+// the left as in the owner's sketches. Its place on the window is set after the projection, in NDC, so that it doesn't depend on
+// the window's shape: the receiver's back is a fixed distance, in half heights, in from the right edge, and the picture, scaled about
+// the lower right corner, never grows wider than at the reference aspect. Wide windows keep the model's height, narrow ones its width.
+#define HELD_FOV 60.0f // degrees, vertical
+#define HELD_NEAR 0.05f
+#define HELD_FAR 10.0f
+#define HELD_X 0.46f // blocks from the eye: right, down, and away along -z, as at the reference aspect
+#define HELD_Y -0.32f
+#define HELD_Z -1.0f
+#define HELD_YAW 49.0f // degrees about y, then about x: the model points down -z, so this turns its end to the left and up
+#define HELD_PITCH 12.0f
+#define HELD_REF_ASPECT (16.0f / 9)
+#define HELD_OFFSET_NDC 0.03f // a pose's dx or dy, in half screen heights per unit. The 40 units of a switch's drop take the
+                              // model's highest point, which can lie 2.5 blocks away, below the screen.
+
+mat4s held_mvp(float aspect, float dx, float dy) {
+    const mat4s projection = glms_perspective(to_radian(HELD_FOV), aspect, HELD_NEAR, HELD_FAR);
+    mat4s model = glms_translate(glms_mat4_identity(), (vec3s){ HELD_X, HELD_Y, HELD_Z });
+    model = glms_rotate(model, to_radian(HELD_PITCH), (vec3s){ 1, 0, 0 });
+    model = glms_rotate(model, to_radian(HELD_YAW), (vec3s){ 0, 1, 0 });
+    // The model's x is right at the reference aspect, which is where the shift is 0, and from there the shift keeps the back of the
+    // receiver the same distance in from the right edge. Translations act on clip coordinates, where they add t * w: a constant shift on the screen.
+    const mat4s move = glms_translate(glms_mat4_identity(), (vec3s){ 1 - HELD_REF_ASPECT / aspect + dx * HELD_OFFSET_NDC / aspect, -dy * HELD_OFFSET_NDC, 0 });
+    const float k = fminf(1.0f, aspect / HELD_REF_ASPECT);
+    mat4s corner = glms_translate(glms_mat4_identity(), (vec3s){ 1, -1, 0 });
+    corner = glms_scale(corner, (vec3s){ k, k, 1 });
+    corner = glms_translate(corner, (vec3s){ -1, 1, 0 });
+    return glms_mat4_mul(corner, glms_mat4_mul(move, glms_mat4_mul(projection, model)));
+}

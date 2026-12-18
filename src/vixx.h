@@ -153,6 +153,9 @@ extern int model_emit_bit(vx_mesh *mesh, model_id m, bool bit);
 
 // Where the shader samples light for a point p on a face with normal n. With use_box, a p inside the box (lo, hi) moves along n to
 // the box's face on that side; the shader's step past that face then lands in the cell outside. Otherwise p stays.
+// The matrix of the held pass for a window of this aspect, with a pose's dx and dy (units of HELD_OFFSET_NDC) applied.
+extern mat4s held_mvp(float aspect, float dx, float dy);
+
 extern vec3s light_sample_point(vec3s p, vec3s n, bool use_box, vec3s box_lo, vec3s box_hi);
 
 typedef struct {
@@ -267,7 +270,7 @@ typedef struct {
     float progress; // 0..1, while digging
 } crosshair_state;
 
-// Where the model of what is in hand is drawn, in units of HELD_OFFSET_NDC (model_gl.c) from its rest. dy is never
+// Where the model of what is in hand is drawn, in units of HELD_OFFSET_NDC (model.c) from its rest. dy is never
 // negative: down is positive. `sprite` is the model: 0 to 2 the drills by tier, 3 the lamp, 4 the ladder, 5 the beacon, so
 // MODEL_DRILL0 + sprite is its model_id. `spin` is how far the drill's bit has turned, in degrees from 0 to 360.
 typedef struct { float dx, dy; int sprite; float spin; } held_pose;

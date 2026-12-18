@@ -82,6 +82,31 @@ static void check_held(void) {
     CHECK_INT(bits[MODEL_HELD_LAMP] + bits[MODEL_HELD_LADDER] + bits[MODEL_HELD_BEACON], 0);
 }
 
+// Whatever the window's shape, every held model at rest lies right of the middle where it ends, never past the right edge, with
+// its highest point in the lower half, and a switch's drop takes all of it below the screen.
+static void check_held_placement(void) {
+    const float aspects[] = { 0.5f, 0.75f, 1.0f, 1.78f, 2.4f, 3.5f };
+    for (size_t i = 0; i < sizeof aspects / sizeof *aspects; ++i)
+        for (int m = MODEL_DRILL0; m < MODEL_COUNT; ++m) {
+            const model_def *d = &MODELS[m];
+            for (int drop = 0; drop < 2; ++drop) {
+                const mat4s mvp = held_mvp(aspects[i], 0, drop ? 41.5f : 0);
+                float right = -1e9f, left = 1e9f, top = -1e9f;
+                for (int c = 0; c < 8; ++c) {
+                    const vec4s v = glms_mat4_mulv(mvp, (vec4s){ c & 1 ? d->hi[0] : d->lo[0], c & 2 ? d->hi[1] : d->lo[1], c & 4 ? d->hi[2] : d->lo[2], 1 });
+                    CHECK(v.w > 0);
+                    right = fmaxf(right, v.x / v.w); left = fminf(left, v.x / v.w); top = fmaxf(top, v.y / v.w);
+                }
+                if (drop) CHECK(top < -1);
+                else {
+                    CHECK(right <= 1.0f + 1e-4f && right > 0.2f); // in from the right edge, but still on the right
+                    CHECK(top < 0.3f);                              // the lower half, give or take the bit
+                    CHECK(right - left <= 1.6f); // no wider than it is at 16:9
+                }
+            }
+        }
+}
+
 static void check_sample_point(void) {
     vec3s lo = { 254.5f, 44.5f, 249.5f }, hi = { 257.5f, 47.5f, 252.5f };
     vec3s q = light_sample_point((vec3s){ 256, 46, 251.9f }, (vec3s){ 0, 0, 1 }, true, lo, hi);
@@ -102,6 +127,7 @@ int main(void) {
     check_bounds();
     check_gems();
     check_held();
+    check_held_placement();
     check_sample_point();
     PROBE_END();
 }

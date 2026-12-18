@@ -2,8 +2,8 @@
 #include "probe.h"
 
 #define FRAME (1 / 60.0f)
-#define SWITCH_DROP 40.0f   // dy at which nothing of a sprite is left on the screen
-#define SWITCH_SPEED 400.0f // sprite pixels per second, down and up
+#define SWITCH_DROP 40.0f   // dy at which nothing of a model is left on the screen
+#define SWITCH_SPEED 400.0f // pose units per second, down and up
 
 static held_anim at_rest(const game_state *g) {
     return (held_anim){ .shown = held_sprite(g) };
