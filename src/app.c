@@ -4,7 +4,7 @@
 
 #define MAX_FRAME_TIME 0.1f // longest frame the game believes, so a hitch costs at most this much fuel and digging
 
-static held_anim in_hand; // the sprite of what the player holds
+static held_anim in_hand; // the model of what the player holds
 
 // Shows what is in hand at once. Only later changes are animated.
 extern void in_hand_reset(void) {
@@ -15,7 +15,7 @@ extern void in_hand_reset(void) {
 static void in_hand_draw(float walked, float dt, int px_w, int px_h) {
     ivec3s eye = block_containing(camera.position);
     held_pose pose = held_step(&in_hand, &game, walked, edit_crosshair().kind == CROSSHAIR_DIGGING, dt);
-    held_draw(pose, light_tint_at(eye.x, eye.y, eye.z, light_flicker(game.game_time)), px_w, px_h);
+    held_model_draw(pose, light_tint_at(eye.x, eye.y, eye.z, light_flicker(game.game_time)), px_w, px_h);
 }
 
 // player_update, and how many metres it moved the player over the ground.
@@ -38,7 +38,7 @@ extern int app_run(void) {
     shader_interface shader_interface = {0};
     voxel_shader_create(&shader_interface);
     shader_interface.atlas = atlas_load();
-    models_gl_init();
+    models_gl_init(shader_interface.atlas);
     ui_init(shader_interface.atlas);
     int px_w, px_h;
     window_pixel_size(&px_w, &px_h);

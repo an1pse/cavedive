@@ -11,9 +11,10 @@ shot() { # name, then the variables to set
 shot start
 shot away CAVEDIVE_CAMERA="$away"
 shot dark CAVEDIVE_CAMERA="$away" CAVEDIVE_DARK=0.5
-shot shovel CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0
-shot drill CAVEDIVE_HELD=tool CAVEDIVE_TOOL=1
-shot heavy_drill CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2
+shot drill CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0
+shot better_drill CAVEDIVE_HELD=tool CAVEDIVE_TOOL=1
+shot best_drill CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2
+shot wall_close CAVEDIVE_CAMERA="262.2,46.5,252,0,0" CAVEDIVE_LANTERN=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2 # face to a wall: the held model stays whole
 shot lamp CAVEDIVE_HELD=lamp
 shot lantern CAVEDIVE_CAMERA="$away" CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1
 shot machine CAVEDIVE_MENU=machine

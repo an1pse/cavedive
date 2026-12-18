@@ -70,7 +70,7 @@ static void test_rock(game_state *g) {
     CHECK(dig_step(&d, g, &other, true, 0.1f) == DIG_PROGRESS); CHECK_NEAR(d.progress, 0.1f, 1e-4);
     CHECK(dig_step(&d, g, &miss, true, 0.1f) == DIG_NONE); CHECK_NEAR(d.progress, 0, 0);
 
-    // Tier gate: the shovel can't dig stone; the drill takes 2.0 / 1.6 = 1.25 s.
+    // Tier gate: the starting drill can't dig stone; the better drill takes 2.0 / 1.6 = 1.25 s.
     h = hit_at(12, 30, 10, 0, 1, 0); d = (dig_state){0};
     for (int i = 0; i < 50; ++i) CHECK(dig_step(&d, g, &h, true, 0.1f) == DIG_NONE);
     CHECK_NEAR(d.progress, 0, 0);

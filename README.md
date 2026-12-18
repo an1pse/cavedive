@@ -40,7 +40,7 @@ In menus, W and S or the arrow keys move, and Enter or Space selects. The game a
 
 A ring around the crosshair fills as you dig. If you let go or look away, the dig starts over. A red crosshair means that you need a better tool, your pack is full, or the block can't be dug.
 
-The shovel digs only soft rock. The machine sells drills for harder rock. Agate needs the same tool as the rock around it, and its rim shows which rock that is.
+You start with a drill that digs only soft rock. The machine sells a better drill and a best drill for harder rock. Agate needs the same tool as the rock around it, and its rim shows which rock that is.
 
 Sell your agate at the machine. It also sells bigger packs, a lantern, lamps, ladders, beacons, and a stake in itself. Each percent of stake raises the price it pays. Own all of it and the machine is yours.
 

@@ -43,7 +43,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - **Never regenerate `probes/fixtures/*.bin`.** If their tests fail, players' saves are broken.
 - The save is version 4. Versions 2 and 3 still load, with no beacons, and refuse a beacon in hand or a `BEACON` cell, which they have no stock or entry for. The fixtures `version2.bin`, `version3.bin` and `version4.bin` are never rewritten.
 - `game_valid` (`game.c`) must accept every state that play can reach. A state that it rejects can't be saved.
-- Append new block types at the end of the enum, because saves and atlas tiles use the numbers. `BEACON` took tile 19, so the next one would land on the ladder sprite.
+- Append new block types at the end of the enum, because saves and atlas tiles use the numbers. `BEACON` took tile 19, so the next one would land on tile 20, where `HELD_REGIONS` in `gen_models.py` allows held art: move that region first.
 
 ## Structure
 
@@ -85,16 +85,17 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 | Where | What |
 | --- | --- |
 | y 0 to 63 | 16 px tiles, 8 per row. Block `b` has tile `b - 1`. |
-| (64, 32) | The 32×32 sprite of the ladder in hand, over tiles 20, 21, 28 and 29 |
+| (64, 32) to (95, 63) | Held art, tiles 20, 21, 28 and 29 being unused |
 | (127, 63) | The white pixel for untextured shapes, so tile 31 must stay unused |
 | y 64 to 95 | The font, ASCII 32 to 95, in 8×8 cells, 16 per row |
-| y 96 to 127 | 32×32 sprites in hand: shovel, drill, better drill, lamp |
-| y 128 to 191 | The 32×32 sprite of the beacon in hand at (0, 128). The rest is free |
-| x 128 to 255 | Model art, packed in rows from the top by `tools/gen_models.py` (the lowest rows are free) |
+| x 0 to 127, y 96 to 191 | Held art: the drills, lamp, ladder and beacon in hand, packed in shelves by `tools/gen_models.py` |
+| x 128 to 255, y 0 to 255 | World model art, packed in rows from the top. The held art that doesn't fit elsewhere takes the free rows below it |
 | (0, 192) to (95, 195) | The beacon's gems, 4×4 px facets, one 16 px column per colour (`MODEL_GEM_STRIDE`) |
+| x 0 to 127, y 196 to 255 | More held art |
 
 - Alpha 255 is lit, 200 is emissive, and 0 is cut out. Among the tiles only ladders may have cut-outs. In a solid block the player would see through the rock. The beacon's colours come from the gem art of its model (`MODEL_GEM_STRIDE`), not from tiles.
 - Every tile keeps its pixel position, so `ATLAS_TILE_TEXELS` is a plain 16, not derived from `ATLAS_W`.
-- **Models.** `tools/gen_models.py` defines the box models (lamp, cache, beacon, machine) and paints their faces into the model region. `gen_atlas.py` runs it, so one `python3 tools/gen_atlas.py` makes the PNG and both generated headers, `src/models_data.h` and `src/model_bounds.h`. Regenerate and commit them with the PNG, and never edit them by hand. Repainting the PNG by hand is lost on the next run. Every box emits all 6 faces, and faces may share painted patches. Model art has no cut-outs.
+- **Models.** `tools/gen_models.py` defines the box models (lamp, cache, beacon, machine, and in hand the three drills, lamp, ladder and beacon) and paints their faces into the model regions, at 1 texel per model unit for the world and 2 for the held ones. `HELD_REGIONS` there lists where held art may go. `gen_atlas.py` runs it, so one `python3 tools/gen_atlas.py` makes the PNG and both generated headers, `src/models_data.h` and `src/model_bounds.h`. Regenerate and commit them with the PNG, and never edit them by hand. Repainting the PNG by hand is lost on the next run. Every box emits all 6 faces, and faces may share painted patches. Model art has no cut-outs.
 - The tiles share one random stream. Give new art a generator of its own, or every later tile changes.
-- A held sprite may be cut off only at its bottom edge, which sits on the screen's bottom edge. So `held_pose.dy` is never negative.
+- **Held models** (`held_model_draw`, `model_gl.c`) are drawn after `post_end` with the depth buffer cleared, so a wall can't cut into them, through their own projection: a fixed 60° vertical field of view and the window's aspect, read every frame, so a resized window keeps the same apparent size and shape. A pose's `dx` and `dy` shift the picture on the screen (`HELD_OFFSET_NDC`), not the model in space, because a drill's far end lies up to 2.5 blocks away and a shift in space would not take it off the screen in a switch. `held_pose.dy` is never negative, so that nothing lifts the model above its rest: the grip and the battery are cut off by the screen's bottom edge, and the drop of a switch takes the highest point below it. The bit's boxes are `PART_BIT`, drawn on their own and turned by `held_pose.spin`; the shroud is not part of the bit. The held shader shades a face by its normal alone, so held models don't need light data.
+- The held models are written in the sketches' frame (y up, +z along the bit), and `hbox` in `tools/gen_models.py` mirrors z: in the game the body's back is at the origin and the model points down -z.

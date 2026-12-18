@@ -135,7 +135,7 @@ typedef struct {
 
 // Box models, drawn from the generated data in models_data.h (tools/gen_models.py). Coordinates are in blocks. World models
 // are relative to their cell's centre, with the floor at y = -0.5; the machine to the centre of the cell at
-// wrld.machine_origin, spanning -0.5 to 2.5; held models stand in their own space, the grip at the origin, pointing -z.
+// wrld.machine_origin, spanning -0.5 to 2.5; held models stand in their own space, the body's back at the origin, pointing -z.
 typedef enum { MODEL_LAMP, MODEL_CACHE, MODEL_BEACON, MODEL_MACHINE,
                MODEL_DRILL0, MODEL_DRILL1, MODEL_DRILL2, MODEL_HELD_LAMP, MODEL_HELD_LADDER, MODEL_HELD_BEACON,
                MODEL_COUNT } model_id;
@@ -143,11 +143,13 @@ typedef enum { PART_BODY, PART_BIT, PART_GEM } model_part;
 // Face order is that of cube_faces; uv is in atlas pixels (x0, y0, x1, y1).
 typedef struct { float lo[3], hi[3]; uint16_t uv[6][4]; uint8_t part; } model_box;
 typedef struct { const model_box *boxes; int count; float lo[3], hi[3]; } model_def;
-extern const model_def MODELS[MODEL_COUNT]; // zeroed for the models that don't exist yet
+extern const model_def MODELS[MODEL_COUNT];
 
 // Appends every face of every box of model m, moved by (x, y, z), to the mesh. PART_GEM faces take the art of beacon colour
 // gem_colour (-1 counts as 0). Returns the vertices added.
 extern int model_emit(vx_mesh *mesh, model_id m, int gem_colour, float x, float y, float z);
+// The same for the boxes of one part of a held model: those of the drill's bit when bit is true, all the others when not.
+extern int model_emit_bit(vx_mesh *mesh, model_id m, bool bit);
 
 // Where the shader samples light for a point p on a face with normal n. With use_box, a p inside the box (lo, hi) moves along n to
 // the box's face on that side; the shader's step past that face then lands in the cell outside. Otherwise p stays.
@@ -265,15 +267,17 @@ typedef struct {
     float progress; // 0..1, while digging
 } crosshair_state;
 
-// Where the sprite of what is in hand is drawn, in sprite pixels from its rest. dy is never negative: down is positive.
-typedef struct { float dx, dy; int sprite; } held_pose; // sprite: as in atlas_held_uv
+// Where the model of what is in hand is drawn, in units of HELD_OFFSET_NDC (model_gl.c) from its rest. dy is never
+// negative: down is positive. `sprite` is the model: 0 to 2 the drills by tier, 3 the lamp, 4 the ladder, 5 the beacon, so
+// MODEL_DRILL0 + sprite is its model_id. `spin` is how far the drill's bit has turned, in degrees from 0 to 360.
+typedef struct { float dx, dy; int sprite; float spin; } held_pose;
 
 // At rest, with nothing under way, only `shown` is set: to held_sprite.
 typedef struct {
-    int shown;      // the sprite on the screen, the old one until it has dropped out of sight
+    int shown;      // the model on the screen, the old one until it has dropped out of sight
     float switch_t; // seconds left of a switch
     float walked;   // metres into the current bob
-    float swing_t;  // seconds into the shovel's swing
+    float spin;     // degrees the bit has turned, from 0 to 360; it keeps its angle while the drill is still
 } held_anim;
 
 typedef struct { int pos[3]; int units; } mineral_cache;
@@ -393,8 +397,8 @@ extern void survival_step(game_state *g, bool claimed, float dt);
 extern bool survival_lost(const game_state *g);
 extern int game_apply_loss(game_state *g); // returns the carried units dropped
 
-extern int held_sprite(const game_state *g); // what is in hand, as in atlas_held_uv
-// Moves the sprite of what is in hand one frame on. `walked` is the metres covered on the ground in this frame.
+extern int held_sprite(const game_state *g); // what is in hand, as in held_pose
+// Moves the model of what is in hand one frame on. `walked` is the metres covered on the ground in this frame.
 extern held_pose held_step(held_anim *a, const game_state *g, float walked, bool digging, float dt);
 
 extern float dig_hardness(int x, int y, int z); // seconds at tool speed 1; negative if undiggable

@@ -172,37 +172,47 @@ static void check_walk(void) {
     CHECK(held_step(&a, &g, 0.001f, false, 0).dy > before + 0.0025f);
 }
 
-static void check_shovel(void) {
-    game_state g = holding(HELD_TOOL, 0);
-    g.game_time = 12.34f; // a swing starts at rest, whenever it starts
-    held_anim a = at_rest(&g);
-    held_pose p = held_step(&a, &g, 0, true, 0);
-    CHECK_NEAR(p.dx, 0, 0);
-    CHECK_NEAR(p.dy, 0, 0);
-    p = held_step(&a, &g, 0, true, 0.1f);
-    CHECK_NEAR(p.dx, -4 * sin(PI / 4), 1e-3);
-    CHECK_NEAR(p.dy, 3 * sin(PI / 4), 1e-3);
-    p = held_step(&a, &g, 0, true, 0.1f); // the lowest point
-    CHECK_NEAR(p.dx, -4, 1e-3);
-    CHECK_NEAR(p.dy, 3, 1e-3);
-    p = held_step(&a, &g, 0, true, 0.1f);
-    CHECK_NEAR(p.dy, 3 * sin(PI / 4), 1e-3);
-    p = held_step(&a, &g, 0, true, 0.2f); // a quarter into the next swing
-    CHECK_NEAR(p.dy, 3 * sin(PI / 4), 1e-3);
-
-    // letting go finishes the swing, without a jump, and then it rests
-    held_pose last = p;
-    for (int i = 0; i < 30; ++i) {
-        p = held_step(&a, &g, 0, false, FRAME);
-        CHECK(fabsf(p.dy - last.dy) < 0.5f && fabsf(p.dx - last.dx) < 0.6f);
-        last = p;
+// The bit turns 6 times a second while a drill is dug with, and stands still otherwise.
+static void check_spin(void) {
+    game_state g; game_new(&g);
+    game_select(&g, HELD_TOOL);
+    held_anim a = { .shown = held_sprite(&g) };
+    held_pose p = held_step(&a, &g, 0, true, 1 / 12.0f);
+    CHECK_NEAR(p.spin, 180, 1e-3); // 6 turns a second
+    float s = p.spin;
+    p = held_step(&a, &g, 0, false, 0.5f);
+    CHECK_NEAR(p.spin, s, 1e-6); // still when not digging
+    p = held_step(&a, &g, 0, true, 1 / 12.0f);
+    CHECK_NEAR(p.spin, 0, 1e-3); // a full turn wraps to 0
+    for (int i = 0; i < 1000; ++i) {
+        p = held_step(&a, &g, 0, true, 0.013f);
+        CHECK(p.spin >= 0 && p.spin < 360);
     }
-    CHECK_NEAR(p.dx, 0, 0);
-    CHECK_NEAR(p.dy, 0, 0);
+    s = p.spin;
+    g.lamps = 1;
+    game_select(&g, HELD_LAMP);
+    for (int i = 0; i < 20; ++i) p = held_step(&a, &g, 0, true, 0.02f);
+    CHECK_NEAR(p.spin, s, 1e-6); // the lamp never spins, and the drill on its way down has stopped
+    g.tool_tier = 2;
+    game_select(&g, HELD_TOOL);
+    CHECK_INT(held_sprite(&g), 2);
+    for (int tier = 0; tier < TOOL_TIERS; ++tier) { // every drill spins
+        g = holding(HELD_TOOL, tier);
+        a = at_rest(&g);
+        p = held_step(&a, &g, 0, true, 1 / 24.0f);
+        CHECK_NEAR(p.spin, 90, 1e-3);
+    }
+    for (held_item item = HELD_LAMP; item <= HELD_BEACON; ++item) {
+        g = holding(item, 0);
+        g.ladders = g.beacons = 1;
+        a = at_rest(&g);
+        for (int i = 0; i < 30; ++i) p = held_step(&a, &g, 0, true, FRAME);
+        CHECK_NEAR(p.spin, 0, 0);
+    }
 }
 
 static void check_drill(void) {
-    for (int tier = 1; tier < TOOL_TIERS; ++tier) {
+    for (int tier = 0; tier < TOOL_TIERS; ++tier) { // the shake is the same on all three
         game_state g = holding(HELD_TOOL, tier);
         held_anim a = at_rest(&g);
         int left = 0, right = 0;
@@ -241,10 +251,11 @@ static void check_repeatable(void) {
         CHECK_NEAR(q1.dx, q2.dx, 0);
         CHECK_NEAR(q1.dy, q2.dy, 0);
         CHECK_INT(q1.sprite, q2.sprite);
+        CHECK_NEAR(q1.spin, q2.spin, 0);
     }
 }
 
-// Every sprite is cut off at its lower edge, so lifting it even a little would show the cut.
+// Nothing lifts the model above its rest, and the spin stays in a turn.
 static void check_never_above_rest(void) {
     const float steps[] = { 0, 1 / 1000.0f, 1 / 240.0f, 1 / 144.0f, FRAME, 1 / 30.0f, 0.1f };
     int above = 0, odd = 0, frames = 0;
@@ -262,7 +273,7 @@ static void check_never_above_rest(void) {
                             g.game_time += steps[s];
                             if (switching && i % 17 == 0) game_toggle_held(&g);
                             held_pose p = held_step(&a, &g, walking ? 4.5f * steps[s] : 0, digging, steps[s]);
-                            above += !(p.dy >= 0);
+                            above += !(p.dy >= 0) || !(p.spin >= 0 && p.spin < 360);
                             odd += !isfinite(p.dx) || !isfinite(p.dy) || p.sprite < 0 || p.sprite > TOOL_TIERS + 1
                                 || fabsf(p.dx) > 4 || p.dy > SWITCH_DROP + 1.5f + 3;
                         }
@@ -279,7 +290,7 @@ int main(void) {
     check_switch_again();
     check_switch_flicking();
     check_walk();
-    check_shovel();
+    check_spin();
     check_drill();
     check_sway(HELD_LAMP);
     check_sway(HELD_LADDER);

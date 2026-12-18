@@ -13,9 +13,16 @@ const model_def MODELS[MODEL_COUNT] = {
     [MODEL_CACHE] = MODEL_FROM(cache_boxes, CACHE),
     [MODEL_BEACON] = MODEL_FROM(beacon_boxes, BEACON),
     [MODEL_MACHINE] = MODEL_FROM(machine_boxes, MACHINE),
+    [MODEL_DRILL0] = MODEL_FROM(drill0_boxes, DRILL0),
+    [MODEL_DRILL1] = MODEL_FROM(drill1_boxes, DRILL1),
+    [MODEL_DRILL2] = MODEL_FROM(drill2_boxes, DRILL2),
+    [MODEL_HELD_LAMP] = MODEL_FROM(held_lamp_boxes, HELD_LAMP),
+    [MODEL_HELD_LADDER] = MODEL_FROM(held_ladder_boxes, HELD_LADDER),
+    [MODEL_HELD_BEACON] = MODEL_FROM(held_beacon_boxes, HELD_BEACON),
 };
 
-int model_emit(vx_mesh *mesh, model_id m, int gem_colour, float x, float y, float z) {
+// part: -1 for every box, 1 for those of the bit, 0 for the others.
+static int emit_boxes(vx_mesh *mesh, model_id m, int gem_colour, float x, float y, float z, int part) {
     const model_def *def = &MODELS[m];
     const float gem_shift = (gem_colour < 0 ? 0 : gem_colour) * (float)MODEL_GEM_STRIDE / ATLAS_W;
     da_reserve(mesh, mesh->count + (size_t)def->count * 36 * VERTEX_FLOATS);
@@ -24,6 +31,7 @@ int model_emit(vx_mesh *mesh, model_id m, int gem_colour, float x, float y, floa
 
     for (int i = 0; i < def->count; ++i) {
         const model_box *box = &def->boxes[i];
+        if (part >= 0 && (box->part == PART_BIT) != (part == 1)) continue;
         for (int face = 0; face < 6; ++face) {
             const int *n = cube_faces[face].normal, *r = cube_faces[face].right, *u = cube_faces[face].up;
             const uint16_t *uv = box->uv[face];
@@ -45,6 +53,14 @@ int model_emit(vx_mesh *mesh, model_id m, int gem_colour, float x, float y, floa
         }
     }
     return added;
+}
+
+int model_emit(vx_mesh *mesh, model_id m, int gem_colour, float x, float y, float z) {
+    return emit_boxes(mesh, m, gem_colour, x, y, z, -1);
+}
+
+int model_emit_bit(vx_mesh *mesh, model_id m, bool bit) {
+    return emit_boxes(mesh, m, 0, 0, 0, 0, bit ? 1 : 0);
 }
 
 vec3s light_sample_point(vec3s p, vec3s n, bool use_box, vec3s box_lo, vec3s box_hi) {

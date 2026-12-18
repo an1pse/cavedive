@@ -15,7 +15,7 @@ static bool touches_air(int x, int y, int z) {
 
 static int outside(int v, int lo, int hi) { return v < lo ? lo - v : v > hi ? v - hi : 0; }
 
-// Agate the starting shovel can dig, visible from open air, by distance from the room's walls.
+// Agate the starting drill can dig, visible from open air, by distance from the room's walls.
 // The first upgrade costs 40 units, so enough of it has to be close by.
 static void check_starting_agate(void) {
     int near32 = 0, near64 = 0;
@@ -75,7 +75,7 @@ static void check_tiers(void) {
         CHECK_INT(gen_tier_at(17*i % 500 + 5, 60, 31*i % 500 + 5), 0);
         CHECK_INT(gen_tier_at(17*i % 500 + 5, 5, 31*i % 500 + 5), 2);
     }
-    // Soft rock within 4 blocks of the room, so the starting shovel works there.
+    // Soft rock within 4 blocks of the room, so the starting drill works there.
     long hard_near_room = 0;
     for (int z = 246; z <= 266; ++z) for (int y = 41; y <= 53; ++y) for (int x = 246; x <= 266; ++x)
         hard_near_room += gen_tier_at(x, y, z) != 0;

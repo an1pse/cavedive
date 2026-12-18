@@ -15,20 +15,7 @@ static inline vec4s atlas_tile_uv(int tile) {
     return (vec4s){ uv.x, uv.y, uv.x + ATLAS_TILE_U, uv.y + ATLAS_TILE_V };
 }
 
-#define HELD_SPRITE_SIZE 32 // atlas pixels
-#define HELD_SPRITE_TOP 96
-
-// What is in hand: 0 shovel, 1 drill, 2 better drill, 3 lamp, 4 ladder, 5 beacon. The first four fill a row, so the ladder
-// sits on its own among the tiles, at (64, 32), and the beacon at the start of the rows below, at (0, 128).
-static inline vec4s atlas_held_uv(int index) {
-    const int x = index == 4 ? 64 : index == 5 ? 0 : index * HELD_SPRITE_SIZE;
-    const int y = index == 4 ? 32 : index == 5 ? 128 : HELD_SPRITE_TOP;
-    const float w = (float)HELD_SPRITE_SIZE / ATLAS_W, h = (float)HELD_SPRITE_SIZE / ATLAS_H;
-    const float u = (float)x / ATLAS_W, v = (float)y / ATLAS_H;
-    return (vec4s){ u, v, u + w, v + h };
-}
-
-extern void models_gl_init(void); // builds the GPU buffers of the models that are drawn on their own: the machine; after the atlas
+extern void models_gl_init(GLuint atlas_texture); // builds the GPU buffers of the models that are drawn on their own: the machine and the held ones; after the atlas
 extern void chunk_upload(vx_chunk *chunk); // sends chunk->mesh to the GPU and releases it
 extern void chunk_rebuild_around(int x, int z); // re-mesh and upload every chunk a block change there affects
 
@@ -55,7 +42,7 @@ extern float ui_text_width(const char *s, float scale);
 extern void ui_sprite(float x, float y, float w, float h, vec4s uv, vec4s tint);
 extern void ui_end(int crt); // draws the batch; non-zero darkens every third pixel row
 
-extern void held_draw(held_pose p, vec3s tint, int px_w, int px_h); // what is in hand; go on with hud_draw, which belongs in front
+extern void held_model_draw(held_pose p, vec3s tint, int px_w, int px_h); // what is in hand, after the darkness pass; go on with hud_draw, which belongs in front
 extern void hud_draw(const game_state *g, crosshair_state crosshair, int px_w, int px_h);
 extern void screen_draw(const menu_state *m, const game_state *g, int px_w, int px_h); // the open menu
 

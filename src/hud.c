@@ -47,11 +47,6 @@
 #define COMPASS_ARROW_ZONE 4 // between the band and the markers, and under them: room for a vertical arrow
 #define COMPASS_ARROW_GAP 1 // between a marker and its pin arrow
 
-// What is in hand, at the lower right. A sprite pixel is a whole number of screen pixels.
-#define HELD_MIN_SCALE 4
-#define HELD_SCREEN_PIXELS 90 // screen height in sprite pixels, above the minimum scale: the sprite fills about a third
-#define HELD_RIGHT_GAP 0.04f // of the screen width
-
 static const vec4s FUEL_COLOR      = { 255 / 255.0f, 180 / 255.0f, 90 / 255.0f, 1.0f };
 static const vec4s COUNT_COLOR     = { 242 / 255.0f, 234 / 255.0f, 216 / 255.0f, 1.0f };
 static const vec4s ICON_TINT       = { 1.0f, 1.0f, 1.0f, 1.0f };
@@ -187,18 +182,6 @@ static void compass_draw(int px_w, int s) {
         if (m->vertical > 0) arrow_draw(x, mark_top - 3 * s, s, 1, arrow);
         else if (m->vertical < 0) arrow_draw(x, mark_top + (COMPASS_MARK_SIZE + 1) * s, s, -1, arrow);
     }
-}
-
-extern void held_draw(held_pose p, vec3s tint, int px_w, int px_h) {
-    int s = px_h / HELD_SCREEN_PIXELS;
-    if (s < HELD_MIN_SCALE) s = HELD_MIN_SCALE;
-    const float size = HELD_SPRITE_SIZE * s;
-    vec4s color = { fminf(tint.x, 1.0f), fminf(tint.y, 1.0f), fminf(tint.z, 1.0f), 1.0f };
-
-    ui_begin(px_w, px_h);
-    ui_sprite(px_w * (1 - HELD_RIGHT_GAP) - size + p.dx * s, px_h - size + p.dy * s, size, size,
-              atlas_held_uv(p.sprite), color);
-    ui_end(0);
 }
 
 extern void hud_draw(const game_state *g, crosshair_state crosshair, int px_w, int px_h) {

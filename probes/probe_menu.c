@@ -100,6 +100,7 @@ static void check_lines(const menu_state *m, const game_state *g) {
     for (int i = 0; i < n; ++i) {
         CHECK(memchr(L[i], 0, MENU_COLS) != NULL);
         for (const char *c = L[i]; *c; ++c) CHECK(*c >= ' ' && *c <= '_');
+        CHECK(strstr(L[i], "SHOVEL") == NULL && strstr(L[i], "HEAVY") == NULL); // the tools are drills now
     }
     if (m->open != MENU_MACHINE) return;
     CHECK(ends_with(L[hl], m->selected == 2 && g->has_lantern ? "LANTERN: OWNED" : m->selected == 0 ? "CR" : m->selected == 8 ? "CLOSE"
@@ -130,7 +131,10 @@ static void test_lines(void) {
     g.stake = 0;
     CHECK(has_line(&m, &g, "SELL 9 RED @ 5CR = 45CR")); CHECK(has_line(&m, &g, "CREDITS 312   RATE 5CR"));
 
-    check_upgrade_lines(&g, "DRILL .", "LANTERN .", "PACK: CARRY 20 .");
+    check_upgrade_lines(&g, "BETTER DRILL .", "LANTERN .", "PACK: CARRY 20 .");
+    g.tool_tier = 1;
+    check_upgrade_lines(&g, "BEST DRILL .", "LANTERN .", "PACK: CARRY 20 .");
+    g.tool_tier = 0;
 
     static const int credits[] = { 0, 9999999 }, carried[] = { 0, 60 }, stake[] = { 0, 99, 100 }, lamps[] = { 0, 249999 };
     for (int i = 0; i < 2 * 2 * 3 * 2 * 4; ++i) {
@@ -143,7 +147,7 @@ static void test_lines(void) {
     // The last state was the longest: everything maxed.
     CHECK(has_line(&m, &g, "SELL 60 RED @ 25CR = 1500CR"));
     CHECK(has_line(&m, &g, "CREDITS 9999999   RATE 25CR"));
-    check_upgrade_lines(&g, "HEAVY DRILL .", "LANTERN: OWNED", "PACK: CARRY 60 .");
+    check_upgrade_lines(&g, "BEST DRILL .", "LANTERN: OWNED", "PACK: CARRY 60 .");
 
     menu_open(&m, MENU_PAUSE, &g);
     for (m.selected = 0; m.selected < 3; ++m.selected) check_lines(&m, &g);

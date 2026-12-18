@@ -53,6 +53,35 @@ static void check_gems(void) {
     CHECK(shifted > 0);
 }
 
+// The six held models: each exists, points down -z, keeps its art off the blocks and the font, and only the drills have a bit.
+static void check_held(void) {
+    int bits[MODEL_COUNT] = {0};
+    for (int m = MODEL_DRILL0; m < MODEL_COUNT; ++m) {
+        const model_def *d = &MODELS[m];
+        CHECK(d->boxes != NULL && d->count > 0);
+        CHECK(d->lo[2] < -0.4f && d->hi[2] < 0.25f); // the body's back is at the origin, the model reaches away from it
+        int bit_boxes = 0;
+        for (int i = 0; i < d->count; ++i) {
+            bit_boxes += d->boxes[i].part == PART_BIT;
+            for (int f = 0; f < 6; ++f) {
+                const uint16_t *uv = d->boxes[i].uv[f];
+                CHECK(!(uv[0] < 128 && uv[1] < 96)); // tiles 0 to 31, the white texel and the font are not for models
+            }
+        }
+        bits[m] = bit_boxes;
+        vx_mesh all = {0}, body = {0}, bit = {0};
+        const int n_all = model_emit(&all, (model_id)m, 0, 0, 0, 0);
+        const int n_body = model_emit_bit(&body, (model_id)m, false), n_bit = model_emit_bit(&bit, (model_id)m, true);
+        CHECK_INT(n_all, d->count * 36); // every box has all 6 faces
+        CHECK_INT(n_bit, bit_boxes * 36);
+        CHECK_INT(n_body + n_bit, n_all);
+    }
+    for (int m = MODEL_DRILL0; m <= MODEL_DRILL2; ++m) CHECK(bits[m] > 0);
+    CHECK(MODELS[MODEL_DRILL0].count < MODELS[MODEL_DRILL1].count && MODELS[MODEL_DRILL1].count < MODELS[MODEL_DRILL2].count);
+    CHECK(MODELS[MODEL_DRILL0].lo[2] > MODELS[MODEL_DRILL1].lo[2] && MODELS[MODEL_DRILL1].lo[2] > MODELS[MODEL_DRILL2].lo[2]); // longer each tier
+    CHECK_INT(bits[MODEL_HELD_LAMP] + bits[MODEL_HELD_LADDER] + bits[MODEL_HELD_BEACON], 0);
+}
+
 static void check_sample_point(void) {
     vec3s lo = { 254.5f, 44.5f, 249.5f }, hi = { 257.5f, 47.5f, 252.5f };
     vec3s q = light_sample_point((vec3s){ 256, 46, 251.9f }, (vec3s){ 0, 0, 1 }, true, lo, hi);
@@ -72,6 +101,7 @@ int main(void) {
     check_emit();
     check_bounds();
     check_gems();
+    check_held();
     check_sample_point();
     PROBE_END();
 }

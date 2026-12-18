@@ -92,6 +92,48 @@ static const char *voxel_fragment_source =
 "   frag_color = vec4(texel.rgb * light, 1.0f);\n"
 "}\n";
 
+// The held models: lit by a fixed factor for each way a face looks, and by the tint of the light at the eye.
+static const char *held_vertex_source =
+"#version 410 core\n"
+"layout (location = 0) in vec3 vertex_pos;\n"
+"layout (location = 1) in vec3 model_normal;\n"
+"layout (location = 2) in vec2 atlas_uv;\n"
+"out vec3 normal;\n"
+"out vec2 uv;\n"
+"uniform mat4 mvp;\n"
+"uniform mat3 model_rotation;\n" // turns the normals with a part that spins, so that its shading stays where the light is
+
+"void main() {\n"
+"   gl_Position = mvp * vec4(vertex_pos, 1.0f);\n"
+"   normal = model_rotation * model_normal;\n"
+"   uv = atlas_uv;\n"
+"}\n";
+
+static const char *held_fragment_source =
+"#version 410 core\n"
+"out vec4 frag_color;\n"
+
+"in vec3 normal;\n"
+"in vec2 uv;\n"
+"uniform sampler2D atlas;\n"
+"uniform vec3 tint;\n"
+
+"const float FACE_UP = 1.0f, FACE_DOWN = 0.45f, FACE_RIGHT = 0.8f, FACE_LEFT = 0.7f, FACE_END = 0.6f;\n"
+
+"void main() {\n"
+"   vec4 texel = texture(atlas, uv);\n"
+"   if (texel.a == 0.0f) discard;\n"
+// Emissive texels have alpha 200 in the atlas, all others 255.
+"   if (texel.a < 0.9f) {\n"
+"       frag_color = vec4(texel.rgb, 1.0f);\n"
+"       return;\n"
+"   }\n"
+// The squares of the normal's parts weigh the factors of the axes: exact on a face that looks along one, smooth on a turning one.
+"   vec3 w = normal * normal;\n"
+"   float face = w.x * (normal.x > 0.0f ? FACE_RIGHT : FACE_LEFT) + w.y * (normal.y > 0.0f ? FACE_UP : FACE_DOWN) + w.z * FACE_END;\n"
+"   frag_color = vec4(texel.rgb * face * tint, 1.0f);\n"
+"}\n";
+
 static const char *ui_vertex_source =
 "#version 410 core\n"
 "layout (location = 0) in vec2 pixel;\n" // origin at the top left, y down
@@ -227,6 +269,16 @@ extern void voxel_shader_create(shader_interface *shader_interface) {
     GLint light_tex = glGetUniformLocation(shader_interface->shader, "light_tex");
     assert(light_tex > -1);
     glUniform1i(light_tex, 1);
+}
+
+extern GLuint held_shader_create(void) {
+    GLuint shader = shader_program_compile(held_vertex_source, held_fragment_source);
+
+    glUseProgram(shader);
+    GLint atlas = glGetUniformLocation(shader, "atlas");
+    assert(atlas > -1);
+    glUniform1i(atlas, 0);
+    return shader;
 }
 
 extern GLuint ui_shader_create(void) {
