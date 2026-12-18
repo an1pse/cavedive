@@ -42,7 +42,7 @@ A ring around the crosshair fills as you dig. If you let go or look away, the di
 
 The shovel digs only soft rock. The machine sells drills for harder rock. Agate needs the same tool as the rock around it, and its rim shows which rock that is.
 
-Sell your agate at the machine. It also sells bigger packs, a lantern, lamps, ladders, and a stake in itself. Each percent of stake raises the price it pays. Own all of it and the machine is yours.
+Sell your agate at the machine. It also sells bigger packs, a lantern, lamps, ladders, beacons, and a stake in itself. Each percent of stake raises the price it pays. Own all of it and the machine is yours.
 
 ### Light
 
@@ -50,7 +50,7 @@ Sell your agate at the machine. It also sells bigger packs, a lantern, lamps, la
 - **Lantern.** You wear it, so it shines whatever you hold. It holds five minutes of fuel. It burns none near the machine or a placed lamp, and using the machine refills it.
 - **Darkness.** Away from the machine and placed lamps, the DARK meter drains when you have neither a lamp in hand nor a burning lantern. It lasts 30 seconds. Only the light of the machine or a placed lamp refills it.
 
-When the meter is empty, you wake up at the machine, which keeps a quarter of your credits. You keep your stake, gear, lamps, and ladders. What you carried stays in a cache where you fell. Dig the cache to get it back.
+When the meter is empty, you wake up at the machine, which keeps a quarter of your credits. You keep your stake, gear, lamps, ladders, and beacons, those in stock and those placed. What you carried stays in a cache where you fell. Dig the cache to get it back.
 
 ### Ladders
 
@@ -61,6 +61,12 @@ A ladder reaches up to 8 blocks, and where you look decides its form:
 - Stand at an edge and look ahead to build a bridge across the gap.
 
 A red crosshair means that no form fits there. To climb, walk into the ladder and hold W, or hold S to climb down. To climb down from a ledge, back over the edge with S. If you walk over it with W, you fall. Dig any part of a ladder to get all of it back.
+
+### Compass and beacons
+
+A strip along the top of the screen shows where you face. A square marks the machine, and a diamond marks each beacon, in the beacon's colour. A target more than 84 degrees to the side sits pinned at the end of the strip, with an arrow to turn toward. A small arrow above or below a marker means that the target is more than 3 blocks above or below you.
+
+The machine sells beacons for 50CR. You can place up to six, and each takes the first free colour of magenta, cyan, yellow, violet, white and coral. A beacon lights nothing, but the compass points to it from anywhere. Dig a beacon to get it back.
 
 ## Saves
 

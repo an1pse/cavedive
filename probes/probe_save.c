@@ -307,8 +307,6 @@ static void test_round_trip(void) {
     check_scratch_empty();
 }
 
-// Files that earlier builds wrote, here and in the next test. Never write either again: if these fail, players' saves
-// are broken.
 // A beacon in hand comes back as one, with its stock.
 static void test_beacon_in_hand(void) {
     fresh_game();
@@ -320,6 +318,8 @@ static void test_beacon_in_hand(void) {
     CHECK(game.held == HELD_BEACON); CHECK_INT(game.beacons, 1); CHECK(game_valid(&game));
 }
 
+// Files that earlier builds wrote, here and in the next test. Never write either again: if these fail, players' saves
+// are broken.
 static void test_old_save(void) {
     ladder_game(); // what is there before the load must not show after it
     vec3s feet; float yaw, pitch;
@@ -732,7 +732,7 @@ static void test_beacon_rules(void) {
     f = good; put32(f.bytes + n_beacons, 0x13B13B14u); REFUSE(); // times 13 wraps round in 32 bits
     f = good; f.bytes[AT_VERSION] = 5; REFUSE();
     f = good; put32(f.bytes + AT_BEACONS, 0); REFUSE(); // a beacon in hand with none in stock
-    // An edit that is a BEACON with no entry, though the list is whole: the ladder's cell becomes one.
+    // An edit that is a BEACON with no entry, though the list is whole: the first edit, the dug cell at (64,10,63), becomes one.
     f = good; f.bytes[AT_EDITS + 4] = BEACON; REFUSE();
     // Seven entries. The table has six colours, so the extra ones are refused whatever they name.
     f = good;
@@ -761,7 +761,7 @@ static void test_beacon_rules(void) {
 
 // Damages a small valid save in every place: each must be refused without a trace, or load into a valid game.
 static void test_damage(bool load_all) {
-    ladder_game();
+    beacon_game();
     CHECK(save_write(path, (vec3s){ 256, 44.501f, 259 }, -90, 5));
     const file_image good = read_image(path);
     const snapshot before = full_snapshot();

@@ -67,7 +67,7 @@ static face_art ladder_art(block_type b, int face, const float size[3]) {
 // The vertices of one face of a block at chunk-local (0, 0, 0).
 typedef float face_vertices[6][VERTEX_FLOATS];
 
-// `tile` is what the face shows: face_tile, except on a beacon, whose colour decides it.
+// `shown_tile` is what the face shows: face_tile, except on a beacon, whose colour decides it.
 static void make_face(block_type b, int face, int shown_tile, face_vertices out) {
     const int *n = cube_faces[face].normal, *r = cube_faces[face].right, *u = cube_faces[face].up;
     float lo[3], hi[3], size[3];

@@ -19,7 +19,7 @@
 #define VERSION 4
 #define OLDEST_VERSION 2
 #define FIXED_BYTES 86 // everything before the first edit, their count included
-#define COUNT_BYTES 4 // of the caches, and of the ladders
+#define COUNT_BYTES 4 // of the caches, of the ladders, and of the beacons
 #define EDIT_BYTES 5
 #define CACHE_BYTES 16
 #define LADDER_BYTES 14
@@ -353,8 +353,8 @@ static uint8_t *read_file(const char *path, size_t *size) {
     if (!f) return NULL;
     uint8_t *bytes = NULL;
     long end = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
-    // A folder can be opened too, and then claims an enormous size. A cell holds a cache or part of a ladder, never both,
-    // and a cache takes more bytes.
+    // A folder can be opened too, and then claims an enormous size. A cell holds a cache, part of a ladder or a beacon, never
+    // more than one, and a cache takes the most bytes.
     const long most = 1024 + (long)WORLD_BLOCKS * CHUNK_SIZE * WORLD_BLOCKS * (EDIT_BYTES + CACHE_BYTES);
     if (end > 0 && end <= most && fseek(f, 0, SEEK_SET) == 0) {
         *size = (size_t)end;

@@ -345,7 +345,7 @@ extern bool game_valid(const game_state *g); // a state that play can reach; loa
 extern int game_capacity(const game_state *g);
 extern float game_fuel_max(const game_state *g); // 0 without the lantern
 extern int game_light_level(const game_state *g); // what the player shines with, 0 for nothing
-extern bool game_select(game_state *g, held_item h); // false if there is no lamp or ladder to take in hand
+extern bool game_select(game_state *g, held_item h); // false if there is no lamp, ladder or beacon to take in hand
 extern void game_toggle_held(game_state *g);
 extern bool game_lifeline(game_state *g); // a free lamp for a player with none and too poor to buy one
 extern float game_tool_speed(const game_state *g);
@@ -378,14 +378,14 @@ extern void ladder_cell(const ladder_record *r, int i, int out[3]);
 extern const ladder_record *ladder_at(int x, int y, int z); // NULL if none; placing and taking make it invalid
 // Every chunk to mesh again once this ladder is placed or taken, each listed once.
 extern size_t ladder_affected_chunks(const ladder_record *r, vx_chunk *out[LADDER_MAX_CHUNKS]);
-extern bool ladders_consistent(void);
+extern bool ladders_consistent(void); // records and ladder cells match; scans the whole world
 
 // Beacons, like ladders, change blocks and light and the caller re-meshes. Each cell has exactly one entry in placed_beacons.
 extern int beacon_colour_at(int x, int y, int z); // -1 if no entry
 extern bool beacon_can_place(const game_state *g, const voxel_hit *hit); // stock, fewer than BEACON_MAX placed, and a free cell
 extern bool beacon_place(game_state *g, const voxel_hit *hit); // takes the lowest free colour; the last one leaves the tool in hand
 extern bool beacon_take(game_state *g, int x, int y, int z); // removes the cell and its entry, and puts the beacon back in stock
-extern bool beacons_consistent(void); // entries and BEACON cells match, colours distinct; scans the whole world // records and ladder cells match; scans the whole world
+extern bool beacons_consistent(void); // entries and BEACON cells match, colours distinct; scans the whole world
 
 // The compass: where the machine and each beacon lie across the view. North is -z, bearings run clockwise from north,
 // and the heading is yaw + 90. The HUD only draws what these return.
@@ -405,7 +405,7 @@ extern int compass_marks(vec3s eye, float yaw_deg, compass_mark out[], int max);
 
 // Replaces the file at `path` in one step. On failure it is left as it was, and the reason goes to stderr.
 extern bool save_write(const char *path, vec3s feet, float yaw, float pitch);
-// Replaces the world, its edits and light, `game`, `caches` and `placed_ladders`; light_init must have run. False changes nothing.
+// Replaces the world, its edits and light, `game`, `caches`, `placed_ladders` and `placed_beacons`; light_init must have run. False changes nothing.
 extern bool save_read(const char *path, vec3s *feet, float *yaw, float *pitch);
 // Whether save_read would accept the file. Only probe_save needs it: a real load rebuilds the world, which is slow.
 extern bool save_valid(const char *path);

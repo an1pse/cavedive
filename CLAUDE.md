@@ -41,14 +41,14 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - `gen.c` must make the same world from `WORLD_SEED`, or the edits in old saves land in different rock. `probe_gen` pins a hash of it.
 - Any change of the save format, a new `game_state` field included, must raise `VERSION` in `save.c`, and `FIXED_BYTES` if the part before the edits changes. Decide what happens to older versions, and add a fixture written once by the new build.
 - **Never regenerate `probes/fixtures/*.bin`.** If their tests fail, players' saves are broken.
-- The save is version 4: after the ladders it holds the beacon list (`u32` count, then `i32 x, y, z, u8 colour` each), and `game_state.beacons` is the last game field. Versions 2 and 3 still load, with no beacons, and refuse a beacon in hand or a `BEACON` cell, which they have no stock or entry for. Loading checks the list against the edits before it changes anything. The three fixtures `version2.bin`, `version3.bin` and `version4.bin` are never rewritten.
+- The save is version 4. Versions 2 and 3 still load, with no beacons, and refuse a beacon in hand or a `BEACON` cell, which they have no stock or entry for. The fixtures `version2.bin`, `version3.bin` and `version4.bin` are never rewritten.
 - `game_valid` (`game.c`) must accept every state that play can reach. A state that it rejects can't be saved.
 - Append new block types at the end of the enum, because saves and atlas tiles use the numbers. `BEACON` took tile 19, so the next one would land on the ladder sprite.
 
 ## Structure
 
 - Headers include in one direction: `winrend.h` ← `vixx.h` ← `gfx.h` ← `app.h`. GL-free sources include only `vixx.h` (or `mem.h`). Only `app.c`, `session.c`, `input.c`, `capture.c` and `main.c` include `app.h`.
-- The rules of play are GL-free (`game.c`, `dig.c`, `ladder.c`, `menu.c`): they change state, blocks and light. `edit.c` and `session.c` call them, then re-mesh.
+- The rules of play are GL-free (`game.c`, `dig.c`, `ladder.c`, `beacon.c`, `menu.c`): they change state, blocks and light. `edit.c` and `session.c` call them, then re-mesh.
 - `app_run` (`app.c`) is the frame loop, and its order matters. Edits and losing come before `light_texture_sync`, so that their light shows in the same frame. The HUD, the held item and the menus come after `post_end`, so that the darkness effect doesn't touch them.
 - Time is the frame's `dt` and `game.game_time`, never the wall clock, or captures stop being repeatable.
 - While a menu is open, the world takes no input, and survival and game time stand still. Each input function checks `menu.open` itself.
@@ -61,7 +61,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - A player's edit is `world_set_block`, then `light_block_changed`, then `chunk_rebuild_around`. Generation and save loading use `world_write_block`, which isn't logged as an edit.
 - After you replace the world, call `light_rebuild_all`, then `upload_world`.
 - A `CACHE` block and its entry in `caches` exist together, as do ladder cells and their record in `placed_ladders`. Change them only through `cache_drop` and `cache_take`, or `ladder_place` and `ladder_take`. `world_generate` clears neither list.
-- A `BEACON` block and its entry in `placed_beacons` (position and colour 0..5) exist together, at most 6. Change them only through `beacon_place` and `beacon_take`. A beacon is non-solid, lights nothing, and stands on the floor as a 0.3 wide, 0.5 tall box. `world_generate` doesn't clear the list; `save_read` does, and restores it.
+- A `BEACON` block and its entry in `placed_beacons` exist together. Change them only through `beacon_place` and `beacon_take`. `world_generate` doesn't clear the list; `save_read` does, and restores it.
 - A ladder spans up to 8 cells. Copy its record before `dig_step`, which makes the pointer invalid, and re-mesh what `ladder_affected_chunks` returns.
 - "Solid" has three meanings. `block_solid` is for meshing and light. `world_blocks_player` adds bridges. `world_raycast` also hits lamps, caches, ladders and beacons, where they are drawn.
 - Change `game.held` through `game_select` or `game_toggle_held`, because a lamp, ladder or beacon can be in hand only while one is in stock.
@@ -75,7 +75,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - `draw` expects blending to be off, and `ui_end` turns it off again.
 - Every step of the darkness effect must change nothing at 0.
 - Keep the HUD small. The owner rejected an Infiniminer-style HUD.
-- The compass strip at the top of the HUD: north is -z, bearings run clockwise, and the heading is `yaw + 90`. The maths (bearing, pinning, above or below) is in `compass.c`, which is GL-free and has a probe. `hud.c` only draws what `compass_marks` and `compass_heading` return.
+- The compass maths lives in `compass.c`, which is GL-free and has a probe. `hud.c` only draws what it returns.
 
 ## Atlas
 
@@ -90,6 +90,6 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 | y 96 to 127 | 32×32 sprites in hand: shovel, drill, better drill, lamp |
 | y 128 to 191 | The 32×32 sprite of the beacon in hand at (0, 128). The rest is free |
 
-- Alpha 255 is lit, 200 is emissive, and 0 is cut out. Among the tiles only ladders may have cut-outs. Beacons use tile 19, and tiles 22 to 27 (`22 + colour`) for their six colours. In a solid block the player would see through the rock.
+- Alpha 255 is lit, 200 is emissive, and 0 is cut out. Among the tiles only ladders may have cut-outs. In a solid block the player would see through the rock. Beacons use tile 19 and tiles 22 to 27, `22 + colour`.
 - The tiles share one random stream. Give new art a generator of its own, or every later tile changes.
 - A held sprite may be cut off only at its bottom edge, which sits on the screen's bottom edge. So `held_pose.dy` is never negative.
