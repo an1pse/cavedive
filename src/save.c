@@ -195,6 +195,8 @@ static bool take_game(reader *r, uint32_t version, game_state *g) {
     g->game_time = take_f32(r);
     g->ladders   = version >= 3 ? take_i32(r) : 0;
     g->beacons   = 0; // not saved yet
+    // The stock isn't saved, so a beacon in hand has none to hold on load. The version that stores beacons removes this.
+    if (g->held == HELD_BEACON) g->held = HELD_TOOL;
     return lantern <= 1 && owned <= 1 && game_valid(g);
 }
 

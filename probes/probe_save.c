@@ -271,6 +271,17 @@ static void test_round_trip(void) {
 
 // Files that earlier builds wrote, here and in the next test. Never write either again: if these fail, players' saves
 // are broken.
+// Beacons aren't saved yet, so a beacon in hand loads as the tool, and the save still loads.
+static void test_beacon_in_hand(void) {
+    fresh_game();
+    game.beacons = 1; game.held = HELD_BEACON;
+    CHECK(save_write(path, (vec3s){256, 44.501f, 259}, -90, 5));
+    game.held = HELD_LAMP; // so that a loaded `held` can't be a leftover
+    vec3s feet; float yaw, pitch;
+    CHECK(save_read(path, &feet, &yaw, &pitch));
+    CHECK(game.held == HELD_TOOL); CHECK_INT(game.beacons, 0); CHECK(game_valid(&game));
+}
+
 static void test_old_save(void) {
     ladder_game(); // what is there before the load must not show after it
     vec3s feet; float yaw, pitch;
@@ -457,7 +468,7 @@ static void test_rules(void) {
         { AT_TOOL, -1u, 0 }, { AT_TOOL, 3, 0 }, { AT_TOOL, 2, 1 },
         { AT_PACK, -1u, 0 }, { AT_PACK, 4, 0 }, { AT_PACK, 3, 1 }, { AT_PACK, 0, 0 }, // carries 13 of 10
         { AT_LAMPS, -1u, 0 }, { AT_LAMPS, 0, 0 }, { AT_LAMPS, 1, 1 }, // one is in hand
-        { AT_HELD, -1u, 0 }, { AT_HELD, 2, 1 }, { AT_HELD, 3, 0 }, { AT_HELD, 0x101, 0 }, { AT_HELD, 0, 1 },
+        { AT_HELD, -1u, 0 }, { AT_HELD, 2, 1 }, { AT_HELD, 3, 1 }, /* a beacon in hand loads as the tool until beacons are saved */ { AT_HELD, 4, 0 }, { AT_HELD, 0x101, 0 }, { AT_HELD, 0, 1 },
         { AT_LADDERS, -1u, 0 }, { AT_LADDERS, 0, 1 }, { AT_LADDERS, INT32_MAX, 1 },
         { AT_CARRIED, -1u, 0 }, { AT_CARRIED, 20, 1 }, { AT_CARRIED, 21, 0 },
         { AT_FUEL, float_bits(-1), 0 }, { AT_FUEL, float_bits(300), 1 }, { AT_FUEL, float_bits(300.5f), 0 },
@@ -733,6 +744,7 @@ int main(int argc, char **argv) {
     test_edit_log();
     test_pinned();
     test_round_trip();
+    test_beacon_in_hand();
     test_old_save();
     test_version3_fixture();
     test_format();
