@@ -25,6 +25,7 @@ set(CAVEDIVE_CORE
     src/dig.c
     src/ladder.c
     src/beacon.c
+    src/model.c
     src/compass.c
     src/menu.c
     src/viewmodel.c
@@ -88,6 +89,7 @@ cavedive_probe(beacon)
 cavedive_probe(compass)
 cavedive_probe(menu)
 cavedive_probe(viewmodel)
+cavedive_probe(model)
 if(NOT WIN32) # they use POSIX calls to make writing and allocating fail
     cavedive_probe(mem)
     cavedive_probe(save)

@@ -15,19 +15,6 @@
 // From a ladder's side to the outer edge of its rail, in blocks, as the wide faces draw it.
 #define RAIL_MARGIN ((RAIL_TEXEL - TEXEL_INSET) / (ATLAS_TILE_TEXELS - 2 * TEXEL_INSET))
 
-// `right` and `up` are the texture's axes as seen from outside the cube, and right x up = normal.
-static const struct { int normal[3], right[3], up[3]; } cube_faces[6] = {
-    { { 0, 0, -1 }, { -1, 0,  0 }, { 0, 1,  0 } },
-    { { 0, 0,  1 }, {  1, 0,  0 }, { 0, 1,  0 } },
-    { { -1, 0, 0 }, {  0, 0,  1 }, { 0, 1,  0 } },
-    { {  1, 0, 0 }, {  0, 0, -1 }, { 0, 1,  0 } },
-    { { 0, -1, 0 }, {  1, 0,  0 }, { 0, 0,  1 } },
-    { { 0,  1, 0 }, {  1, 0,  0 }, { 0, 0, -1 } },
-};
-
-// Two counter-clockwise triangles, as positions along (right, up).
-static const int face_corners[6][2] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { 1, 1 }, { -1, 1 }, { -1, -1 } };
-
 // The machine's screen and keys are only on its front, +Z; their other faces are plain chassis.
 static int face_tile(block_type b, int face) {
     bool front = cube_faces[face].normal[2] > 0;

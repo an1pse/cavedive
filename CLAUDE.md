@@ -79,7 +79,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 
 ## Atlas
 
-`python3 tools/gen_atlas.py` draws `assets/atlas.png` and overwrites any repainting by hand. It is 128×192 RGBA, with v growing downward. In code, u divides by `ATLAS_W` and v by `ATLAS_H`, never one size for both.
+`python3 tools/gen_atlas.py` draws `assets/atlas.png` and overwrites any repainting by hand. It is 256×256 RGBA, with v growing downward. In code, u divides by `ATLAS_W` and v by `ATLAS_H`, never one size for both.
 
 | Where | What |
 | --- | --- |
@@ -89,7 +89,11 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 | y 64 to 95 | The font, ASCII 32 to 95, in 8×8 cells, 16 per row |
 | y 96 to 127 | 32×32 sprites in hand: shovel, drill, better drill, lamp |
 | y 128 to 191 | The 32×32 sprite of the beacon in hand at (0, 128). The rest is free |
+| x 128 to 255 | Model art, packed in rows from the top by `tools/gen_models.py` (the lowest rows are free) |
+| (0, 192) to (95, 195) | The beacon's gems, 4×4 px facets, one 16 px column per colour (`MODEL_GEM_STRIDE`) |
 
 - Alpha 255 is lit, 200 is emissive, and 0 is cut out. Among the tiles only ladders may have cut-outs. In a solid block the player would see through the rock. Beacons use tile 19 and tiles 22 to 27, `22 + colour`.
+- Every tile keeps its pixel position, so `ATLAS_TILE_TEXELS` is a plain 16, not derived from `ATLAS_W`.
+- **Models.** `tools/gen_models.py` defines the box models (lamp, cache, beacon, machine) and paints their faces into the model region. `gen_atlas.py` runs it, so one `python3 tools/gen_atlas.py` makes the PNG and both generated headers, `src/models_data.h` and `src/model_bounds.h`. Regenerate and commit them with the PNG, and never edit them by hand. Repainting the PNG by hand is lost on the next run. Every box emits all 6 faces, and faces may share painted patches. Model art has no cut-outs.
 - The tiles share one random stream. Give new art a generator of its own, or every later tile changes.
 - A held sprite may be cut off only at its bottom edge, which sits on the screen's bottom edge. So `held_pose.dy` is never negative.

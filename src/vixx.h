@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "winrend.h"
 #include "mem.h"
+#include "model_bounds.h" // generated: the world models' bounds and MODEL_GEM_STRIDE
 // nob checks realloc only with assert, which the default build turns off.
 #define NOB_REALLOC mem_realloc
 #include "nob.h"
@@ -23,10 +24,10 @@
 #define VERTEX_FLOATS 8
 
 // UV (0, 0) is the PNG's top-left corner, and v grows downward. Every u divides by ATLAS_W and every v by ATLAS_H.
-#define ATLAS_W 128 // pixels
-#define ATLAS_H 192
+#define ATLAS_W 256 // pixels
+#define ATLAS_H 256
 #define ATLAS_TILES_PER_ROW 8
-#define ATLAS_TILE_TEXELS (ATLAS_W / ATLAS_TILES_PER_ROW)
+#define ATLAS_TILE_TEXELS 16
 #define ATLAS_TILE_U ((float)ATLAS_TILE_TEXELS / ATLAS_W) // a tile's size in UV units
 #define ATLAS_TILE_V ((float)ATLAS_TILE_TEXELS / ATLAS_H)
 
@@ -80,6 +81,20 @@ static inline block_type agate_for_rock(block_type rock) {
 // The axis that a ladder's cells, and its rails, run along: 0 x, 1 y, 2 z.
 static inline int ladder_axis(block_type b) { return b == BRIDGE_X ? 0 : b == BRIDGE_Z ? 2 : 1; }
 
+// The faces of a cube, in the order that meshes and models list them. `right` and `up` are the texture's axes as seen from
+// outside the cube, and right x up = normal.
+static const struct { int normal[3], right[3], up[3]; } cube_faces[6] = {
+    { { 0, 0, -1 }, { -1, 0,  0 }, { 0, 1,  0 } },
+    { { 0, 0,  1 }, {  1, 0,  0 }, { 0, 1,  0 } },
+    { { -1, 0, 0 }, {  0, 0,  1 }, { 0, 1,  0 } },
+    { {  1, 0, 0 }, {  0, 0, -1 }, { 0, 1,  0 } },
+    { { 0, -1, 0 }, {  1, 0,  0 }, { 0, 0,  1 } },
+    { { 0,  1, 0 }, {  1, 0,  0 }, { 0, 0, -1 } },
+};
+
+// Two counter-clockwise triangles, as positions along (right, up).
+static const int face_corners[6][2] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { 1, 1 }, { -1, 1 }, { -1, -1 } };
+
 // The box a block is drawn as, relative to the centre of its cell. Aiming hits the same box.
 static inline void block_box(block_type b, float lo[3], float hi[3]) {
     const float panel = 0.5f - 2 / 16.0f, slab = 0.5f - 3 / 16.0f; // the inner sides of a wall ladder and a bridge
@@ -112,6 +127,26 @@ typedef struct {
     size_t count;
     size_t capacity;
 } vx_mesh;
+
+// Box models, drawn from the generated data in models_data.h (tools/gen_models.py). Coordinates are in blocks. World models
+// are relative to their cell's centre, with the floor at y = -0.5; the machine to the centre of the cell at
+// wrld.machine_origin, spanning -0.5 to 2.5; held models stand in their own space, the grip at the origin, pointing -z.
+typedef enum { MODEL_LAMP, MODEL_CACHE, MODEL_BEACON, MODEL_MACHINE,
+               MODEL_DRILL0, MODEL_DRILL1, MODEL_DRILL2, MODEL_HELD_LAMP, MODEL_HELD_LADDER, MODEL_HELD_BEACON,
+               MODEL_COUNT } model_id;
+typedef enum { PART_BODY, PART_BIT, PART_GEM } model_part;
+// Face order is that of cube_faces; uv is in atlas pixels (x0, y0, x1, y1).
+typedef struct { float lo[3], hi[3]; uint16_t uv[6][4]; uint8_t part; } model_box;
+typedef struct { const model_box *boxes; int count; float lo[3], hi[3]; } model_def;
+extern const model_def MODELS[MODEL_COUNT]; // zeroed for the models that don't exist yet
+
+// Appends every face of every box of model m, moved by (x, y, z), to the mesh. PART_GEM faces take the art of beacon colour
+// gem_colour (-1 counts as 0). Returns the vertices added.
+extern int model_emit(vx_mesh *mesh, model_id m, int gem_colour, float x, float y, float z);
+
+// Where the shader samples light for a point p on a face with normal n. With use_box, a p inside the box (lo, hi) moves along n to
+// the box's face on that side; the shader's step past that face then lands in the cell outside. Otherwise p stays.
+extern vec3s light_sample_point(vec3s p, vec3s n, bool use_box, vec3s box_lo, vec3s box_hi);
 
 typedef struct {
     block_type blocks[CHUNK_VOLUME];

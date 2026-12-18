@@ -8,9 +8,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from png import write_png
+import gen_models
 
-WIDTH = 128
-HEIGHT = 192
+WIDTH = 256
+HEIGHT = 256
 TILE = 16
 TILES_PER_ROW = 8
 CELL = 8
@@ -542,9 +543,11 @@ def main():
     put_sprite(*BEACON_SPRITE, beacon_sprite())
 
     put(*WHITE_TEXEL, 255, 255, 255)
+    gen_models.paint(put)
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     write_png(os.path.join(root, "assets", "atlas.png"), WIDTH, HEIGHT, bytes(pixels))
+    gen_models.write_headers(root)
 
 
 if __name__ == "__main__":

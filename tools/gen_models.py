@@ -1,0 +1,692 @@
+#!/usr/bin/env python3
+"""Box models and their painted art. gen_atlas.py runs this: paint() draws the art into the atlas, and write_headers()
+writes src/models_data.h and src/model_bounds.h. Never edit those headers by hand.
+
+A model is a list of boxes in model units (1/16 of a block, 1 texel per unit for the world models). Each box face names
+a texture (Tex), and the generator paints one patch of the atlas for every (texture, face size) pair, then packs them.
+Boxes may share patches, so a row of keycaps costs one keycap's texels.
+
+Where the art goes in the 256 x 256 atlas (x, y in pixels), outside everything gen_atlas.py draws:
+  * x 128 to 255, y 0 to 255: the model region, packed in rows from the top by pack(). The patches of all models share it.
+  * x 0 to 95, y 192 to 195: the gems of the beacon, one 16 px wide column per colour (MODEL_GEM_STRIDE), each with the
+    patches gem_top, gem_side and gem_bottom of 4 px in a row. Colour 0 is the one the model's UVs name.
+Everything else, below x 128 or y 192, is the blocks, the font, the held sprites and room to spare.
+"""
+import math
+import os
+import random
+import zlib
+
+LIT = 255
+EMISSIVE = 200
+
+BE = (217, 203, 168)
+LB = (236, 226, 198)
+SHD = (180, 166, 134)
+RO = (196, 69, 44)
+RD = (150, 48, 30)
+GR = (150, 156, 164)
+DG = (96, 100, 108)
+DK = (46, 44, 42)
+DM = (74, 77, 82)
+STL = (120, 126, 134)
+GN = (93, 255, 154)
+AG = (220, 40, 30)
+WD = (120, 82, 46)
+SCR = (8, 22, 12)
+BEACON_RGB = [(230, 80, 200), (80, 220, 230), (240, 220, 70), (150, 110, 255), (240, 240, 240), (255, 120, 90)]  # BEACON_RGB in vixx.h
+
+REGION = 128, 0, 256, 256  # the model region: x0, y0, x1, y1
+GEM_ORIGIN = 0, 192
+GEM_STRIDE = 16
+GEM_PATCH = 4
+GEM_KINDS = {"gem_top": 0, "gem_side": 4, "gem_bottom": 8}  # x offsets inside a colour's column
+
+FACES = ["nz", "pz", "nx", "px", "ny", "py"]  # the mesher's cube_faces order
+
+
+def shade(c, k):
+    return tuple(min(255, max(0, v * k)) for v in c[:3]) + tuple(c[3:])
+
+
+# ---------------------------------------------------------------- painting
+
+GLYPHS = {  # 3 x 5
+    "A": ".#.|#.#|###|#.#|#.#", "B": "##.|#.#|##.|#.#|##.", "C": ".##|#..|#..|#..|.##", "D": "##.|#.#|#.#|#.#|##.",
+    "E": "###|#..|##.|#..|###", "G": ".##|#..|#.#|#.#|.##", "I": "###|.#.|.#.|.#.|###", "K": "#.#|#.#|##.|#.#|#.#",
+    "L": "#..|#..|#..|#..|###", "M": "#.#|###|###|#.#|#.#", "N": "##.|#.#|#.#|#.#|#.#", "O": ".#.|#.#|#.#|#.#|.#.",
+    "R": "##.|#.#|##.|#.#|#.#", "S": ".##|#..|.#.|..#|##.", "T": "###|.#.|.#.|.#.|.#.", "V": "#.#|#.#|#.#|#.#|.#.",
+    "0": "###|#.#|#.#|#.#|###", "1": ".#.|##.|.#.|.#.|###", "2": "##.|..#|.#.|#..|###", "-": "...|...|###|...|...",
+    ">": "#..|.#.|..#|.#.|#..", "_": "...|...|...|...|###", " ": "...|...|...|...|...", ".": "...|...|...|...|.#.",
+}
+
+
+class Canvas:
+    def __init__(self, w, h, base):
+        self.w, self.h = w, h
+        self.px = [[tuple(base) + (LIT,) if len(base) == 3 else tuple(base) for _ in range(w)] for _ in range(h)]
+
+    def set(self, x, y, c):
+        if 0 <= x < self.w and 0 <= y < self.h:
+            self.px[y][x] = tuple(c) if len(c) == 4 else tuple(c) + (LIT,)
+
+    def rect(self, x, y, w, h, c):
+        for yy in range(y, y + h):
+            for xx in range(x, x + w):
+                self.set(xx, yy, c)
+
+    def mul(self, x, y, k):
+        if 0 <= x < self.w and 0 <= y < self.h:
+            self.px[y][x] = shade(self.px[y][x], k)
+
+    def noise(self, rng, amount):
+        for y in range(self.h):
+            for x in range(self.w):
+                self.mul(x, y, 1 + (rng.random() - 0.5) * 2 * amount)
+
+    def bevel(self):
+        for x in range(self.w):
+            if self.h > 1:
+                self.mul(x, 0, 1.1)
+                self.mul(x, self.h - 1, 0.84)
+        for y in range(self.h):
+            if self.w > 1:
+                self.mul(0, y, 1.06)
+                self.mul(self.w - 1, y, 0.88)
+
+    def seam(self, horizontal, at):
+        if horizontal:
+            if 0 < at < self.h - 1:
+                for x in range(self.w):
+                    self.mul(x, at, 0.68)
+                    self.mul(x, at + 1, 1.07)
+        elif 0 < at < self.w - 1:
+            for y in range(self.h):
+                self.mul(at, y, 0.68)
+                self.mul(at + 1, y, 1.07)
+
+    def screws(self):
+        if self.w < 5 or self.h < 5:
+            return
+        big = self.w >= 8 and self.h >= 8
+        for x, y in ((1, 1), (self.w - (3 if big else 2), 1), (1, self.h - (3 if big else 2)),
+                     (self.w - (3 if big else 2), self.h - (3 if big else 2))):
+            if big:
+                self.set(x, y, (200, 196, 180))
+                self.set(x + 1, y, (60, 58, 54))
+                self.set(x, y + 1, (60, 58, 54))
+                self.set(x + 1, y + 1, (36, 34, 32))
+            else:
+                self.set(x, y, (58, 56, 52))
+
+    def scuffs(self, rng, density, chip):
+        for _ in range(max(1, int(self.w * self.h * density))):
+            x, y = rng.randrange(self.w), rng.randrange(self.h)
+            if rng.random() < 0.6:  # worn edges first
+                if rng.random() < 0.5:
+                    x = 0 if x < self.w / 2 else self.w - 1
+                else:
+                    y = 0 if y < self.h / 2 else self.h - 1
+            self.set(x, y, chip if rng.random() < 0.55 else shade(self.px[y][x], 0.72))
+        if self.w >= 6 and self.h >= 6:  # a scratch
+            x, y = rng.randrange(self.w - 4), rng.randrange(self.h - 3)
+            for i in range(4):
+                self.set(x + i, y + i // 2, shade(self.px[y + i // 2][x + i], 1.22))
+
+    def grime(self, amount):
+        for y in range(self.h):
+            k = 1 - amount * (y / max(1, self.h - 1)) ** 2
+            for x in range(self.w):
+                self.mul(x, y, k)
+
+    def vent(self, x, y, w, h):
+        for i in range(h):
+            for xx in range(x, x + w):
+                self.mul(xx, y + i, 0.35 if i % 2 == 0 else 1.08)
+
+    def text(self, x, y, s, c):
+        for i, ch in enumerate(s):
+            for r, row in enumerate(GLYPHS[ch].split("|")):
+                for q, bit in enumerate(row):
+                    if bit == "#":
+                        self.set(x + i * 4 + q, y + r, c)
+
+
+def at(v, size):
+    return v if v >= 0 else size + v
+
+
+def k_panel(w, h, rng, base=BE, screws=False, seams=(), scuff=0.05, grime=0.0, chip=STL, bevel=True, noise=0.035,
+            ops=()):
+    c = Canvas(w, h, base)
+    c.noise(rng, noise)
+    for direction, f in seams:
+        c.seam(direction == "h", int((h if direction == "h" else w) * f))
+    if bevel:
+        c.bevel()
+    if screws:
+        c.screws()
+    for op in ops:
+        kind = op[0]
+        if kind == "vent":
+            c.vent(at(op[1], w), at(op[2], h), op[3], op[4])
+        elif kind == "text":
+            c.text(at(op[1], w), at(op[2], h), op[3], op[4])
+        elif kind == "led":
+            c.set(at(op[1], w), at(op[2], h), op[3])
+        elif kind == "rect":
+            c.rect(at(op[1], w), at(op[2], h), op[3], op[4], op[5])
+    c.scuffs(rng, scuff, chip)
+    if grime:
+        c.grime(grime)
+    return c
+
+
+def k_plate(w, h, rng, text="CAVEDIVE"):
+    """A dark nameplate with pale stencil letters, on beige."""
+    c = k_panel(w, h, rng, BE, seams=(), scuff=0.03)
+    c.rect(3, 0, w - 6, h, DM)
+    c.rect(4, 1, w - 8, h - 2, DK)
+    c.text(5 + (w - 10 - len(text) * 4 + 1) // 2, (h - 5) // 2, text, LB)
+    for x in (1, w - 2):
+        c.set(x, h // 2, (60, 58, 54))
+    return c
+
+
+def k_screen(w, h, rng, title=""):
+    c = Canvas(w, h, SCR)
+    for y in range(1, h, 2):
+        for x in range(w):
+            c.mul(x, y, 0.8)
+    y = 1
+    if title:
+        c.text(2, 1, title, GN + (EMISSIVE,))
+        y = 7
+    while y < h - 1:
+        x = 2
+        while x < w - 3:
+            run = rng.randint(2, 5)
+            for i in range(run):
+                c.set(x + i, y, GN + (EMISSIVE,))
+            x += run + rng.randint(1, 2)
+            if rng.random() < 0.12:
+                break
+        y += 2
+    c.rect(w - 4, h - 2, 2, 1, GN + (EMISSIVE,))  # the cursor
+    c.set(0, 0, (60, 100, 76))  # a glint
+    return c
+
+
+def k_glass_edge(w, h, rng):
+    c = Canvas(w, h, (20, 30, 24))
+    c.noise(rng, 0.2)
+    c.set(0, 0, (70, 100, 80))
+    c.set(w - 1, h - 1, (4, 10, 6))
+    return c
+
+
+def k_tray(w, h, rng):
+    """The keyboard's tray, with a dark well under every key."""
+    c = k_panel(w, h, rng, SHD, scuff=0.04)
+    for col in range(12):
+        for row in range(3):
+            for dy in range(4):
+                for dx in range(4):
+                    c.mul(2 + 3 * col - 1 + dx, 2 + 3 * row - 1 + dy, 0.6)
+    return c
+
+
+def k_keytop(w, h, rng, base=LB):
+    c = Canvas(w, h, base)
+    c.rect(0, 0, w, 1, shade(base, 1.1))
+    c.rect(0, h - 1, w, 1, shade(base, 0.8))
+    if w > 1:
+        c.rect(w - 1, 0, 1, h, shade(base, 0.86))
+    return c
+
+
+def k_keyside(w, h, rng, base=LB):
+    c = Canvas(w, h, shade(base, 0.82))
+    if h > 1:
+        c.rect(0, 0, w, 1, shade(base, 0.7))
+    if w > 1:
+        c.rect(w - 1, 0, 1, h, shade(base, 0.62))
+    return c
+
+
+def k_hazard(w, h, rng):
+    """A dark plinth side with a dashed warning stripe and a rivet row."""
+    c = k_panel(w, h, rng, DK, scuff=0.06, noise=0.06)
+    for x in range(w):
+        if (x // 4) % 2 == 0:
+            c.set(x, h // 2, RO)
+    for x in range(3, w, 8):
+        c.set(x, 0, (150, 150, 146))
+    return c
+
+
+def k_hood_in(w, h, rng):
+    """The inside of the hood: dark, soot-streaked."""
+    c = k_panel(w, h, rng, (88, 84, 74), scuff=0.08, noise=0.08, chip=STL)
+    c.grime(0.4)
+    return c
+
+
+def k_post(w, h, rng):
+    c = k_panel(w, h, rng, BE, seams=(("h", 0.5),), scuff=0.18, chip=STL)
+    return c
+
+
+def k_flame(w, h, rng):
+    """Emissive: orange at the glass, hotter toward the middle."""
+    c = Canvas(w, h, (255, 135, 45, EMISSIVE))
+    for y in range(h):
+        for x in range(w):
+            d = abs(x - (w - 1) / 2) / max(1, w / 2) + abs(y - (h - 1) * 0.6) / max(1, h / 2)
+            c.set(x, y, (255, 215, 120, EMISSIVE) if d < 0.7 else (255, 170, 70, EMISSIVE) if d < 1.1 else (255, 120, 40, EMISSIVE))
+    for _ in range(max(1, w * h // 10)):
+        c.set(rng.randrange(w), rng.randrange(h), (255, 235, 160, EMISSIVE))
+    return c
+
+
+def k_core(w, h, rng):
+    c = Canvas(w, h, (255, 232, 150, EMISSIVE))
+    for _ in range(max(1, w * h // 4)):
+        c.set(rng.randrange(w), rng.randrange(h), (255, 250, 220, EMISSIVE) if rng.random() < 0.6 else (255, 205, 110, EMISSIVE))
+    return c
+
+
+def k_soot(w, h, rng):
+    c = Canvas(w, h, (40, 34, 30))
+    c.noise(rng, 0.25)
+    for _ in range(max(1, w * h // 6)):
+        c.set(rng.randrange(w), rng.randrange(h), (22, 18, 16))
+    return c
+
+
+def k_ribs(w, h, rng):
+    """The beacon's post: a gripped, ribbed dark post."""
+    c = Canvas(w, h, DK)
+    for y in range(h):
+        for x in range(w):
+            c.mul(x, y, 1.25 if y % 2 == 0 else 0.9)
+    c.noise(rng, 0.06)
+    c.set(0, 0, (110, 112, 120))
+    return c
+
+
+def k_wood(w, h, rng, plank=2, base=WD):
+    c = Canvas(w, h, base)
+    for y in range(h):
+        k = 1 + ((y // plank) % 3 - 1) * 0.08
+        for x in range(w):
+            c.mul(x, y, k)
+        if y % plank == plank - 1 and y < h - 1:
+            for x in range(w):
+                c.mul(x, y, 0.62)
+    c.noise(rng, 0.05)
+    for _ in range(max(2, w * h // 12)):  # grain
+        x, y = rng.randrange(w), rng.randrange(h)
+        for i in range(rng.randint(2, 4)):
+            c.mul(x + i, y, 0.8)
+    for y in range(0, h, plank):  # nails
+        c.set(0, y, (170, 170, 168))
+        c.set(w - 1, y, (170, 170, 168))
+    return c
+
+
+def k_crate_in(w, h, rng):
+    c = k_wood(w, h, rng, plank=2, base=(70, 52, 36))
+    for y in range(1, h - 1):
+        for x in range(1, w - 1):
+            c.set(x, y, shade((36, 28, 22), 1 + (rng.random() - 0.5) * 0.4))
+    for _ in range(w * h // 8):
+        c.set(rng.randrange(1, w - 1), rng.randrange(1, h - 1), (96, 76, 48))  # straw
+    return c
+
+
+def k_agate(w, h, rng, seed=0):
+    c = Canvas(w, h, (150, 30, 20))
+    for y in range(h):
+        for x in range(w):
+            t = (math.sin(((x + 3 * seed) * 0.9 + (y + seed) * 0.5 + 3 * math.sin((y + seed) * 0.6 + x * 0.3)) * 1.3) + 1) / 2
+            c.set(x, y, (70 + 155 * t, 8 + 40 * t, 12 + 20 * t))
+    for _ in range(max(1, w * h // 7)):
+        c.set(rng.randrange(w), rng.randrange(h), (255, 205, 190))
+    c.bevel()
+    return c
+
+
+def k_bracket(w, h, rng):
+    c = Canvas(w, h, DM)
+    c.noise(rng, 0.08)
+    c.bevel()
+    c.set(w // 2, h // 2, (170, 172, 176))
+    c.set(w // 2, min(h - 1, h // 2 + 1), (30, 30, 32))
+    c.scuffs(rng, 0.1, GR)
+    return c
+
+
+def k_slat(w, h, rng):
+    c = Canvas(w, h, RO)
+    c.noise(rng, 0.05)
+    c.bevel()
+    c.scuffs(rng, 0.08, shade(RO, 1.3))
+    return c
+
+
+KINDS = {"panel": k_panel, "plate": k_plate, "screen": k_screen, "glass_edge": k_glass_edge, "tray": k_tray,
+         "keytop": k_keytop, "keyside": k_keyside, "hazard": k_hazard, "hood_in": k_hood_in, "post": k_post,
+         "flame": k_flame, "core": k_core, "soot": k_soot, "ribs": k_ribs, "wood": k_wood, "crate_in": k_crate_in,
+         "agate": k_agate, "bracket": k_bracket, "slat": k_slat}
+
+
+def gem_canvas(kind, rgb):
+    """A 4 x 4 facet of a gem, emissive. A gem is lit from the upper left."""
+    light = tuple(min(255, c * 1.25 + 30) for c in rgb)
+    dark = tuple(c * 0.55 for c in rgb)
+    c = Canvas(GEM_PATCH, GEM_PATCH, rgb + (EMISSIVE,))
+    for y in range(GEM_PATCH):
+        for x in range(GEM_PATCH):
+            if kind == "gem_top":
+                col = light if x + y < 3 else dark if x + y > 3 else rgb
+            elif kind == "gem_side":
+                col = light if x == 0 or y == 0 else dark if x == 3 or y == 3 else rgb
+            else:
+                col = dark if x + y > 2 else shade(rgb, 0.75)
+            c.set(x, y, tuple(col) + (EMISSIVE,))
+    if kind != "gem_bottom":
+        c.set(1, 1, (255, 255, 255, EMISSIVE))
+    return c
+
+
+# ---------------------------------------------------------------- patches and boxes
+
+class Tex:
+    def __init__(self, kind, cap=None, exact=False, **kw):
+        self.kind, self.cap, self.exact, self.kw = kind, cap, exact, kw
+        self.key = (kind, cap, exact, tuple(sorted(kw.items())))
+
+
+class Patch:
+    def __init__(self, tex, w, h):
+        self.tex, self.w, self.h = tex, w, h
+        self.x = self.y = None
+        self.fixed = None
+
+
+patches = {}
+
+
+def patch_for(tex, w, h):
+    if tex.cap and tex.exact:
+        w, h = tex.cap
+    elif tex.cap:
+        w, h = min(w, tex.cap[0]), min(h, tex.cap[1])
+    key = tex.key + (w, h)
+    if key not in patches:
+        patches[key] = Patch(tex, w, h)
+    return patches[key]
+
+
+def ceil_units(v):
+    return max(1, int(math.ceil(v - 1e-9)))
+
+
+class Box:
+    def __init__(self, lo, size, faces, part="PART_BODY"):
+        self.lo = tuple(float(v) for v in lo)
+        self.hi = tuple(self.lo[a] + size[a] for a in range(3))
+        self.part = part
+        sx, sy, sz = (ceil_units(s) for s in size)
+        dims = [(sx, sy), (sx, sy), (sz, sy), (sz, sy), (sx, sz), (sx, sz)]
+        self.faces = []
+        for name, (w, h) in zip(FACES, dims):
+            tex = faces.get(name) or (faces.get("sides") if name in ("nx", "px", "nz", "pz") else None) or faces["all"]
+            self.faces.append(patch_for(tex, w, h))
+
+
+def box(lo, size, all=None, **faces):
+    faces["all"] = all
+    return Box(lo, size, faces)
+
+
+def gem_box(lo, size):
+    boxf = Box.__new__(Box)
+    boxf.lo = tuple(float(v) for v in lo)
+    boxf.hi = tuple(boxf.lo[a] + size[a] for a in range(3))
+    boxf.part = "PART_GEM"
+    kinds = ["gem_side"] * 4 + ["gem_bottom", "gem_top"]
+    boxf.faces = []
+    for kind in kinds:
+        key = (kind, None, False, ())
+        if key not in patches:
+            p = Patch(Tex(kind), GEM_PATCH, GEM_PATCH)
+            p.fixed = GEM_ORIGIN[0] + GEM_KINDS[kind], GEM_ORIGIN[1]
+            patches[key] = p
+        boxf.faces.append(patches[key])
+    return boxf
+
+
+UNDER = Tex("panel", cap=(8, 8), exact=True, base=DM, scuff=0.12, bevel=False, noise=0.1)  # faces that look at the floor or at another box
+
+
+def build_lamp():
+    steel_base = Tex("panel", base=DK, screws=True, scuff=0.1, chip=GR)
+    plate = Tex("panel", base=BE, screws=True, seams=(("h", 0.5),), scuff=0.1)
+    cap = Tex("panel", base=RO, screws=True, scuff=0.12, chip=STL)
+    cap2 = Tex("panel", base=RD, scuff=0.12, chip=RO, seams=(("v", 0.5),))
+    knob = Tex("panel", base=DG, scuff=0.2, chip=GR)
+    post = Tex("post")
+    glass = Tex("flame")
+    core = Tex("core")
+    soot = Tex("soot")
+    b = [
+        box((-3, -8, -3), (6, 1, 6), all=steel_base, ny=UNDER),
+        box((-3, -7, -3), (6, 1, 6), all=plate, ny=UNDER),
+        box((-2, -6, -2), (4, 5, 4), all=glass),
+        box((-1, -5, -1), (2, 3, 2), all=core),
+        box((-3, -1, -3), (6, 1, 6), all=cap, ny=soot),
+        box((-2, 0, -2), (4, 1, 4), all=cap2, ny=UNDER),
+        box((-1, 1, -1), (2, 1, 2), all=knob, ny=UNDER),
+    ]
+    for x in (-3, 2):
+        for z in (-3, 2):
+            b.append(box((x, -6, z), (1, 5, 1), all=post, ny=UNDER, py=UNDER))
+    return b
+
+
+def build_cache():
+    wood = Tex("wood", plank=2)
+    inside = Tex("crate_in")
+    bracket = Tex("bracket")
+    hinge = Tex("bracket")
+    b = [
+        box((-4, -8, -3), (8, 4, 6), all=wood, py=inside, ny=UNDER),
+        box((-5, -4, 2), (10, 3, 1), all=Tex("wood", plank=3, base=(96, 70, 44)), ny=UNDER),
+    ]
+    for x in (-5, 3):
+        for z in (-4, 2):
+            b.append(box((x, -8, z), (2, 4, 2), all=bracket, ny=UNDER))
+    for x in (-4, 2):
+        b.append(box((x, -5, 3), (2, 2, 1), all=hinge))
+    chunks = [((-4, -4, -2), (3, 3, 3)), ((-1, -4, -2), (3, 3, 3)), ((2, -4, -1), (2, 3, 3)), ((-3, -4, 1), (3, 2, 2)),
+              ((-2, -1, -1), (3, 2, 3)), ((1, -8, -6), (2, 2, 2))]
+    for i, (lo, size) in enumerate(chunks):
+        b.append(box(lo, size, all=Tex("agate", seed=i)))
+    return b
+
+
+def build_beacon():
+    foot = Tex("panel", base=DK, screws=True, scuff=0.1, chip=GR)
+    collar = Tex("panel", base=DG, screws=True, scuff=0.12, chip=GR, seams=(("h", 0.5),))
+    return [
+        box((-2.5, -8, -2.5), (5, 1, 5), all=foot, ny=UNDER),
+        box((-1, -7, -1), (2, 4, 2), all=Tex("ribs"), ny=UNDER, py=UNDER),
+        box((-2, -3, -2), (4, 1, 4), all=collar, ny=UNDER),
+        gem_box((-2, -2, -2), (4, 4, 4)),
+    ]
+
+
+def build_machine():
+    """Beige terminal on a dark plinth, facing +z. Built in a 48 x 48 x 48 cube with the origin at its low corner, then
+    moved so that it spans -8 to 40 units, the cube of 3 cells that starts at the centre of the first."""
+    out = []
+
+    def m(lo, size, **faces):
+        out.append(box((lo[0] - 8, lo[1] - 8, lo[2] - 8), size, **faces))
+
+    body_front = Tex("panel", base=BE, screws=True, seams=(("v", 0.5),), scuff=0.07, grime=0.35)
+    body_back = Tex("panel", base=BE, screws=True, seams=(("h", 0.6),), scuff=0.07, grime=0.3,
+                    ops=(("vent", 6, 4, 20, 8), ("text", -14, -6, "MK-1", DK), ("led", -4, 3, RO), ("led", -6, 3, GN + (EMISSIVE,))))
+    body_side = Tex("panel", cap=(18, 13), base=BE, seams=(("h", 0.5),), scuff=0.1, grime=0.3)
+    beige_top = Tex("panel", cap=(22, 18), base=BE, scuff=0.1)
+    bevel = Tex("panel", cap=(21, 16), base=LB, scuff=0.08, noise=0.03)
+    bevel_edge = Tex("panel", base=LB, seams=(("v", 0.3),), scuff=0.1)
+    dark_top = Tex("panel", cap=(24, 24), base=DK, scuff=0.1, noise=0.07)
+    foot = Tex("panel", base=DK, scuff=0.15, chip=GR)
+
+    for x, z in ((2, 2), (40, 2), (2, 40), (40, 40)):
+        m((x, 0, z), (6, 1, 6), all=foot, ny=UNDER)
+    m((0, 1, 0), (48, 3, 48), sides=Tex("hazard"), py=dark_top, ny=UNDER)
+    m((2, 4, 0), (44, 26, 36), pz=body_front, nz=body_back, nx=body_side, px=body_side, py=beige_top, ny=UNDER)
+    m((3, 30, 2), (42, 2, 32), all=bevel_edge, py=bevel, ny=UNDER)
+
+    backing = Tex("panel", base=RD, seams=(("v", 0.5),), scuff=0.08, chip=RO, noise=0.06)
+    backing_edge = Tex("panel", base=RD, scuff=0.1)
+    slat = Tex("slat")
+    for x_back, x_slat, outward in ((1, 0, "nx"), (46, 47, "px")):
+        m((x_back, 4, 4), (1, 26, 28), all=backing_edge, **{outward: backing})
+        for i in range(5):
+            m((x_slat, 7 + 5 * i, 6), (1, 2, 24), all=slat)
+
+    # The hood around the screen, and the bezel and glass in it.
+    hood_out = Tex("panel", base=BE, screws=True, scuff=0.1, seams=(("h", 0.5),))
+    hood_edge = Tex("panel", base=SHD, scuff=0.12)
+    hood_in = Tex("hood_in")
+    m((5, 30, 36), (38, 2, 8), all=hood_edge, py=hood_out, pz=hood_out, ny=hood_in)
+    m((5, 12, 36), (38, 2, 8), all=hood_edge, pz=hood_out, py=hood_in, ny=UNDER)
+    m((5, 12, 36), (2, 18, 8), all=hood_edge, nx=hood_out, px=hood_in, pz=hood_out)
+    m((41, 12, 36), (2, 18, 8), all=hood_edge, px=hood_out, nx=hood_in, pz=hood_out)
+    bezel = Tex("panel", base=DK, screws=True, scuff=0.07, noise=0.08, ops=(("led", -2, -2, RO),))
+    m((7, 14, 36), (34, 16, 1), all=Tex("panel", base=DK, scuff=0.1), pz=bezel)
+    m((9, 16, 37), (30, 12, 1), all=Tex("glass_edge"), pz=Tex("screen", title="> DIG_"))
+
+    # The keyboard shelf, its end blocks and its keys.
+    shelf_front = Tex("panel", base=BE, seams=(("v", 0.25), ("v", 0.5), ("v", 0.75)), scuff=0.1, grime=0.3)
+    shelf_side = Tex("panel", base=BE, scuff=0.12)
+    m((4, 4, 36), (40, 5, 12), all=shelf_side, pz=shelf_front, py=Tex("tray"), ny=UNDER)
+    red = Tex("panel", base=RO, screws=True, scuff=0.1, chip=STL, seams=(("h", 0.5),))
+    for x in (0, 44):
+        m((x, 4, 36), (4, 5, 12), all=red, ny=UNDER)
+    for row in range(3):
+        for col in range(12):
+            base = RO if row == 2 and col >= 9 else LB
+            m((6 + 3 * col, 9, 38 + 3 * row), (2, 1, 2), all=Tex("keyside", base=base), py=Tex("keytop", base=base))
+
+    # The deck over the keyboard, and the twin monitors rising behind it.
+    deck_top = Tex("panel", base=BE, screws=True, seams=(("v", 0.5),), scuff=0.07,
+                   ops=(("vent", 3, 3, 16, 8), ("led", -5, 3, RO), ("led", -8, 3, GN + (EMISSIVE,)), ("led", -11, 3, AG)))
+    m((3, 32, 20), (42, 7, 14), all=Tex("panel", base=BE, scuff=0.1), pz=Tex("plate"), py=deck_top, nz=UNDER, ny=UNDER)
+    mon_front = Tex("panel", base=BE, screws=True, seams=(("h", 0.5),), scuff=0.08, ops=(("led", -3, 1, GN + (EMISSIVE,)),))
+    mon_back = Tex("panel", base=BE, scuff=0.08, seams=(("h", 0.4),), ops=(("vent", 3, 3, 12, 6), ("rect", 14, -4, 3, 2, DK)))
+    mon_side = Tex("panel", base=BE, seams=(("v", 0.5),), scuff=0.1, ops=(("vent", 3, 3, 10, 6),))
+    mon_top = Tex("panel", base=BE, screws=True, scuff=0.07, ops=(("vent", 4, 4, 12, 8),))
+    for x in (3, 25):
+        m((x, 32, 4), (20, 16, 16), pz=mon_front, nz=mon_back, nx=mon_side, px=mon_side, py=mon_top, ny=UNDER)
+        m((x + 2, 39, 20), (16, 8, 1), all=Tex("glass_edge"), pz=Tex("screen"))
+    m((23, 34, 8), (2, 5, 8), all=Tex("panel", base=SHD, seams=(("h", 0.5),), scuff=0.15))
+    return out
+
+
+MODEL_BUILDERS = [("LAMP", build_lamp), ("CACHE", build_cache), ("BEACON", build_beacon), ("MACHINE", build_machine)]
+
+
+# ---------------------------------------------------------------- packing, painting, writing
+
+def pack():
+    x0, y0, x1, y1 = REGION
+    todo = sorted((p for p in patches.values() if p.fixed is None), key=lambda p: (-p.h, -p.w, repr(p.tex.key)))
+    x, y, row_h = x0, y0, 0
+    for p in todo:
+        if x + p.w > x1:
+            x, y, row_h = x0, y + row_h, 0
+        p.x, p.y = x, y
+        x += p.w
+        row_h = max(row_h, p.h)
+    used = y + row_h
+    assert used <= y1, f"the model art needs {used - y0} rows of the {y1 - y0} it has"
+    return used
+
+
+def patch_canvas(p):
+    rng = random.Random(zlib.crc32(repr(p.tex.key + (p.w, p.h)).encode()))
+    c = KINDS[p.tex.kind](p.w, p.h, rng, **p.tex.kw)
+    assert len({tuple(round(v) for v in px) for row in c.px for px in row}) >= 2, f"a flat patch: {p.tex.key}"
+    return c
+
+
+def paint(put):
+    """put(x, y, r, g, b, a) for every texel of every model."""
+    if not patches:
+        build()
+    pack()
+    for p in patches.values():
+        if p.fixed is not None:
+            for colour, rgb in enumerate(BEACON_RGB):
+                c = gem_canvas(p.tex.kind, rgb)
+                for y in range(c.h):
+                    for x in range(c.w):
+                        r, g, b, a = c.px[y][x]
+                        put(p.fixed[0] + colour * GEM_STRIDE + x, p.fixed[1] + y, r, g, b, a)
+            continue
+        c = patch_canvas(p)
+        for y in range(c.h):
+            for x in range(c.w):
+                put(p.x + x, p.y + y, *c.px[y][x])
+
+
+models = {}
+
+
+def build():
+    patches.clear()
+    for name, builder in MODEL_BUILDERS:
+        models[name] = builder()
+
+
+def fmt(v):
+    s = repr(round(v / 16, 8))
+    return s if "." in s or "e" in s else s + ".0"
+
+
+def write_headers(root):
+    if not patches:
+        build()
+    pack()
+    lines = ["// Generated by tools/gen_models.py (run tools/gen_atlas.py). Never edit by hand.", ""]
+    bounds = ["// Generated by tools/gen_models.py (run tools/gen_atlas.py). Never edit by hand.", "",
+              f"#define MODEL_GEM_STRIDE {GEM_STRIDE} // atlas pixels from one beacon colour's gem art to the next, along x", ""]
+    for name, boxes in models.items():
+        lines.append(f"static const model_box {name.lower()}_boxes[] = {{")
+        for b in boxes:
+            uv = []
+            for p in b.faces:
+                x, y = p.fixed if p.fixed is not None else (p.x, p.y)
+                uv.append("{ %d, %d, %d, %d }" % (x, y, x + p.w, y + p.h))
+            lo = ", ".join(fmt(v) + "f" for v in b.lo)
+            hi = ", ".join(fmt(v) + "f" for v in b.hi)
+            lines.append(f"    {{ {{ {lo} }}, {{ {hi} }}, {{ {', '.join(uv)} }}, {b.part} }},")
+        lines += ["};", ""]
+        lo = [min(b.lo[a] for b in boxes) for a in range(3)]
+        hi = [max(b.hi[a] for b in boxes) for a in range(3)]
+        for a, axis in enumerate("XYZ"):
+            bounds.append(f"#define MODEL_{name}_LO_{axis} {fmt(lo[a])}f")
+        for a, axis in enumerate("XYZ"):
+            bounds.append(f"#define MODEL_{name}_HI_{axis} {fmt(hi[a])}f")
+        bounds.append("")
+    with open(os.path.join(root, "src", "models_data.h"), "w") as f:
+        f.write("\n".join(lines))
+    with open(os.path.join(root, "src", "model_bounds.h"), "w") as f:
+        f.write("\n".join(bounds))
+

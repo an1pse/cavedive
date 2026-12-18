@@ -129,7 +129,7 @@ static void check_ladder_face(const float *face, int i) {
     CHECK_NEAR(dot(n, n), 1, 1e-6);
 
     float lo[3] = { 9, 9, 9 }, hi[3] = { -9, -9, -9 }, tlo[2] = { 999, 999 }, thi[2] = { -1, -1 };
-    const int tile = (int)(face[7] * ATLAS_H / ATLAS_TILE_TEXELS) * ATLAS_TILES_PER_ROW + (int)(face[6] * 8);
+    const int tile = (int)(face[7] * ATLAS_H / ATLAS_TILE_TEXELS) * ATLAS_TILES_PER_ROW + (int)(face[6] * ATLAS_W / ATLAS_TILE_TEXELS);
     CHECK(tile >= LADDER_PX - 1 && tile <= BRIDGE_Z - 1);
     for (int k = 0; k < 6; ++k) {
         const float *p = face + k * VERTEX_FLOATS;
