@@ -27,8 +27,8 @@ extern void models_gl_init(void) {
 extern void machine_draw(shader_interface *s) {
     const int *o = wrld.machine_origin;
     const vec3s at = { (float)o[0], (float)o[1], (float)o[2] };
-    const vec3s lo = { at.x + MODEL_MACHINE_LO_X, at.y + MODEL_MACHINE_LO_Y, at.z + MODEL_MACHINE_LO_Z };
-    const vec3s hi = { at.x + MODEL_MACHINE_HI_X, at.y + MODEL_MACHINE_HI_Y, at.z + MODEL_MACHINE_HI_Z };
+    const vec3s lo = { at.x - 0.5f, at.y - 0.5f, at.z - 0.5f }; // the outer bounds of the 27 solid cells
+    const vec3s hi = { at.x + 2.5f, at.y + 2.5f, at.z + 2.5f };
     glUniform3fv(s->uniforms.chunk_offset, 1, at.raw);
     glUniform1i(s->uniforms.light_box_on, 1);
     glUniform3fv(s->uniforms.light_box_min, 1, lo.raw);

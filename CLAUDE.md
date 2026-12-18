@@ -93,7 +93,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 | x 128 to 255 | Model art, packed in rows from the top by `tools/gen_models.py` (the lowest rows are free) |
 | (0, 192) to (95, 195) | The beacon's gems, 4×4 px facets, one 16 px column per colour (`MODEL_GEM_STRIDE`) |
 
-- Alpha 255 is lit, 200 is emissive, and 0 is cut out. Among the tiles only ladders may have cut-outs. In a solid block the player would see through the rock. Beacons use tile 19 and tiles 22 to 27, `22 + colour`.
+- Alpha 255 is lit, 200 is emissive, and 0 is cut out. Among the tiles only ladders may have cut-outs. In a solid block the player would see through the rock. The beacon's colours come from the gem art of its model (`MODEL_GEM_STRIDE`), not from tiles.
 - Every tile keeps its pixel position, so `ATLAS_TILE_TEXELS` is a plain 16, not derived from `ATLAS_W`.
 - **Models.** `tools/gen_models.py` defines the box models (lamp, cache, beacon, machine) and paints their faces into the model region. `gen_atlas.py` runs it, so one `python3 tools/gen_atlas.py` makes the PNG and both generated headers, `src/models_data.h` and `src/model_bounds.h`. Regenerate and commit them with the PNG, and never edit them by hand. Repainting the PNG by hand is lost on the next run. Every box emits all 6 faces, and faces may share painted patches. Model art has no cut-outs.
 - The tiles share one random stream. Give new art a generator of its own, or every later tile changes.

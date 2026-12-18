@@ -548,10 +548,12 @@ def build_machine():
     dark_top = Tex("panel", base=DK, scuff=0.1, noise=0.07)
     foot = Tex("panel", base=DK, scuff=0.15, chip=GR)
 
-    for x, z in ((2, 2), (40, 2), (2, 40), (40, 40)):
-        m((x, 0, z), (6, 1, 6), all=foot, ny=UNDER)
-    m((0, 1, 0), (48, 3, 48), sides=Tex("hazard"), py=dark_top, ny=UNDER)
-    m((2, 4, 0), (44, 26, 36), pz=body_front, nz=body_back, nx=body_side, px=body_side, py=beige_top, ny=UNDER)
+    # The base slab and the back plate close the model's silhouette along y and z. Rock lies flush against the back and the
+    # floor, and its faces there are culled, so a gap in the model would show the void behind it. See check_closed.
+    m((0, 0, 0), (48, 1, 48), all=UNDER, sides=foot)
+    m((0, 1, 0), (48, 47, 1), all=UNDER)
+    m((0, 1, 1), (48, 3, 47), sides=Tex("hazard"), py=dark_top, ny=UNDER)
+    m((2, 4, 1), (44, 26, 35), pz=body_front, nz=body_back, nx=body_side, px=body_side, py=beige_top, ny=UNDER)
     m((3, 30, 2), (42, 2, 32), all=bevel_edge, py=bevel, ny=UNDER)
 
     backing = Tex("panel", base=RD, seams=(("v", 0.5),), scuff=0.08, chip=RO, noise=0.06)
@@ -667,11 +669,25 @@ def check_coplanar(name, boxes):
                         raise AssertionError(f"{name}: boxes {a.lo}-{a.hi} and {b.lo}-{b.hi} share a {plane} face on axis {axis}")
 
 
+def check_closed(name, boxes, axes):
+    """The machine's boxes, seen along each axis in `axes`, must cover its whole 48 x 48 cross-section: rock sits against the
+    back and the floor with its faces culled, and a line of sight through a gap would end in the void."""
+    for axis in axes:
+        u, v = [k for k in range(3) if k != axis]
+        for i in range(96):
+            for j in range(96):
+                pu, pv = -8 + (i + 0.5) / 2, -8 + (j + 0.5) / 2
+                if not any(b.lo[u] <= pu <= b.hi[u] and b.lo[v] <= pv <= b.hi[v] for b in boxes):
+                    raise AssertionError(f"{name}: a line of sight along axis {axis} at ({pu}, {pv}) meets no box")
+
+
 def build():
     patches.clear()
     for name, builder in MODEL_BUILDERS:
         models[name] = builder()
         check_coplanar(name, models[name])
+        if name == "MACHINE":
+            check_closed(name, models[name], (1, 2))
 
 
 def fmt(v):
