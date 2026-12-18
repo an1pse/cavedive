@@ -41,6 +41,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - `gen.c` must make the same world from `WORLD_SEED`, or the edits in old saves land in different rock. `probe_gen` pins a hash of it.
 - Any change of the save format, a new `game_state` field included, must raise `VERSION` in `save.c`, and `FIXED_BYTES` if the part before the edits changes. Decide what happens to older versions, and add a fixture written once by the new build.
 - **Never regenerate `probes/fixtures/*.bin`.** If their tests fail, players' saves are broken.
+- The save is version 4: after the ladders it holds the beacon list (`u32` count, then `i32 x, y, z, u8 colour` each), and `game_state.beacons` is the last game field. Versions 2 and 3 still load, with no beacons, and refuse a beacon in hand or a `BEACON` cell, which they have no stock or entry for. Loading checks the list against the edits before it changes anything. The three fixtures `version2.bin`, `version3.bin` and `version4.bin` are never rewritten.
 - `game_valid` (`game.c`) must accept every state that play can reach. A state that it rejects can't be saved.
 - Append new block types at the end of the enum, because saves and atlas tiles use the numbers. `BEACON` took tile 19, so the next one would land on the ladder sprite.
 
@@ -60,7 +61,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - A player's edit is `world_set_block`, then `light_block_changed`, then `chunk_rebuild_around`. Generation and save loading use `world_write_block`, which isn't logged as an edit.
 - After you replace the world, call `light_rebuild_all`, then `upload_world`.
 - A `CACHE` block and its entry in `caches` exist together, as do ladder cells and their record in `placed_ladders`. Change them only through `cache_drop` and `cache_take`, or `ladder_place` and `ladder_take`. `world_generate` clears neither list.
-- A `BEACON` block and its entry in `placed_beacons` (position and colour 0..5) exist together, at most 6. Change them only through `beacon_place` and `beacon_take`. A beacon is non-solid, lights nothing, and stands on the floor as a 0.3 wide, 0.5 tall box. `world_generate` doesn't clear the list, and the save format doesn't hold it yet.
+- A `BEACON` block and its entry in `placed_beacons` (position and colour 0..5) exist together, at most 6. Change them only through `beacon_place` and `beacon_take`. A beacon is non-solid, lights nothing, and stands on the floor as a 0.3 wide, 0.5 tall box. `world_generate` doesn't clear the list; `save_read` does, and restores it.
 - A ladder spans up to 8 cells. Copy its record before `dig_step`, which makes the pointer invalid, and re-mesh what `ladder_affected_chunks` returns.
 - "Solid" has three meanings. `block_solid` is for meshing and light. `world_blocks_player` adds bridges. `world_raycast` also hits lamps, caches, ladders and beacons, where they are drawn.
 - Change `game.held` through `game_select` or `game_toggle_held`, because a lamp, ladder or beacon can be in hand only while one is in stock.

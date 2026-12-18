@@ -9,17 +9,21 @@
 
 // The file, little-endian: magic, u32 version, u32 seed, the fields of game_state in order (i32, enums too; f32; u8 for bool),
 // feet (3 f32), yaw, pitch, u32 count and the edits (i32 index, u8 type), u32 count and the caches (i32 x, y, z, units),
-// u32 count and the placed ladders (i32 x, y, z of the first cell, u8 type, u8 length).
+// u32 count and the placed ladders (i32 x, y, z of the first cell, u8 type, u8 length),
+// u32 count and the placed beacons (i32 x, y, z, u8 colour), in the order of placed_beacons.
 // Edits are in ascending order of index, one per cell. Caches and ladders follow the order of the edits of their (first) cells.
-// Any change to this needs a new VERSION. Version 2, which had no ladders, neither game_state.ladders nor the list, still loads.
+// Any change to this needs a new VERSION. Version 2, which had no ladders, neither game_state.ladders nor the list, still loads,
+// and so does version 3, which had no game_state.beacons and no beacons. Both load with no beacons. A beacon in hand, or a
+// BEACON cell among the edits, is therefore refused in them: neither has any stock or list entry to go with it.
 #define MAGIC "CDSV"
-#define VERSION 3
+#define VERSION 4
 #define OLDEST_VERSION 2
-#define FIXED_BYTES 82 // everything before the first edit, their count included
+#define FIXED_BYTES 86 // everything before the first edit, their count included
 #define COUNT_BYTES 4 // of the caches, and of the ladders
 #define EDIT_BYTES 5
 #define CACHE_BYTES 16
 #define LADDER_BYTES 14
+#define BEACON_BYTES 13
 
 _Static_assert(sizeof(game_state) == 56, "game_state changed: save and load the new field, and raise VERSION and FIXED_BYTES");
 
@@ -35,8 +39,8 @@ typedef struct {
     game_state game;
     vec3s feet;
     float yaw, pitch;
-    const uint8_t *edits, *caches, *ladders;
-    uint32_t n_edits, n_caches, n_ladders;
+    const uint8_t *edits, *caches, *ladders, *beacons;
+    uint32_t n_edits, n_caches, n_ladders, n_beacons;
 } save_data;
 
 // --- Writing
@@ -121,6 +125,7 @@ static void put_game(byte_list *out, const game_state *g) {
     put_u8(out, g->machine_owned);
     put_f32(out, g->game_time);
     put_i32(out, g->ladders);
+    put_i32(out, g->beacons);
 }
 
 static void put_save(byte_list *out, vec3s feet, float yaw, float pitch) {
@@ -139,6 +144,11 @@ static void put_save(byte_list *out, vec3s feet, float yaw, float pitch) {
     for (size_t i = 0; i < cache_entries.count; ++i) put_u8(out, cache_entries.items[i]);
     scratch_end(mark);
     put_ladders(out);
+    put_u32(out, (uint32_t)placed_beacons.count);
+    for (size_t i = 0; i < placed_beacons.count; ++i) {
+        for (int a = 0; a < 3; ++a) put_i32(out, placed_beacons.items[i].pos[a]);
+        put_u8(out, (uint8_t)placed_beacons.items[i].colour);
+    }
 }
 
 // --- Reading
@@ -194,9 +204,7 @@ static bool take_game(reader *r, uint32_t version, game_state *g) {
     g->machine_owned = owned;
     g->game_time = take_f32(r);
     g->ladders   = version >= 3 ? take_i32(r) : 0;
-    g->beacons   = 0; // not saved yet
-    // The stock isn't saved, so a beacon in hand has none to hold on load. The version that stores beacons removes this.
-    if (g->held == HELD_BEACON) g->held = HELD_TOOL;
+    g->beacons   = version >= 4 ? take_i32(r) : 0; // so that a beacon in hand fails game_valid in versions 2 and 3
     return lantern <= 1 && owned <= 1 && game_valid(g);
 }
 
@@ -290,6 +298,33 @@ static bool ladders_valid(const save_data *s) {
     return ok;
 }
 
+// Generation makes no BEACON cells, so each one is an edit, and every such edit must have exactly one entry, with a colour
+// the mesher's table has, used once. A version 2 or 3 file has no entries, so any BEACON cell in it fails here.
+// Needs valid edits, because it searches them. Judging the data before anything is applied leaves the game untouched on refusal.
+static bool beacons_valid(const save_data *s) {
+    if (s->n_beacons > BEACON_MAX) return false;
+    arena_mark mark = scratch_begin();
+    bool *covered = arena_alloc_zeroed(&scratch, s->n_edits, sizeof *covered), ok = true;
+    unsigned seen = 0;
+    for (uint32_t i = 0; ok && i < s->n_beacons; ++i) {
+        const uint8_t *b = s->beacons + (size_t)i * BEACON_BYTES;
+        int32_t pos[3] = { get_i32(b), get_i32(b + 4), get_i32(b + 8) };
+        ok = b[12] < BEACON_MAX && !(seen >> b[12] & 1);
+        seen |= 1u << (b[12] & 31);
+        for (int a = 0; ok && a < 3; ++a) ok = pos[a] >= 0 && pos[a] < (a == 1 ? CHUNK_SIZE : WORLD_BLOCKS);
+        if (!ok) break;
+        int32_t index = LIGHT_INDEX(pos[0], pos[1], pos[2]);
+        const uint8_t *e = bsearch(&index, s->edits, s->n_edits, EDIT_BYTES, compare_to_edit);
+        size_t n = e ? (size_t)(e - s->edits) / EDIT_BYTES : 0;
+        ok = e && e[4] == BEACON && !covered[n];
+        if (ok) covered[n] = true;
+    }
+    for (uint32_t i = 0; ok && i < s->n_edits; ++i)
+        ok = covered[i] || s->edits[(size_t)i * EDIT_BYTES + 4] != BEACON;
+    scratch_end(mark);
+    return ok;
+}
+
 static bool parse(const uint8_t *bytes, size_t size, save_data *s) {
     reader r = { .at = bytes, .left = size, .ok = true };
     if (memcmp(take(&r, 4), MAGIC, 4) != 0) return false;
@@ -306,7 +341,10 @@ static bool parse(const uint8_t *bytes, size_t size, save_data *s) {
     s->ladders = NULL;
     s->n_ladders = 0;
     if (version >= 3) s->ladders = take_entries(&r, LADDER_BYTES, &s->n_ladders);
-    return r.ok && r.left == 0 && edits_and_caches_valid(s) && ladders_valid(s);
+    s->beacons = NULL;
+    s->n_beacons = 0;
+    if (version >= 4) s->beacons = take_entries(&r, BEACON_BYTES, &s->n_beacons);
+    return r.ok && r.left == 0 && edits_and_caches_valid(s) && ladders_valid(s) && beacons_valid(s);
 }
 
 // The whole file in scratch memory, or NULL. The caller takes a mark before and ends it when done with the bytes.
@@ -343,7 +381,13 @@ static void apply(const save_data *s) {
         mineral_cache m = { .pos = { get_i32(c), get_i32(c + 4), get_i32(c + 8) }, .units = get_i32(c + 12) };
         nob_da_append(&caches, m);
     }
-    placed_beacons.count = 0; // saving `beacons` and the list comes with a later version bump; a loaded world has no beacon cells
+    // parse already matched these entries to the BEACON edits written above, and every colour is below BEACON_MAX.
+    placed_beacons.count = 0;
+    for (uint32_t i = 0; i < s->n_beacons; ++i) {
+        const uint8_t *b = s->beacons + (size_t)i * BEACON_BYTES;
+        placed_beacon p = { .pos = { get_i32(b), get_i32(b + 4), get_i32(b + 8) }, .colour = b[12] };
+        nob_da_append(&placed_beacons, p);
+    }
     placed_ladders.count = 0;
     for (uint32_t i = 0; i < s->n_ladders; ++i) {
         const ladder_record r = get_ladder(s->ladders + (size_t)i * LADDER_BYTES);
@@ -425,7 +469,7 @@ static bool replace_file(const char *path, const byte_list *bytes) {
 extern bool save_write(const char *path, vec3s feet, float yaw, float pitch) {
     arena_mark mark = scratch_begin();
     size_t most = FIXED_BYTES + world_edits.count * EDIT_BYTES + COUNT_BYTES + caches.count * CACHE_BYTES
-                + COUNT_BYTES + placed_ladders.count * LADDER_BYTES;
+                + COUNT_BYTES + placed_ladders.count * LADDER_BYTES + COUNT_BYTES + placed_beacons.count * BEACON_BYTES;
     byte_list bytes = { .items = arena_alloc(&scratch, most, 1) };
     put_save(&bytes, feet, yaw, pitch);
     // Never replace a good save with one that couldn't be loaded.

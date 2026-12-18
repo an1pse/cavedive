@@ -1,5 +1,5 @@
 // Saving and loading. `probe_save full` also loads every damaged file that passes validation, which takes minutes.
-// `probe_save make-version3 <path>` wrote probes/fixtures/version3.bin, once.
+// `probe_save make-version3 <path>` wrote probes/fixtures/version3.bin, once. `make-version4 <path>` wrote version4.bin, once.
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,9 +14,11 @@ static char dir[512], path[600], tmp_path[600];
 enum {
     AT_MAGIC = 0, AT_VERSION = 4, AT_SEED = 8, AT_CREDITS = 12, AT_STAKE = 16, AT_TOOL = 20, AT_LANTERN = 24,
     AT_PACK = 25, AT_LAMPS = 29, AT_HELD = 33, AT_CARRIED = 37, AT_FUEL = 41, AT_DARK = 45, AT_OWNED = 49, AT_TIME = 50,
-    AT_LADDERS = 54, AT_FEET = 58, AT_YAW = 70, AT_PITCH = 74, AT_N_EDITS = 78, AT_EDITS = 82,
-    V2_AT_EDITS = 78, // version 2 has no AT_LADDERS
-    RECORD_BYTES = 14 // a ladder
+    AT_LADDERS = 54, AT_BEACONS = 58, AT_FEET = 62, AT_YAW = 74, AT_PITCH = 78, AT_N_EDITS = 82, AT_EDITS = 86,
+    V2_AT_EDITS = 78, // version 2 has no AT_LADDERS, and version 3 no AT_BEACONS
+    V3_AT_HELD = AT_HELD,
+    RECORD_BYTES = 14, // a ladder
+    BEACON_BYTES = 13 // x, y, z, colour
 };
 
 typedef struct { uint8_t bytes[4096]; size_t size; } file_image;
@@ -50,6 +52,7 @@ static void fresh_game(void) {
     world_generate(WORLD_SEED);
     caches.count = 0;
     placed_ladders.count = 0;
+    placed_beacons.count = 0;
     game_new(&game);
     light_rebuild_all();
 }
@@ -86,11 +89,29 @@ static void ladder_game(void) {
     CHECK(ladder_place(&game, &bridge)); CHECK(ladder_place(&game, &wall));
 }
 
+// Places a beacon at an empty cell, as a player would on the floor under it. The cell is cleared first.
+static void put_beacon(int x, int y, int z) {
+    change(x, y, z, AIR);
+    voxel_hit hit = { .hit = true, .block = { x, y - 1, z }, .normal = { 0, 1, 0 } };
+    CHECK(beacon_place(&game, &hit));
+}
+
+// The ladder game with a beacon in hand and two placed, in colours 0 and 3, at (300,41,300) and (306,41,300).
+// Four are placed and the ones in colours 1 and 2 dug up, so that the list is in an order of its own, [0, 3].
+static void beacon_game(void) {
+    ladder_game();
+    game.beacons = 5;
+    for (int i = 0; i < 4; ++i) put_beacon(300 + 2 * i, 41, 300);
+    CHECK(beacon_take(&game, 302, 41, 300)); CHECK(beacon_take(&game, 304, 41, 300));
+    CHECK_INT(game.beacons, 3); CHECK_INT((int)placed_beacons.count, 2);
+    game.held = HELD_BEACON;
+}
+
 // --- Everything save_read may change, to tell whether it did.
 
 typedef struct {
-    uint64_t blocks, light, edits, caches, ladders;
-    size_t n_edits, n_caches, n_ladders;
+    uint64_t blocks, light, edits, caches, ladders, beacons;
+    size_t n_edits, n_caches, n_ladders, n_beacons;
     uint32_t seed;
     game_state game;
 } snapshot;
@@ -105,7 +126,7 @@ static uint64_t hash(uint64_t h, const void *data, size_t n) {
 
 static snapshot quick_snapshot(void) {
     snapshot s = { .n_edits = world_edits.count, .n_caches = caches.count, .n_ladders = placed_ladders.count,
-        .seed = wrld.seed, .game = game };
+        .n_beacons = placed_beacons.count,        .seed = wrld.seed, .game = game };
     for (size_t i = 0; i < world_edits.count; ++i) {
         s.edits = hash(s.edits, &world_edits.items[i].index, sizeof(int32_t));
         s.edits = hash(s.edits, &world_edits.items[i].type, 1);
@@ -113,6 +134,7 @@ static snapshot quick_snapshot(void) {
     for (size_t i = 0; i < caches.count; ++i) s.caches = hash(s.caches, &caches.items[i], sizeof caches.items[i]);
     // Added up, so that the order doesn't count: saving sorts the records.
     for (size_t i = 0; i < placed_ladders.count; ++i) s.ladders += hash(1, &placed_ladders.items[i], sizeof(ladder_record));
+    for (size_t i = 0; i < placed_beacons.count; ++i) s.beacons += hash(1, &placed_beacons.items[i], sizeof(placed_beacon));
     return s;
 }
 
@@ -131,7 +153,7 @@ static snapshot full_snapshot(void) {
 static bool same_game(const game_state *a, const game_state *b) {
     return a->credits == b->credits && a->stake == b->stake && a->tool_tier == b->tool_tier
         && a->has_lantern == b->has_lantern && a->pack_tier == b->pack_tier && a->lamps == b->lamps && a->held == b->held
-        && a->ladders == b->ladders && a->carried == b->carried && a->machine_owned == b->machine_owned
+        && a->ladders == b->ladders && a->beacons == b->beacons && a->carried == b->carried && a->machine_owned == b->machine_owned
         && float_bits(a->fuel) == float_bits(b->fuel) && float_bits(a->dark) == float_bits(b->dark)
         && float_bits(a->game_time) == float_bits(b->game_time);
 }
@@ -139,7 +161,8 @@ static bool same_game(const game_state *a, const game_state *b) {
 static bool same(const snapshot *a, const snapshot *b) {
     return a->blocks == b->blocks && a->light == b->light && a->edits == b->edits && a->caches == b->caches
         && a->n_edits == b->n_edits && a->n_caches == b->n_caches
-        && a->ladders == b->ladders && a->n_ladders == b->n_ladders && a->seed == b->seed && same_game(&a->game, &b->game);
+        && a->ladders == b->ladders && a->n_ladders == b->n_ladders && a->beacons == b->beacons
+        && a->n_beacons == b->n_beacons && a->seed == b->seed && same_game(&a->game, &b->game);
 }
 
 // save_read must refuse the file at `path` and touch neither its outputs nor, as far as is quick to see, the game.
@@ -155,9 +178,10 @@ static bool refused(void) {
 // What any loaded game must satisfy, judged from the live state rather than the file.
 static bool state_is_valid(vec3s feet, float yaw, float pitch) {
     const game_state *g = &game;
-    bool ok = g->credits >= 0 && g->stake >= 0 && g->stake <= 100 && g->lamps >= 0 && g->ladders >= 0
+    bool ok = g->credits >= 0 && g->stake >= 0 && g->stake <= 100 && g->lamps >= 0 && g->ladders >= 0 && g->beacons >= 0
         && g->tool_tier >= 0 && g->tool_tier < 3
-        && (g->held == HELD_TOOL || (g->held == HELD_LAMP && g->lamps > 0) || (g->held == HELD_LADDER && g->ladders > 0))
+        && (g->held == HELD_TOOL || (g->held == HELD_LAMP && g->lamps > 0) || (g->held == HELD_LADDER && g->ladders > 0)
+            || (g->held == HELD_BEACON && g->beacons > 0))
         && g->pack_tier >= 0 && g->pack_tier < 4;
     if (!ok) return false; // the tiers index tables below
     ok = g->carried >= 0 && g->carried <= game_capacity(g) && g->fuel >= 0 && g->fuel <= game_fuel_max(g)
@@ -172,7 +196,7 @@ static bool state_is_valid(vec3s feet, float yaw, float pitch) {
             ok &= wrld.chunks[i].blocks[b] < BLOCK_COUNT;
             cache_blocks += wrld.chunks[i].blocks[b] == CACHE;
         }
-    ok &= cache_blocks == caches.count && ladders_consistent();
+    ok &= cache_blocks == caches.count && ladders_consistent() && beacons_consistent();
     for (size_t i = 0; i < caches.count; ++i) {
         const mineral_cache *c = &caches.items[i];
         ok &= c->units > 0 && world_get_block(c->pos[0], c->pos[1], c->pos[2]) == CACHE;
@@ -231,15 +255,28 @@ static void test_round_trip(void) {
     game.ladders = 4; game.held = HELD_LADDER;
     const ladder_plan bridge = plan(BRIDGE_X, 260, 50, 300, 2), wall = plan(LADDER_NZ, 130, 30, 120, 3);
     CHECK(ladder_place(&game, &bridge)); CHECK(ladder_place(&game, &wall)); CHECK_INT(game.ladders, 2);
+    // Two beacons in colours 0 and 1, then the first one dug up and placed again: colour 0, at a new cell. One in hand.
+    game.beacons = 3; game.held = HELD_BEACON;
+    put_beacon(310, 41, 310); put_beacon(312, 41, 310);
+    CHECK(beacon_take(&game, 310, 41, 310)); put_beacon(314, 41, 310);
+    CHECK_INT(game.beacons, 1); CHECK_INT((int)placed_beacons.count, 2);
     CHECK(save_write(path, (vec3s){256, 44.501f, 259}, -90, 5));
     CHECK(!exists(tmp_path));
 
-    world_generate(WORLD_SEED); game_new(&game); caches.count = 0;
+    world_generate(WORLD_SEED); game_new(&game); caches.count = 0; placed_beacons.count = 0;
     game.held = HELD_TOOL; // so that a loaded `held` can't be a leftover
+    placed_beacon stale = { .pos = { 100, 30, 101 }, .colour = 4 };
+    nob_da_append(&placed_beacons, stale);
     ladder_record leftover = { .start = { 100, 30, 101 }, .type = LADDER_NX, .length = 2 };
     nob_da_append(&placed_ladders, leftover);
     vec3s feet; float yaw, pitch;
     CHECK(save_read(path, &feet, &yaw, &pitch));
+    // The colours are back as soon as save_read returns, which is what the first meshing reads.
+    CHECK_INT(beacon_colour_at(314, 41, 310), 0); CHECK_INT(beacon_colour_at(312, 41, 310), 1);
+    CHECK_INT(beacon_colour_at(310, 41, 310), -1); CHECK_INT(beacon_colour_at(100, 30, 101), -1);
+    CHECK_INT((int)placed_beacons.count, 2); CHECK_INT(game.beacons, 1); CHECK_INT(game.held, HELD_BEACON);
+    CHECK_INT(world_get_block(314, 41, 310), BEACON); CHECK_INT(world_get_block(312, 41, 310), BEACON);
+    CHECK_INT(world_get_block(310, 41, 310), AIR); CHECK(beacons_consistent());
     CHECK_INT((int)placed_ladders.count, 2); // the other world's ladder is gone
     const ladder_record *w = ladder_at(130, 32, 120), *b = ladder_at(261, 50, 300);
     CHECK(w && w->type == LADDER_NZ && w->length == 3 && w->start[0] == 130 && w->start[1] == 30 && w->start[2] == 120);
@@ -249,7 +286,7 @@ static void test_round_trip(void) {
     CHECK(ladders_consistent()); CHECK_INT(game.ladders, 2);
     CHECK(world_get_block(256, 46, 256) == LAMP); CHECK(world_get_block(100, 30, 100) == STONE);
     CHECK_INT(game.credits, 321); CHECK_INT(game.stake, 7); CHECK_INT(game.tool_tier, 1); CHECK_INT(game.lamps, 2);
-    CHECK(game.has_lantern); CHECK_NEAR(game.fuel, 120, 1e-6); CHECK_INT(game.held, HELD_LADDER);
+    CHECK(game.has_lantern); CHECK_NEAR(game.fuel, 120, 1e-6);
     CHECK_NEAR(feet.x, 256, 1e-6); CHECK_NEAR(feet.y, 44.501f, 1e-6);
     CHECK_NEAR(feet.z, 259, 1e-6); CHECK_NEAR(yaw, -90, 1e-6); CHECK_NEAR(pitch, 5, 1e-6);
     CHECK_INT((int)caches.count, 1); CHECK_INT(caches.items[0].units, 4);
@@ -261,7 +298,8 @@ static void test_round_trip(void) {
     bad = good; bad.bytes[0] ^= 1; write_image(path, bad.bytes, bad.size); CHECK(refused());
     bad = good; bad.bytes[AT_VERSION] = 1; write_image(path, bad.bytes, bad.size);
     CHECK(!save_valid(path)); CHECK(refused()); // a version-1 save, otherwise whole
-    bad = good; bad.bytes[AT_VERSION] = 4; write_image(path, bad.bytes, bad.size); CHECK(refused()); // from a later build
+    bad = good; bad.bytes[AT_VERSION] = 5; write_image(path, bad.bytes, bad.size); CHECK(refused()); // from a later build
+    bad = good; bad.bytes[AT_VERSION] = 3; write_image(path, bad.bytes, bad.size); CHECK(refused());
     bad = good; bad.bytes[AT_VERSION] = 2; write_image(path, bad.bytes, bad.size); CHECK(refused());
     write_image(path, NULL, 0); CHECK(refused());
     remove(path); CHECK(refused());
@@ -271,15 +309,15 @@ static void test_round_trip(void) {
 
 // Files that earlier builds wrote, here and in the next test. Never write either again: if these fail, players' saves
 // are broken.
-// Beacons aren't saved yet, so a beacon in hand loads as the tool, and the save still loads.
+// A beacon in hand comes back as one, with its stock.
 static void test_beacon_in_hand(void) {
     fresh_game();
     game.beacons = 1; game.held = HELD_BEACON;
     CHECK(save_write(path, (vec3s){256, 44.501f, 259}, -90, 5));
-    game.held = HELD_LAMP; // so that a loaded `held` can't be a leftover
+    game.held = HELD_LAMP; game.beacons = 0; // so that a loaded `held` can't be a leftover
     vec3s feet; float yaw, pitch;
     CHECK(save_read(path, &feet, &yaw, &pitch));
-    CHECK(game.held == HELD_TOOL); CHECK_INT(game.beacons, 0); CHECK(game_valid(&game));
+    CHECK(game.held == HELD_BEACON); CHECK_INT(game.beacons, 1); CHECK(game_valid(&game));
 }
 
 static void test_old_save(void) {
@@ -288,14 +326,16 @@ static void test_old_save(void) {
     CHECK(save_read(FIXTURES "/version2.bin", &feet, &yaw, &pitch));
     CHECK_INT(game.credits, 321); CHECK_INT(world_edits.count, 5); CHECK_INT(caches.count, 2);
     CHECK_INT(world_get_block(256, 46, 256), LAMP); CHECK_INT(game.ladders, 0); CHECK_INT((int)placed_ladders.count, 0);
+    CHECK_INT(game.beacons, 0); CHECK_INT((int)placed_beacons.count, 0);
     CHECK(state_is_valid(feet, yaw, pitch));
     const snapshot before = full_snapshot();
     CHECK(save_write(path, feet, yaw, pitch));
     file_image f = read_image(path);
-    CHECK(memcmp(f.bytes, "CDSV\3\0\0\0", 8) == 0);
+    CHECK(memcmp(f.bytes, "CDSV\4\0\0\0", 8) == 0);
     CHECK(save_read(path, &feet, &yaw, &pitch));
     const snapshot after = full_snapshot();
     CHECK(same(&before, &after));
+    CHECK_INT(game.beacons, 0); CHECK_INT((int)placed_beacons.count, 0);
 
     // What version 2 couldn't hold is refused in it, ladders above all.
     const file_image old = read_image(FIXTURES "/version2.bin");
@@ -306,6 +346,9 @@ static void test_old_save(void) {
     }
     f = old; f.bytes[AT_HELD] = HELD_LADDER; write_image(path, f.bytes, f.size); CHECK(refused());
     f = old; f.bytes[AT_VERSION] = 3; write_image(path, f.bytes, f.size); CHECK(refused());
+    // Nor can it hold a beacon: there is no stock or list, so one in hand or in the edits is refused.
+    f = old; f.bytes[AT_HELD] = HELD_BEACON; write_image(path, f.bytes, f.size); CHECK(refused());
+    f = old; f.bytes[V2_AT_EDITS + 3 * 5 + 4] = BEACON; write_image(path, f.bytes, f.size); CHECK(refused());
     f = old; f.size += 4; write_image(path, f.bytes, f.size); CHECK(refused()); // an empty list of ladders
 }
 
@@ -318,42 +361,82 @@ static void test_version3_fixture(void) {
     const ladder_record *wall = ladder_at(120, 32, 110), *bridge = ladder_at(200, 40, 311);
     CHECK(wall && wall->type == LADDER_PX && wall->start[1] == 30 && wall->length == 3);
     CHECK(bridge && bridge->type == BRIDGE_Z && bridge->start[2] == 310 && bridge->length == 2);
+    CHECK_INT(game.beacons, 0); CHECK_INT((int)placed_beacons.count, 0);
     CHECK(state_is_valid(feet, yaw, pitch));
+    const snapshot before = full_snapshot();
+    // Saving writes version 4, whose file is the old one with the stock, and an empty list of beacons, added.
     CHECK(save_write(path, feet, yaw, pitch));
     file_image old = read_image(FIXTURES "/version3.bin"), new = read_image(path);
     CHECK_INT(old.size, 200);
+    CHECK(memcmp(new.bytes, "CDSV\4\0\0\0", 8) == 0); CHECK_INT((int)new.size, 200 + 4 + 4);
+    CHECK(save_read(path, &feet, &yaw, &pitch));
+    const snapshot after = full_snapshot();
+    CHECK(same(&before, &after));
+
+    // A version 3 file can't hold a beacon in hand, or a BEACON cell without an entry.
+    file_image f = old;
+    f.bytes[V3_AT_HELD] = HELD_BEACON; write_image(path, f.bytes, f.size); CHECK(refused());
+    for (int i = 0; i < 10; ++i) { // the lamp: a BEACON in its place is an edit the stock and list can't account for
+        uint8_t *type = old.bytes + AT_EDITS - 4 + 5 * i + 4;
+        if (*type != LAMP) continue;
+        f = old; f.bytes[type - old.bytes] = BEACON; write_image(path, f.bytes, f.size); CHECK(refused());
+    }
+    f = old; f.bytes[AT_VERSION] = 4; write_image(path, f.bytes, f.size); CHECK(refused()); // no stock, no list
+}
+
+// Written once by the build that introduced version 4. Never write it again: if this fails, players' saves are broken.
+static void test_version4_fixture(void) {
+    ladder_game(); // leftovers
+    vec3s feet; float yaw, pitch;
+    CHECK(save_read(FIXTURES "/version4.bin", &feet, &yaw, &pitch));
+    CHECK_INT(game.beacons, 3); CHECK_INT(game.held, HELD_BEACON); CHECK_INT(game.ladders, 2);
+    CHECK_INT((int)placed_beacons.count, 2); CHECK_INT((int)caches.count, 2); CHECK_INT((int)placed_ladders.count, 2);
+    CHECK_INT(beacon_colour_at(300, 41, 300), 0); CHECK_INT(beacon_colour_at(306, 41, 300), 3);
+    CHECK_INT(world_get_block(300, 41, 300), BEACON); CHECK_INT(world_get_block(302, 41, 300), AIR);
+    CHECK_INT(placed_beacons.items[0].colour, 0); CHECK_INT(placed_beacons.items[1].colour, 3);
+    CHECK(beacons_consistent()); CHECK(state_is_valid(feet, yaw, pitch));
+    CHECK(save_write(path, feet, yaw, pitch));
+    file_image old = read_image(FIXTURES "/version4.bin"), new = read_image(path);
     CHECK(old.size == new.size && memcmp(old.bytes, new.bytes, old.size) == 0);
 }
 
 // The bytes themselves, so that a change of format can't go unnoticed.
 static void test_format(void) {
-    ladder_game();
+    beacon_game();
     CHECK(save_write(path, (vec3s){ 256, 44.501f, 259 }, -90, 5));
     file_image f = read_image(path);
     const uint8_t *b = f.bytes;
-    CHECK(memcmp(b, "CDSV\3\0\0\0", 8) == 0); CHECK_INT(get32(b + AT_SEED), WORLD_SEED);
+    CHECK(memcmp(b, "CDSV\4\0\0\0", 8) == 0); CHECK_INT(get32(b + AT_SEED), WORLD_SEED);
     CHECK_INT(get32(b + AT_CREDITS), 321); CHECK_INT(get32(b + AT_STAKE), 7); CHECK_INT(get32(b + AT_TOOL), 1);
     CHECK_INT(b[AT_LANTERN], 1); CHECK_INT(get32(b + AT_PACK), 1); CHECK_INT(get32(b + AT_LAMPS), 2);
-    CHECK_INT(get32(b + AT_HELD), 2); // the ladder
-    CHECK_INT(get32(b + AT_LADDERS), 2);
+    CHECK_INT(get32(b + AT_HELD), HELD_BEACON);
+    CHECK_INT(get32(b + AT_LADDERS), 2); CHECK_INT(get32(b + AT_BEACONS), 3);
     CHECK_INT(get32(b + AT_CARRIED), 13); CHECK_INT(get32(b + AT_FUEL), float_bits(33.5f));
     CHECK_INT(get32(b + AT_DARK), float_bits(0.75f)); CHECK_INT(b[AT_OWNED], 0);
     CHECK_INT(get32(b + AT_TIME), float_bits(12.25f)); CHECK_INT(get32(b + AT_FEET + 8), float_bits(259));
     CHECK_INT(get32(b + AT_YAW), float_bits(-90)); CHECK_INT(get32(b + AT_PITCH), float_bits(5));
-    CHECK_INT(get32(b + AT_N_EDITS), 10); // one entry per cell, however often it changed
-    for (int i = 0; i < 10; ++i) {
+    // Ten edits of the ladder game, and the four cells of the beacons, one entry per cell however often it changed.
+    const int n_edits = (int)get32(b + AT_N_EDITS);
+    CHECK_INT(n_edits, 14);
+    for (int i = 0; i < n_edits; ++i) {
         int32_t n = (int32_t)get32(b + AT_EDITS + 5 * i);
         CHECK_INT(b[AT_EDITS + 5 * i + 4],
                 world_get_block(n % WORLD_BLOCKS, n / WORLD_BLOCKS % CHUNK_SIZE, n / (WORLD_BLOCKS * CHUNK_SIZE)));
     }
-    const uint8_t *n_caches = b + AT_EDITS + 10 * 5, *n_ladders = n_caches + 4 + 2 * 16;
-    CHECK_INT(get32(n_caches), 2); CHECK_INT(get32(n_ladders), 2);
+    const uint8_t *n_caches = b + AT_EDITS + n_edits * 5, *n_ladders = n_caches + 4 + 2 * 16;
+    const uint8_t *n_beacons = n_ladders + 4 + 2 * RECORD_BYTES;
+    CHECK_INT(get32(n_caches), 2); CHECK_INT(get32(n_ladders), 2); CHECK_INT(get32(n_beacons), 2);
     const uint8_t ladders[2 * RECORD_BYTES] = { // x, y, z, type, length: in order of the first cell, not of placing
         120, 0, 0, 0,  30, 0, 0, 0,  110, 0, 0, 0,  14, 3,
         200, 0, 0, 0,  40, 0, 0, 0,  54, 1, 0, 0,   19, 2,
     };
     CHECK(memcmp(n_ladders + 4, ladders, sizeof ladders) == 0);
-    CHECK_INT((int)f.size, (int)(n_ladders - b) + 4 + (int)sizeof ladders);
+    const uint8_t beacons[2 * BEACON_BYTES] = { // x, y, z, colour: in the order of the list, which is the order of placing
+        0x2C, 1, 0, 0,  41, 0, 0, 0,  0x2C, 1, 0, 0,  0,
+        0x32, 1, 0, 0,  41, 0, 0, 0,  0x2C, 1, 0, 0,  3,
+    };
+    CHECK(memcmp(n_beacons + 4, beacons, sizeof beacons) == 0);
+    CHECK_INT((int)f.size, (int)(n_beacons - b) + 4 + (int)sizeof beacons);
 }
 
 // Loading gives back exactly the saved game, and saving that again gives the same file.
@@ -388,6 +471,7 @@ static void test_exact_state(void) {
     const vec3s feet = { 123.456f, 30.501f, 400.75f };
     small_game(); check_exact(feet, 725.5f, -88.9f);
     ladder_game(); check_exact(feet, 0, 0);
+    beacon_game(); check_exact(feet, 0, 0);
     game.fuel = 0; game.dark = 0.31f; check_exact(feet, -1234.5f, 0); // in the dark, lamp out
     game.fuel = 0; game.dark = 1; check_exact(feet, 0, 0);
     game.credits = INT32_MAX; game.stake = 100; game.machine_owned = true; game.tool_tier = 2;
@@ -418,6 +502,15 @@ static void test_play_on(void) {
     check_exact(feet, 0, 0);
     CHECK_INT((int)placed_ladders.count, 2); CHECK(world_get_block(120, 32, 110) == AIR);
     CHECK(world_get_block(120, 33, 110) == LADDER_PX);
+
+    // Loaded beacons can be taken, and a new one takes the lowest free colour.
+    beacon_game();
+    CHECK(save_write(path, feet, 0, 0)); CHECK(save_read(path, &f, &y, &p));
+    CHECK(beacon_take(&game, 300, 41, 300)); CHECK_INT(game.beacons, 4);
+    put_beacon(320, 41, 320); CHECK_INT(beacon_colour_at(320, 41, 320), 0);
+    put_beacon(322, 41, 320); CHECK_INT(beacon_colour_at(322, 41, 320), 1);
+    check_exact(feet, 0, 0);
+    CHECK_INT((int)placed_beacons.count, 3); CHECK_INT(beacon_colour_at(306, 41, 300), 3);
 }
 
 // More bytes than one ordinary scratch block holds.
@@ -468,8 +561,9 @@ static void test_rules(void) {
         { AT_TOOL, -1u, 0 }, { AT_TOOL, 3, 0 }, { AT_TOOL, 2, 1 },
         { AT_PACK, -1u, 0 }, { AT_PACK, 4, 0 }, { AT_PACK, 3, 1 }, { AT_PACK, 0, 0 }, // carries 13 of 10
         { AT_LAMPS, -1u, 0 }, { AT_LAMPS, 0, 0 }, { AT_LAMPS, 1, 1 }, // one is in hand
-        { AT_HELD, -1u, 0 }, { AT_HELD, 2, 1 }, { AT_HELD, 3, 1 }, /* a beacon in hand loads as the tool until beacons are saved */ { AT_HELD, 4, 0 }, { AT_HELD, 0x101, 0 }, { AT_HELD, 0, 1 },
+        { AT_HELD, -1u, 0 }, { AT_HELD, 2, 1 }, { AT_HELD, 3, 0 }, /* a beacon in hand, with none in stock */ { AT_HELD, 4, 0 }, { AT_HELD, 0x101, 0 }, { AT_HELD, 0, 1 },
         { AT_LADDERS, -1u, 0 }, { AT_LADDERS, 0, 1 }, { AT_LADDERS, INT32_MAX, 1 },
+        { AT_BEACONS, -1u, 0 }, { AT_BEACONS, 0, 1 }, { AT_BEACONS, INT32_MAX, 1 }, { AT_BEACONS, 0x80000000u, 0 },
         { AT_CARRIED, -1u, 0 }, { AT_CARRIED, 20, 1 }, { AT_CARRIED, 21, 0 },
         { AT_FUEL, float_bits(-1), 0 }, { AT_FUEL, float_bits(300), 1 }, { AT_FUEL, float_bits(300.5f), 0 },
         { AT_FUEL, nan, 0 }, { AT_FUEL, inf, 0 }, { AT_FUEL, 0, 1 },
@@ -582,6 +676,7 @@ static void test_ladder_rules(void) {
             put32(at, lists[i].r[k].x); put32(at + 4, lists[i].r[k].y); put32(at + 8, lists[i].r[k].z);
             at[12] = lists[i].r[k].type; at[13] = lists[i].r[k].length;
         }
+        put32(at, 0); at += 4; // no beacons
         f.size = at - f.bytes;
         write_image(path, f.bytes, f.size);
         if (save_valid(path) != lists[i].ok) printf("ladder list %zu\n", i);
@@ -596,7 +691,7 @@ static void test_ladder_rules(void) {
         put32(f.bytes + n_ladders, counts[i]);
         write_image(path, f.bytes, f.size); CHECK(refused());
     }
-    for (size_t cut = 1; cut <= 4 + 2 * RECORD_BYTES; ++cut) { write_image(path, good.bytes, good.size - cut); CHECK(refused()); }
+    for (size_t cut = 1; cut <= 4 + 2 * RECORD_BYTES + 4; ++cut) { write_image(path, good.bytes, good.size - cut); CHECK(refused()); }
 
     // A ladder in hand without one in stock, and a ladder's cell that holds something else.
     file_image f = good;
@@ -605,6 +700,60 @@ static void test_ladder_rules(void) {
         if (!block_is_ladder(good.bytes[AT_EDITS + 5 * i + 4])) continue;
         f = good; f.bytes[AT_EDITS + 5 * i + 4] = STONE; write_image(path, f.bytes, f.size); CHECK(refused());
     }
+    const snapshot after = full_snapshot();
+    CHECK(same(&before, &after));
+    check_scratch_empty();
+}
+
+// Lists of beacons that don't match the edits and the stock. The good file has them in colours 0 and 3.
+static void test_beacon_rules(void) {
+    beacon_game();
+    CHECK(save_write(path, (vec3s){ 256, 44.501f, 259 }, -90, 5));
+    const file_image good = read_image(path);
+    const snapshot before = full_snapshot();
+    const size_t n_edits = get32(good.bytes + AT_N_EDITS), n_beacons = AT_EDITS + n_edits * 5 + 4 + 2 * 16 + 4 + 2 * RECORD_BYTES;
+    CHECK_INT(get32(good.bytes + n_beacons), 2);
+    const size_t first = n_beacons + 4, second = first + BEACON_BYTES; // entries; the colour is the 13th byte
+    file_image f;
+
+    #define REFUSE() do { write_image(path, f.bytes, f.size); CHECK(!save_valid(path)); CHECK(refused()); } while (0)
+    f = good; f.bytes[second + 12] = 6; REFUSE(); // a colour the table doesn't have
+    f = good; f.bytes[second + 12] = 255; REFUSE();
+    f = good; f.bytes[second + 12] = 0; REFUSE(); // the same colour twice
+    f = good; put32(f.bytes + second + 4, 42); REFUSE(); // an entry whose cell isn't a BEACON
+    f = good; memcpy(f.bytes + second, f.bytes + first, 12); REFUSE(); // two entries for one cell
+    f = good; put32(f.bytes + second, -1u); REFUSE(); // outside the world
+    f = good; put32(f.bytes + second + 4, INT32_MAX); REFUSE();
+    // A BEACON cell with no entry: the second entry is cut, and the count with it.
+    f = good; put32(f.bytes + n_beacons, 1); f.size -= BEACON_BYTES; REFUSE();
+    f = good; put32(f.bytes + n_beacons, 0); f.size -= 2 * BEACON_BYTES; REFUSE();
+    f = good; put32(f.bytes + n_beacons, 3); REFUSE(); // a count the file doesn't hold
+    f = good; put32(f.bytes + n_beacons, -1u); REFUSE();
+    f = good; put32(f.bytes + n_beacons, 0x13B13B14u); REFUSE(); // times 13 wraps round in 32 bits
+    f = good; f.bytes[AT_VERSION] = 5; REFUSE();
+    f = good; put32(f.bytes + AT_BEACONS, 0); REFUSE(); // a beacon in hand with none in stock
+    // An edit that is a BEACON with no entry, though the list is whole: the ladder's cell becomes one.
+    f = good; f.bytes[AT_EDITS + 4] = BEACON; REFUSE();
+    // Seven entries. The table has six colours, so the extra ones are refused whatever they name.
+    f = good;
+    f.size = n_beacons + 4 + 7 * BEACON_BYTES;
+    put32(f.bytes + n_beacons, 7);
+    for (int i = 2; i < 7; ++i) {
+        uint8_t *e = f.bytes + n_beacons + 4 + i * BEACON_BYTES;
+        memcpy(e, f.bytes + first, BEACON_BYTES); e[12] = (uint8_t)i;
+    }
+    REFUSE();
+    #undef REFUSE
+
+    // The same two entries in the other order are the same game: the list order is the file's.
+    f = good;
+    memcpy(f.bytes + first, good.bytes + second, BEACON_BYTES); memcpy(f.bytes + second, good.bytes + first, BEACON_BYTES);
+    write_image(path, f.bytes, f.size); CHECK(save_valid(path));
+    vec3s feet; float yaw, pitch;
+    CHECK(save_read(path, &feet, &yaw, &pitch)); CHECK_INT(placed_beacons.items[0].colour, 3);
+    CHECK(beacons_consistent());
+
+    beacon_game(); // the game as it was before
     const snapshot after = full_snapshot();
     CHECK(same(&before, &after));
     check_scratch_empty();
@@ -732,8 +881,18 @@ static int make_version3(const char *to) {
     PROBE_END();
 }
 
+// Writes the fixture of version 4, the same way.
+static int make_version4(const char *to) {
+    if (exists(to)) { fprintf(stderr, "%s exists already, and fixtures are never written anew\n", to); return 1; }
+    light_init();
+    beacon_game();
+    CHECK(save_write(to, (vec3s){ 256, 44.501f, 259 }, -90, 5));
+    PROBE_END();
+}
+
 int main(int argc, char **argv) {
     if (argc > 2 && strcmp(argv[1], "make-version3") == 0) return make_version3(argv[2]);
+    if (argc > 2 && strcmp(argv[1], "make-version4") == 0) return make_version4(argv[2]);
     const char *tmp = getenv("TMPDIR");
     snprintf(dir, sizeof dir, "%s/cavedive_probe_save.XXXXXX", tmp ? tmp : "/tmp");
     if (!mkdtemp(dir)) { perror(dir); return 1; }
@@ -747,12 +906,14 @@ int main(int argc, char **argv) {
     test_beacon_in_hand();
     test_old_save();
     test_version3_fixture();
+    test_version4_fixture();
     test_format();
     test_exact_state();
     test_play_on();
     test_large_save();
     test_rules();
     test_ladder_rules();
+    test_beacon_rules();
     test_write_failures();
     test_damage(argc > 1 && strcmp(argv[1], "full") == 0);
 
