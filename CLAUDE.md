@@ -74,6 +74,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - `draw` expects blending to be off, and `ui_end` turns it off again.
 - Every step of the darkness effect must change nothing at 0.
 - Keep the HUD small. The owner rejected an Infiniminer-style HUD.
+- The compass strip at the top of the HUD: north is -z, bearings run clockwise, and the heading is `yaw + 90`. The maths (bearing, pinning, above or below) is in `compass.c`, which is GL-free and has a probe. `hud.c` only draws what `compass_marks` and `compass_heading` return.
 
 ## Atlas
 

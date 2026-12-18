@@ -385,6 +385,22 @@ extern bool beacon_place(game_state *g, const voxel_hit *hit); // takes the lowe
 extern bool beacon_take(game_state *g, int x, int y, int z); // removes the cell and its entry, and puts the beacon back in stock
 extern bool beacons_consistent(void); // entries and BEACON cells match, colours distinct; scans the whole world // records and ladder cells match; scans the whole world
 
+// The compass: where the machine and each beacon lie across the view. North is -z, bearings run clockwise from north,
+// and the heading is yaw + 90. The HUD only draws what these return.
+#define COMPASS_SPAN 90.0f // degrees either side of the heading
+#define COMPASS_PIN 84.0f // beyond this, a target is pinned at that end
+#define COMPASS_VERTICAL 3.0f // blocks above or below the eye before the arrow shows
+typedef enum { MARK_MACHINE, MARK_BEACON } compass_mark_kind;
+typedef struct {
+    compass_mark_kind kind;
+    int colour; // beacons: 0..5
+    float offset; // -1 left end .. 0 centre .. 1 right end: rel / COMPASS_SPAN, clamped to +-COMPASS_PIN / COMPASS_SPAN
+    bool pinned; // |rel| > COMPASS_PIN
+    int vertical; // 1 above, -1 below, 0 neither
+} compass_mark;
+extern float compass_heading(float yaw_deg); // 0..360, 0 = north
+extern int compass_marks(vec3s eye, float yaw_deg, compass_mark out[], int max); // the machine first (if there is one), then beacons in list order
+
 // Replaces the file at `path` in one step. On failure it is left as it was, and the reason goes to stderr.
 extern bool save_write(const char *path, vec3s feet, float yaw, float pitch);
 // Replaces the world, its edits and light, `game`, `caches` and `placed_ladders`; light_init must have run. False changes nothing.

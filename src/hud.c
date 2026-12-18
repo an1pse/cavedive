@@ -32,6 +32,18 @@
 #define DARK_TOP_PERCENT 22 // of the screen height
 #define EMPTY_ALPHA 0.2f
 
+// The compass strip, centred at the top. All of it is drawn from compass_marks and compass_heading.
+#define COMPASS_WIDTH_PERCENT 47 // of the screen width
+#define COMPASS_BAND_H 11
+#define COMPASS_TICK_STEP 15 // degrees
+#define COMPASS_TICK_H 2
+#define COMPASS_TALL_TICK_H 4 // every 45 degrees
+#define COMPASS_LETTER_Y 3 // under the ticks
+#define COMPASS_CENTRE_H 3
+#define COMPASS_MARK_SIZE 7 // odd: a diamond is as wide as it is tall, with a point in the middle
+#define COMPASS_ARROW_ZONE 4 // between the band and the markers, and under them: room for a vertical arrow
+#define COMPASS_ARROW_GAP 1 // between a marker and its pin arrow
+
 // What is in hand, at the lower right. A sprite pixel is a whole number of screen pixels.
 #define HELD_MIN_SCALE 4
 #define HELD_SCREEN_PIXELS 90 // screen height in sprite pixels, above the minimum scale: the sprite fills about a third
@@ -44,6 +56,12 @@ static const vec4s DARK_COLOR      = { 159 / 255.0f, 199 / 255.0f, 255 / 255.0f,
 static const vec4s CROSSHAIR_COLOR = { 1.0f, 1.0f, 1.0f, 0.8f };
 static const vec4s BLOCKED_COLOR   = { 1.0f, 70 / 255.0f, 50 / 255.0f, 1.0f };
 static const vec4s RING_EMPTY      = { 1.0f, 1.0f, 1.0f, 0.25f };
+static const vec4s COMPASS_BAND    = { 0.0f, 0.0f, 0.0f, 0.67f };
+static const vec4s COMPASS_INK     = { 242 / 255.0f, 234 / 255.0f, 216 / 255.0f, 1.0f };
+static const vec4s COMPASS_CENTRE  = { 255 / 255.0f, 180 / 255.0f, 90 / 255.0f, 1.0f };
+static const vec4s MARK_OUTLINE    = { 0.0f, 0.0f, 0.0f, 0.85f };
+static const vec4s MARK_MACHINE_BODY    = { 217 / 255.0f, 203 / 255.0f, 168 / 255.0f, 1.0f };
+static const vec4s MARK_MACHINE_TOP     = { 93 / 255.0f, 255 / 255.0f, 154 / 255.0f, 1.0f };
 
 // The part of a block's tile that starts at this texel, w by h font pixels large.
 static vec4s icon_uv(block_type b, int tile_x, int tile_y, int w, int h) {
@@ -102,6 +120,72 @@ static void crosshair_draw(crosshair_state c, int px_w, int px_h, int s) {
     ring_draw(left - gap, top - gap, ring, ring_thickness, filled, length, RING_EMPTY);
 }
 
+// A diamond of the given radius in font pixels, from one rect per row. x is the left edge of its middle column.
+static void diamond_draw(int x, int y, int s, int radius, vec4s color) {
+    for (int r = -radius; r <= radius; ++r) {
+        int half = radius - abs(r);
+        ui_rect(x - half * s, y + (r + radius) * s, (2 * half + 1) * s, s, color);
+    }
+}
+
+// A triangle of two rows, one pixel wide and then three. dir 1 points up, -1 down.
+static void arrow_draw(int x, int y, int s, int dir, vec4s color) {
+    ui_rect(x, y + (dir > 0 ? 0 : s), s, s, color);
+    ui_rect(x - s, y + (dir > 0 ? s : 0), 3 * s, s, color);
+}
+
+static void compass_draw(int px_w, int s) {
+    const int width = (int)lroundf(COMPASS_WIDTH_PERCENT / 100.0f * px_w);
+    const int left = (px_w - width) / 2, top = INSET * s, height = COMPASS_BAND_H * s;
+    const int centre = left + (width - s) / 2; // left edge of the middle column
+    const float heading = compass_heading(camera.yaw);
+    ui_rect(left, top, width, height, COMPASS_BAND);
+
+    static const char *const LETTERS[4] = { "N", "E", "S", "W" };
+    for (int k = (int)floorf((heading - COMPASS_SPAN) / COMPASS_TICK_STEP); k <= (int)ceilf((heading + COMPASS_SPAN) / COMPASS_TICK_STEP); ++k) {
+        float rel = k * COMPASS_TICK_STEP - heading;
+        if (fabsf(rel) >= COMPASS_SPAN) continue;
+        int x = centre + (int)lroundf(rel / COMPASS_SPAN * width / 2);
+        int step = ((k % 24) + 24) % 24; // 15 degree steps around the circle
+        if (step % 6 == 0) {
+            const char *letter = LETTERS[step / 6];
+            int w = (int)ui_text_width(letter, s), lx = x + (s - w) / 2;
+            if (lx >= left && lx + w <= left + width) ui_text(lx, top + COMPASS_LETTER_Y * s, s, letter, COMPASS_INK);
+        } else {
+            ui_rect(x, top, s, (step % 3 == 0 ? COMPASS_TALL_TICK_H : COMPASS_TICK_H) * s, COMPASS_INK);
+        }
+    }
+    ui_rect(centre, top, s, COMPASS_CENTRE_H * s, COMPASS_CENTRE);
+
+    compass_mark marks[1 + BEACON_MAX];
+    int n = compass_marks(camera.position, camera.yaw, marks, 1 + BEACON_MAX);
+    const int radius = COMPASS_MARK_SIZE / 2, mark_top = top + height + COMPASS_ARROW_ZONE * s;
+    for (int i = 0; i < n; ++i) {
+        const compass_mark *m = &marks[i];
+        int x = centre + (int)lroundf(m->offset * width / 2);
+        vec4s body = MARK_MACHINE_BODY, arrow = MARK_MACHINE_TOP;
+        if (m->kind == MARK_BEACON) {
+            body = arrow = (vec4s){ BEACON_RGB[m->colour][0] / 255.0f, BEACON_RGB[m->colour][1] / 255.0f,
+                                    BEACON_RGB[m->colour][2] / 255.0f, 1.0f };
+            diamond_draw(x, mark_top, s, radius, MARK_OUTLINE);
+            diamond_draw(x, mark_top + s, s, radius - 1, body);
+        } else {
+            const int inner = COMPASS_MARK_SIZE - 2, top_half = inner / 2;
+            ui_rect(x - radius * s, mark_top, COMPASS_MARK_SIZE * s, COMPASS_MARK_SIZE * s, MARK_OUTLINE);
+            ui_rect(x - (radius - 1) * s, mark_top + s, inner * s, top_half * s, MARK_MACHINE_TOP);
+            ui_rect(x - (radius - 1) * s, mark_top + (1 + top_half) * s, inner * s, (inner - top_half) * s, MARK_MACHINE_BODY);
+        }
+        if (m->pinned) { // pointing outward, beside the marker
+            int dir = m->offset > 0 ? 1 : -1, mid = mark_top + radius * s;
+            int ax = x + dir * (radius + COMPASS_ARROW_GAP + 1) * s;
+            ui_rect(ax, mid - s, s, 3 * s, arrow);
+            ui_rect(ax + dir * s, mid, s, s, arrow);
+        }
+        if (m->vertical > 0) arrow_draw(x, mark_top - 3 * s, s, 1, arrow);
+        else if (m->vertical < 0) arrow_draw(x, mark_top + (COMPASS_MARK_SIZE + 1) * s, s, -1, arrow);
+    }
+}
+
 extern void held_draw(held_pose p, vec3s tint, int px_w, int px_h) {
     int s = px_h / HELD_SCREEN_PIXELS;
     if (s < HELD_MIN_SCALE) s = HELD_MIN_SCALE;
@@ -143,6 +227,7 @@ extern void hud_draw(const game_state *g, crosshair_state crosshair, int px_w, i
         ui_text(x, y, s, count, COUNT_COLOR);
     }
 
+    compass_draw(px_w, s);
     crosshair_draw(crosshair, px_w, px_h, s);
 
     if (g->dark < 1) {
