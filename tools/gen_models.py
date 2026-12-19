@@ -217,26 +217,23 @@ def k_panel(w, h, rng, base=BE, screws=False, seams=(), scuff=0.05, grime=0.0, c
     return c
 
 
-def k_plate(w, h, rng, text="CAVEDIVE"):
-    """A dark nameplate with pale stencil letters, on beige."""
+def k_plate(w, h, rng):
+    """A blank dark plate on beige. The owner wants no words on it."""
     c = k_panel(w, h, rng, BE, seams=(), scuff=0.03)
     c.rect(3, 0, w - 6, h, DM)
     c.rect(4, 1, w - 8, h - 2, DK)
-    c.text(5 + (w - 10 - len(text) * 4 + 1) // 2, (h - 5) // 2, text, LB)
     for x in (1, w - 2):
         c.set(x, h // 2, (60, 58, 54))
     return c
 
 
-def k_screen(w, h, rng, title=""):
+def k_screen(w, h, rng):
+    """Lines of glowing dashes for text, and a cursor. The owner wants no words on it."""
     c = Canvas(w, h, SCR)
     for y in range(1, h, 2):
         for x in range(w):
             c.mul(x, y, 0.8)
     y = 1
-    if title:
-        c.text(2, 1, title, GN + (EMISSIVE,))
-        y = 7
     while y < h - 1:
         x = 2
         while x < w - 3:
@@ -802,7 +799,7 @@ def build_machine():
     m((41, 12, 36), (2, 18, 8), all=hood_edge, px=hood_out, nx=hood_in, pz=hood_out)
     bezel = Tex("panel", base=DK, screws=True, scuff=0.07, noise=0.08, ops=(("led", -2, -2, RO),))
     m((7, 14, 36), (34, 16, 1), all=Tex("panel", base=DK, scuff=0.1), pz=bezel)
-    m((9, 16, 37), (30, 12, 1), all=Tex("glass_edge"), pz=Tex("screen", title="> DIG_"))
+    m((9, 16, 37), (30, 12, 1), all=Tex("glass_edge"), pz=Tex("screen"))
 
     # The keyboard shelf, its end blocks and its keys.
     shelf_front = Tex("panel", base=BE, seams=(("v", 0.25), ("v", 0.5), ("v", 0.75)), scuff=0.1, grime=0.3)
