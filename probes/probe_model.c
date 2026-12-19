@@ -82,27 +82,39 @@ static void check_held(void) {
     CHECK_INT(bits[MODEL_HELD_LAMP] + bits[MODEL_HELD_LADDER] + bits[MODEL_HELD_BEACON], 0);
 }
 
-// Whatever the window's shape, every held model at rest lies right of the middle where it ends, never past the right edge, with
-// its highest point in the lower half, and a switch's drop takes all of it below the screen.
+// Whatever the window's shape, every held model at rest points at the crosshair from the lower right and stops short of it. The
+// bottom of the screen cuts off a drill's back, which may reach behind the eye, the other items stay on the screen from 16:9 up,
+// and a switch's drop takes all of it below.
+static vec4s held_point(mat4s mvp, float x, float y, float z) {
+    const vec4s v = glms_mat4_mulv(mvp, (vec4s){ x, y, z, 1 });
+    return (vec4s){ v.x / v.w, v.y / v.w, v.z / v.w, v.w }; // w is the distance ahead of the eye
+}
+
 static void check_held_placement(void) {
-    const float aspects[] = { 0.5f, 0.75f, 1.0f, 1.78f, 2.4f, 3.5f };
+    const float aspects[] = { 0.5f, 0.75f, 1.0f, 1.78f, 2.4f, 3.5f, 6.0f };
     for (size_t i = 0; i < sizeof aspects / sizeof *aspects; ++i)
         for (int m = MODEL_DRILL0; m < MODEL_COUNT; ++m) {
             const model_def *d = &MODELS[m];
+            const bool drill = m <= MODEL_DRILL2;
             for (int drop = 0; drop < 2; ++drop) {
-                const mat4s mvp = held_mvp(aspects[i], 0, drop ? 41.5f : 0);
-                float right = -1e9f, left = 1e9f, top = -1e9f;
-                for (int c = 0; c < 8; ++c) {
-                    const vec4s v = glms_mat4_mulv(mvp, (vec4s){ c & 1 ? d->hi[0] : d->lo[0], c & 2 ? d->hi[1] : d->lo[1], c & 4 ? d->hi[2] : d->lo[2], 1 });
-                    CHECK(v.w > 0);
-                    right = fmaxf(right, v.x / v.w); left = fminf(left, v.x / v.w); top = fmaxf(top, v.y / v.w);
-                }
-                if (drop) CHECK(top < -1);
-                else {
-                    CHECK(right <= 1.0f + 1e-4f && right > 0.2f); // in from the right edge, but still on the right
-                    CHECK(top < 0.3f);                              // the lower half, give or take the bit
-                    CHECK(right - left <= 1.6f); // no wider than it is at 16:9
-                }
+                const mat4s mvp = held_mvp((model_id)m, aspects[i], 0, drop ? 41.5f : 0);
+                float right = -1e9f, far_right = -1e9f, top = -1e9f; // far_right: of the end away from the player
+                for (int c = 0; c < 4; ++c)
+                    for (int step = 0; step <= 64; ++step) { // along the box's four long edges, as far as they are ahead of the eye
+                        const vec4s v = held_point(mvp, c & 1 ? d->hi[0] : d->lo[0], c & 2 ? d->hi[1] : d->lo[1], d->lo[2] + (d->hi[2] - d->lo[2]) * step / 64);
+                        if (!drill || step == 0) CHECK(v.w > 0.05f);
+                        if (v.w <= 0.05f) continue; // the near plane
+                        right = fmaxf(right, v.x); top = fmaxf(top, v.y);
+                        if (step == 0) far_right = fmaxf(far_right, v.x);
+                        if (v.w < 0.1f) CHECK(v.y < -1); // off the screen by the near plane, or the player would look into the cut body
+                    }
+                if (drop) { CHECK(top < -1); continue; }
+                CHECK(top < 0.3f); // the lower half, give or take the bit
+                const vec4s aim = held_point(mvp, 0, 0, -held_aim_dist((model_id)m)), tip = held_point(mvp, 0, 0, d->lo[2]);
+                CHECK_NEAR(aim.x, 0, 1e-4);
+                CHECK_NEAR(aim.y, 0, 1e-4);
+                CHECK(tip.x * aspects[i] > 0.02f && tip.x < 0.6f && tip.y < -0.02f && tip.y > -0.6f); // x in half heights, like y
+                if (!drill) CHECK(right > 0.2f && far_right <= 1 && (aspects[i] < 1.7f || right <= 1)); // a narrow window may cut off the near end
             }
         }
 }

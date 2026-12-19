@@ -69,7 +69,7 @@ extern void held_model_draw(held_pose p, vec3s tint, int px_w, int px_h) {
     if (px_w < 1 || px_h < 1) return;
     const model_id m = (model_id)(MODEL_DRILL0 + p.sprite);
 
-    const mat4s mvp = held_mvp((float)px_w / px_h, p.dx, p.dy);
+    const mat4s mvp = held_mvp(m, (float)px_w / px_h, p.dx, p.dy);
 
     glClear(GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);

@@ -155,8 +155,10 @@ extern int model_emit_bit(vx_mesh *mesh, model_id m, bool bit);
 // the box's face on that side; the shader's step past that face then lands in the cell outside. Otherwise p stays.
 extern vec3s light_sample_point(vec3s p, vec3s n, bool use_box, vec3s box_lo, vec3s box_hi);
 
-// The matrix of the held pass for a window of this aspect, with a pose's dx and dy (units of HELD_OFFSET_NDC) applied.
-extern mat4s held_mvp(float aspect, float dx, float dy);
+// The matrix of the held pass for this model in a window of this aspect, with a pose's dx and dy (units of HELD_OFFSET_NDC) applied.
+// At rest, a held model's axis (x = y = 0, pointing -z) meets the crosshair's ray held_aim_dist blocks from its origin.
+extern float held_aim_dist(model_id m); // longer than the model, so its tip stops short of the crosshair
+extern mat4s held_mvp(model_id m, float aspect, float dx, float dy);
 
 typedef struct {
     block_type blocks[CHUNK_VOLUME];

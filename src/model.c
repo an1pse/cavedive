@@ -83,33 +83,41 @@ vec3s light_sample_point(vec3s p, vec3s n, bool use_box, vec3s box_lo, vec3s box
     return (vec3s){ p.x + n.x * t, p.y + n.y * t, p.z + n.z * t };
 }
 
-// The held pass. The model is seen through its own projection with a fixed vertical field of view, turned to point away and to
-// the left as in the owner's sketches. Its place on the window is set after the projection, in NDC, so that it doesn't depend on
-// the window's shape: the receiver's back is a fixed distance, in half heights, in from the right edge, and the picture, scaled about
-// the lower right corner, never grows wider than at the reference aspect. Wide windows keep the model's height, narrow ones its width.
+// The held pass. The model is seen through its own projection, anchored at its origin and turned so that its axis meets the
+// crosshair's ray held_aim_dist ahead: on the screen the bit points at the crosshair, and stops short of it. A drill is held close,
+// low and to the right, so that the corner of the screen cuts off its back. The other items are held further out, to be seen whole.
+// The anchor is as far in from the right edge, in half heights, as at the reference aspect. In narrower windows it keeps its share
+// of the width instead, and past HELD_MAX_ASPECT its distance from the middle, or the model would turn side-on.
 #define HELD_FOV 60.0f // degrees, vertical
 #define HELD_NEAR 0.05f
 #define HELD_FAR 10.0f
-#define HELD_X 0.46f // blocks from the eye: right, down, and away along -z, as at the reference aspect
-#define HELD_Y -0.32f
-#define HELD_Z -1.0f
-#define HELD_YAW 49.0f // degrees about y, then about x: the model points down -z, so this turns its end to the left and up
-#define HELD_PITCH 12.0f
 #define HELD_REF_ASPECT (16.0f / 9)
+#define HELD_MAX_ASPECT 2.4f
+#define HELD_DRILL_AIM 3.0f // a drill's aim distance over its length: nearer 1 shows more of its side, with the tip nearer the crosshair
+#define HELD_ITEM_AIM 2.6f  // blocks
 #define HELD_OFFSET_NDC 0.03f // a pose's dx or dy, in half screen heights per unit. The 40 units of a switch's drop take the
-                              // model's highest point, which can lie 2.5 blocks away, below the screen.
+                              // model's highest point below the screen.
+// The anchors, in blocks from the eye at the reference aspect: right, down, and away along -z.
+static const vec3s HELD_DRILL_AT = { .x = 0.45f, .y = -0.55f, .z = -0.05f };
+static const vec3s HELD_ITEM_AT = { .x = 0.62f, .y = -0.32f, .z = -1.0f };
 
-mat4s held_mvp(float aspect, float dx, float dy) {
+static bool is_drill(model_id m) { return m >= MODEL_DRILL0 && m <= MODEL_DRILL2; }
+
+float held_aim_dist(model_id m) { return is_drill(m) ? HELD_DRILL_AIM * -MODELS[m].lo[2] : HELD_ITEM_AIM; }
+
+mat4s held_mvp(model_id m, float aspect, float dx, float dy) {
+    vec3s anchor = is_drill(m) ? HELD_DRILL_AT : HELD_ITEM_AT;
+    const float half_height = -anchor.z * tanf(to_radian(HELD_FOV) / 2); // of the view, at the anchor's depth
+    if (aspect < HELD_REF_ASPECT) anchor.x *= aspect / HELD_REF_ASPECT;
+    else anchor.x += (fminf(aspect, HELD_MAX_ASPECT) - HELD_REF_ASPECT) * half_height;
+    // The point on the crosshair's ray (the view's -z axis) at the aim distance from the anchor, and the turn that points -z at it.
+    const float dist = held_aim_dist(m), side2 = anchor.x * anchor.x + anchor.y * anchor.y;
+    const float yaw = asinf(anchor.x / dist), pitch = atan2f(-anchor.y, sqrtf(dist * dist - side2)); // about y, then about x
     const mat4s projection = glms_perspective(to_radian(HELD_FOV), aspect, HELD_NEAR, HELD_FAR);
-    mat4s model = glms_translate(glms_mat4_identity(), (vec3s){ HELD_X, HELD_Y, HELD_Z });
-    model = glms_rotate(model, to_radian(HELD_PITCH), (vec3s){ 1, 0, 0 });
-    model = glms_rotate(model, to_radian(HELD_YAW), (vec3s){ 0, 1, 0 });
-    // The model's x is right at the reference aspect, which is where the shift is 0, and from there the shift keeps the back of the
-    // receiver the same distance in from the right edge. Translations act on clip coordinates, where they add t * w: a constant shift on the screen.
-    const mat4s move = glms_translate(glms_mat4_identity(), (vec3s){ 1 - HELD_REF_ASPECT / aspect + dx * HELD_OFFSET_NDC / aspect, -dy * HELD_OFFSET_NDC, 0 });
-    const float k = fminf(1.0f, aspect / HELD_REF_ASPECT);
-    mat4s corner = glms_translate(glms_mat4_identity(), (vec3s){ 1, -1, 0 });
-    corner = glms_scale(corner, (vec3s){ k, k, 1 });
-    corner = glms_translate(corner, (vec3s){ -1, 1, 0 });
-    return glms_mat4_mul(corner, glms_mat4_mul(move, glms_mat4_mul(projection, model)));
+    mat4s model = glms_translate(glms_mat4_identity(), anchor);
+    model = glms_rotate(model, pitch, (vec3s){ 1, 0, 0 });
+    model = glms_rotate(model, yaw, (vec3s){ 0, 1, 0 });
+    // Translations act on clip coordinates, where they add t * w: a constant shift on the screen.
+    const mat4s move = glms_translate(glms_mat4_identity(), (vec3s){ dx * HELD_OFFSET_NDC / aspect, -dy * HELD_OFFSET_NDC, 0 });
+    return glms_mat4_mul(move, glms_mat4_mul(projection, model));
 }
