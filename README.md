@@ -82,4 +82,4 @@ Run the tests after a build:
 ctest --test-dir build --output-on-failure
 ```
 
-Set `CAVEDIVE_DEBUG=1` to fly with F (Space goes up, Left Ctrl goes down) and to place stone with middle click. `CAVEDIVE_SHOT=out.ppm` renders a repeatable screenshot and exits. The comment at the top of [`src/capture.c`](src/capture.c) lists the other variables for screenshots, and [CLAUDE.md](CLAUDE.md) has the rules for changing the code.
+Set `CAVEDIVE_DEBUG=1` to fly with F (Space goes up, Left Ctrl goes down) and to place stone with middle click. `CAVEDIVE_MUTE=1` starts without sound. `CAVEDIVE_SHOT=out.ppm` renders a repeatable screenshot and exits. The comment at the top of [`src/capture.c`](src/capture.c) lists the other variables for screenshots, and [CLAUDE.md](CLAUDE.md) has the rules for changing the code.

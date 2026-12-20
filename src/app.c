@@ -43,6 +43,7 @@ extern int app_run(void) {
     int px_w, px_h;
     window_pixel_size(&px_w, &px_h);
     post_init(px_w, px_h);
+    if (!capture_active()) audio_start(); // captures stay silent and deterministic
 
     printf("Building Chunks...\n");
     light_init();
@@ -51,6 +52,7 @@ extern int app_run(void) {
     in_hand_reset();
     upload_world();
 
+    mix_voice_id cave = -1; // Task 4 replaces this with the event rules
     Uint64 now = SDL_GetTicksNS();
     timer timer = { .last_frame = now, .fps_window_start = now };
     while (!window_should_close()) {
@@ -82,9 +84,12 @@ extern int app_run(void) {
         }
         if (capture_frame()) break;
         window_swap();
+        audio_update(&(mix_listener){ camera.position, camera.right }, dt);
+        if (!mixer_playing(cave)) cave = mixer_play(sound_get(SND_CAVE_TONE, 0), 0.3f, false, (vec3s){ 0 }, 0);
     }
 
     save_game(); // however the player quit
+    audio_stop();
     close_window();
     return 0;
 }

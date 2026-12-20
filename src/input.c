@@ -62,5 +62,6 @@ extern void on_key_down(SDL_Scancode key) {
 
 // Nobody is watching the fuel while another window has the focus. Captures go on: they must not depend on focus.
 extern void on_focus_lost(void) {
+    audio_fade_to(0.0f, 0.2f); // no cave humming behind other apps
     if (menu.open == MENU_NONE && !capture_active()) open_menu(MENU_PAUSE);
 }

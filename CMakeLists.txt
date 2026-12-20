@@ -45,6 +45,7 @@ add_executable(cavedive WIN32 MACOSX_BUNDLE
     src/capture.c
     src/shaders.c
     src/windowing.c
+    src/audio.c
     ${CAVEDIVE_CORE}
     src/edit.c
     src/vx_render.c

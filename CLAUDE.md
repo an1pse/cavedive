@@ -114,3 +114,5 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - `python3 tools/gen_sounds.py` writes every WAV in `assets/sounds/`; `--check` verifies them (format, peak, seams, size under 5 MB). Never edit a WAV by hand: regenerate and commit.
 - Each file has a random stream of its own, seeded from its name, so changing one recipe never changes another file. A file deliberately replaced by a recording must be removed from the generator.
 - The files are all normalised to the same peak. How loud each is next to the others is set in code, not in the files.
+- Capture runs and probes never open an audio device: `app_run` starts audio only when `capture_active()` is false, and probes link no `audio.c`. `CAVEDIVE_MUTE=1` starts the game without sound.
+- Everything that blocks the frame loop for long (a new game) calls `audio_fade_out_now` first, so the stream never runs dry at full volume.

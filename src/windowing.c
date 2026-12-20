@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include "gfx.h"
+#include "sound.h"
 
 #define WHEEL_BURST_GAP (150 * SDL_NS_PER_MS) // wheel events closer together than this are one burst
 
@@ -83,6 +84,9 @@ extern void event_poll(void) {
                 break;
             case SDL_EVENT_WINDOW_FOCUS_LOST:
                 on_focus_lost();
+                break;
+            case SDL_EVENT_WINDOW_FOCUS_GAINED:
+                audio_fade_to(1.0f, 0.2f);
                 break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 viewport_update();

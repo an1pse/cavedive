@@ -106,6 +106,7 @@ extern void session_start(void) {
 }
 
 extern void session_restart(void) {
+    audio_fade_out_now(); // the world's rebuild stalls the frame loop
     if (save_path && !SDL_RemovePath(save_path)) // no save to delete is fine
         SDL_Log("Couldn't delete the old save: %s", SDL_GetError());
     new_game();
@@ -125,4 +126,5 @@ extern void upload_world(void) {
     // Mouse motion from the seconds this took must not turn the new view.
     SDL_PumpEvents();
     SDL_FlushEvent(SDL_EVENT_MOUSE_MOTION);
+    audio_fade_to(1.0f, 0.3f);
 }

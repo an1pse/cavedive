@@ -3,6 +3,7 @@
 
 // What the files around the frame loop share. Only they include this.
 #include "gfx.h"
+#include "sound.h"
 
 extern int app_run(void);        // the whole program; returns the exit code
 extern void in_hand_reset(void); // shows what is in hand at once, without the motion of a switch
