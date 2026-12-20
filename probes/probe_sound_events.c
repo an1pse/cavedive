@@ -39,7 +39,7 @@ static void check_walking_and_drill(void) {
     CHECK_NEAR(trace_last_gain(SND_BREATH), 0.75f, 1e-5);
     CHECK_NEAR(trace_last_gain(SND_CAVE_TONE), 0.3f + 0.7f * 0.25f, 1e-5);
     // the drill: spin-up once per press, the grind only while it progresses
-    f.dark = 1; f.drill_in_hand = true; f.dig_held = true; f.tool_tier = 1; sound_events_update(&f);
+    f.dark = 1; f.drill_in_hand = true; f.dig_held = true; f.in_reach = true; f.tool_tier = 1; sound_events_update(&f);
     CHECK_INT(trace_count(SND_DRILL_SPINUP), 1);
     f.dig = DIG_PROGRESS; f.target_tier = 1;
     for (int i = 0; i < 60; ++i) sound_events_update(&f);
@@ -65,7 +65,7 @@ static void check_walking_and_drill(void) {
     CHECK_INT(trace_count(SND_REFUSED), 2);
     // a press that ends before the spin-up does starts no motor
     sound_events_reset(2); trace_clear();
-    f = (sound_frame){ .dt = 1 / 60.0f, .dark = 1, .drill_in_hand = true, .dig_held = true };
+    f = (sound_frame){ .dt = 1 / 60.0f, .dark = 1, .drill_in_hand = true, .dig_held = true, .in_reach = true };
     sound_events_update(&f);
     f.dig_held = false;
     for (int i = 0; i < 120; ++i) sound_events_update(&f);
@@ -73,9 +73,48 @@ static void check_walking_and_drill(void) {
     CHECK_INT(trace_count(SND_DRILL_MOTOR), 0);
     // a lamp in hand is not a drill
     sound_events_reset(3); trace_clear();
-    f = (sound_frame){ .dt = 1 / 60.0f, .dark = 1, .dig_held = true };
+    f = (sound_frame){ .dt = 1 / 60.0f, .dark = 1, .dig_held = true, .in_reach = true };
     sound_events_update(&f);
     CHECK_INT(trace_count(SND_DRILL_SPINUP), 0);
+}
+
+// One step a stride at walking speed, frame by frame, and none while standing still, wherever in the stride the player stopped.
+static void check_step_cadence(void) {
+    sound_frame f = { .dt = 1 / 60.0f, .on_ground = true, .dark = 1, .walked = STRIDE / 20 };
+    sound_events_reset(4); trace_clear();
+    for (int i = 0; i < 20 * 10; ++i) sound_events_update(&f);
+    CHECK_INT(trace_count(SND_STEP_SOFT), 10);
+    for (int stop = 0; stop < 20; ++stop) {
+        f.walked = STRIDE / 20; sound_events_update(&f);
+        trace_clear();
+        f.walked = 0;
+        for (int i = 0; i < 60; ++i) sound_events_update(&f);
+        CHECK_INT(trace_count(SND_STEP_SOFT), 0);
+    }
+}
+
+// The drill runs only with a block in reach under the crosshair.
+static void check_drill_needs_target(void) {
+    sound_frame f = { .dt = 1 / 60.0f, .dark = 1, .drill_in_hand = true, .dig_held = true };
+    sound_events_reset(5); trace_clear();
+    for (int i = 0; i < 120; ++i) sound_events_update(&f);
+    CHECK_INT(trace_count(SND_DRILL_SPINUP), 0);
+    CHECK_INT(trace_count(SND_DRILL_MOTOR), 0);
+    f.in_reach = true;
+    for (int i = 0; i < 120; ++i) sound_events_update(&f);
+    CHECK_INT(trace_count(SND_DRILL_SPINUP), 1);
+    CHECK_INT(trace_count(SND_DRILL_MOTOR), 1);
+    // a glance past the edge of a block doesn't spin it up again
+    f.in_reach = false; sound_events_update(&f);
+    f.in_reach = true;  sound_events_update(&f);
+    CHECK_INT(trace_count(SND_DRILL_SPINUP), 1);
+    CHECK_NEAR(trace_last_gain(SND_DRILL_MOTOR), 1.0f, 1e-5);
+    // aimed away for longer, the motor fades out and goes quiet
+    f.in_reach = false;
+    for (int i = 0; i < 30; ++i) sound_events_update(&f);
+    trace_clear();
+    for (int i = 0; i < 30; ++i) sound_events_update(&f);
+    CHECK_NEAR(trace_last_gain(SND_DRILL_MOTOR), -1.0f, 1e-5); // nothing heard of it
 }
 
 static void check_distant_and_flames(void) {
@@ -135,6 +174,8 @@ static void check_hooks(void) {
 int main(void) {
     sound_events_trace = tracer;
     check_walking_and_drill();
+    check_step_cadence();
+    check_drill_needs_target();
     check_distant_and_flames();
     check_hooks();
     PROBE_END();

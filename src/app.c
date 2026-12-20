@@ -56,7 +56,7 @@ static void sound_step(float walked, float dt) {
     sound_frame f = {
         .dt = dt, .on_ground = player.on_ground, .on_ladder = player_on_ladder(), .in_menu = in_menu,
         .walked = walked, .climbed = climbed, .floor_tier = block_rock_tier(world_get_block(under.x, under.y, under.z)),
-        .drill_in_hand = game.held == HELD_TOOL, .dig_held = r.button, .dig = r.result,
+        .drill_in_hand = game.held == HELD_TOOL, .dig_held = r.button, .in_reach = r.in_reach, .dig = r.result,
         .dig_target = { r.target[0], r.target[1], r.target[2] }, .target_tier = r.tier, .refused = r.refused,
         .tool_tier = game.tool_tier, .dark = game.dark, .listener = camera.position,
     };

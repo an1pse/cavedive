@@ -78,6 +78,7 @@ typedef struct {
     float climbed;         // vertical blocks this frame, on a ladder
     int floor_tier;        // block_rock_tier under the feet; -1 counts as stone
     bool drill_in_hand, dig_held;
+    bool in_reach;         // the crosshair is on a block within reach
     dig_result dig;        // this frame's dig_step result
     int dig_target[3];
     int target_tier;       // the rock tier of the block being dug; -1 for lamps, ladders, beacons and caches

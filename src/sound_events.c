@@ -135,10 +135,12 @@ static void distant(const sound_frame *f, float level) {
 }
 
 static void drill(const sound_frame *f, float q) {
-    bool on = f->drill_in_hand && f->dig_held && !f->in_menu;
+    bool on = f->drill_in_hand && f->dig_held && f->in_reach && !f->in_menu;
     int tier = f->tool_tier < 0 ? 0 : f->tool_tier > 2 ? 2 : f->tool_tier;
-    if (on && !S.was_drill) {
-        loop_stop(&S.motor); // a quick second press: the old motor is cut, the new one spins up
+    if (on && !S.was_drill && S.motor_release > 0.0f && S.motor_tier == tier) {
+        S.motor_release = 0.0f; // still turning, as when the aim slips past a block's edge: it picks up again without a spin-up
+    } else if (on && !S.was_drill) {
+        loop_stop(&S.motor);
         S.motor_release = 0.0f;
         S.motor_tier = tier;
         if (!silenced()) {
@@ -221,8 +223,9 @@ extern void sound_events_update(const sound_frame *f) {
     // The held item's bob is lowest half a stride in, and it keeps counting in the air and on ladders: so does this.
     if (!f->in_menu) {
         float total = S.step_acc + f->walked;
+        bool lowest = (S.step_acc < STRIDE / 2 && total >= STRIDE / 2) || total >= STRIDE * 1.5f; // passed this frame
         S.step_acc = fmodf(total, STRIDE);
-        if (total >= STRIDE / 2 && f->on_ground && !f->on_ladder) one_shot(step_sound(f->floor_tier), -1, 1.0f, false, none);
+        if (lowest && f->on_ground && !f->on_ladder) one_shot(step_sound(f->floor_tier), -1, 1.0f, false, none);
     }
     if (f->on_ladder && !f->in_menu) {
         S.climb_acc += f->climbed;

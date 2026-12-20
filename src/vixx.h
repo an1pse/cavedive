@@ -476,6 +476,7 @@ typedef struct {
     int target[3];
     int tier;      // the rock tier of the target before it was dug, -1 if it isn't rock
     bool button;   // the dig button is down
+    bool in_reach; // the crosshair is on a block within REACH
     bool refused;  // the drill in hand can't dig what the crosshair is on
 } dig_report;
 extern dig_report edit_dig_report(void); // as of the last edit_update; meaningless while a menu is open
