@@ -108,3 +108,9 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
   - Machine (`build_machine`): `panel`, `base` (the four foot pads, in the 1 texel tall base slab), `plate`, `screen`, `glass_edge`, `tray`, `keytop`/`keyside` (four wear variants), `hazard`, `hood_in`.
   - A face that a player can see must not use `UNDER`, which is a capped 8 x 8 patch for faces that look at the floor or another box. Give it a texture of its own, which is then painted at 1 texel per unit.
   - Judge changes by the close captures of `tools/captures.sh` (`*_close`, `machine_keys`) and then the gameplay ones, where detail must not turn to noise.
+
+## Sound
+
+- `python3 tools/gen_sounds.py` writes every WAV in `assets/sounds/`; `--check` verifies them (format, peak, seams, size under 5 MB). Never edit a WAV by hand: regenerate and commit.
+- Each file has a random stream of its own, seeded from its name, so changing one recipe never changes another file. A file deliberately replaced by a recording must be removed from the generator.
+- The files are all normalised to the same peak. How loud each is next to the others is set in code, not in the files.
