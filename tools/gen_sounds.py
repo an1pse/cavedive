@@ -369,7 +369,9 @@ def machine_hum(rng):
 def crt_whine(rng):
     length = 1.0
     n = secs(length)
-    t = periodic(n, length, [(7900.0, 1.0, 0.0), (7913.0, 0.5, 1.0)])
+    # Far below a real CRT's whine, which hurts to stand beside, and below the 2 to 5 kHz where ears are most sensitive.
+    # 480 and 960 Hz are overtones of machine_hum's 60 Hz, so it reads as part of the machine.
+    t = periodic(n, length, [(480.0, 1.0, 0.0), (482.0, 0.4, 1.0), (960.0, 0.25, 0.5)])
     return times(t, lfo(n, length, 2, 0.15))
 
 
