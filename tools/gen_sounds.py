@@ -253,6 +253,9 @@ def drill_motor(rng, tier):
     return mix(n, (unit(tone), 1.0), (whirr, nz))
 
 
+JOIN = secs(0.030)   # the spin-up's last 30 ms are the motor loop's first 30 ms; the game goes on from there (DRILL_JOIN_FRAMES)
+
+
 def drill_spinup(rng, tier):
     f0, nz, wobble = DRILL[tier]
     length = 1.5
@@ -269,7 +272,16 @@ def drill_spinup(rng, tier):
         out.append(sum(a * math.sin(m * ph) for m, a in ((1, 1.0), (2, 0.55), (3, 0.35), (4, 0.2))))
     swell = [min(1.0, 0.25 + i / (n * 0.6)) for i in range(n)]
     whirr = bandpass(noise(rng, n), f0 * 7, 1.5)
-    return mix(n, (times(unit(out), swell), 1.0), (times(unit(whirr), swell), nz))
+    body = mix(n, (times(unit(out), swell), 1.0), (times(unit(whirr), swell), nz))
+    # Meet the motor loop as it will be played: at its level, and cross-faded into its own first samples.
+    motor = finish(drill_motor(random.Random("drill_motor_%d" % tier), tier), True)
+    rms = lambda x: math.sqrt(sum(v * v for v in x) / len(x))
+    k = rms(motor[:RATE]) / rms(body[n - JOIN - RATE // 10:n - JOIN])
+    body = [v * k for v in body]
+    for i in range(JOIN):
+        w = i / JOIN
+        body[n - JOIN + i] = body[n - JOIN + i] * (1 - w) + motor[i] * w
+    return body
 
 
 GRIND = {"soft": (1300, 0.9, 55, 0.35), "stone": (2300, 1.1, 75, 0.6), "hard": (3600, 1.4, 95, 0.85)}
@@ -434,7 +446,7 @@ def sounds():
         s += [("step_%s_%d" % (kind, k), False, lambda r, t=tier: step(r, t)) for k in (1, 2, 3)]
     s += [("climb_%d" % k, False, lambda r, k=k: climb(r, k)) for k in (1, 2)]
     for t in (0, 1, 2):
-        s += [("drill_spinup_%d" % t, False, lambda r, t=t: drill_spinup(r, t)),
+        s += [("drill_spinup_%d" % t, "chain", lambda r, t=t: drill_spinup(r, t)),
               ("drill_motor_%d" % t, True, lambda r, t=t: drill_motor(r, t))]
     s += [("grind_%s" % k, True, lambda r, k=k: grind(r, k)) for k in ("soft", "stone", "hard")]
     s += [("break_%d" % k, False, lambda r, k=k: break_(r, k)) for k in (1, 2)]
@@ -449,6 +461,11 @@ def sounds():
 
 def finish(x, loops):
     n = len(x)
+    if loops == "chain":    # already at the motor's level, and it ends in the motor: only its start fades
+        f = secs(FADE)
+        for i in range(f):
+            x[i] *= i / f
+        return [max(-29204, min(29204, int(round(v)))) for v in x]
     if not loops:
         f = secs(FADE)
         for i in range(f):
@@ -492,9 +509,11 @@ def check():
             y = struct.unpack("<%dh" % w.getnframes(), w.readframes(w.getnframes()))
         if max(abs(v) for v in y) > 29204:
             bad.append("%s: peak %d is above -1 dBFS" % (name, max(abs(v) for v in y)))
-        if loops and abs(y[-1] - y[0]) > 512:
+        if loops is True and abs(y[-1] - y[0]) > 512:
             bad.append("%s: loop seam %d" % (name, abs(y[-1] - y[0])))
-        if not loops and (abs(y[0]) > 64 or abs(y[-1]) > 64):
+        if loops == "chain" and abs(y[0]) > 64:
+            bad.append("%s: does not start at silence" % name)
+        elif not loops and (abs(y[0]) > 64 or abs(y[-1]) > 64):
             bad.append("%s: does not start and end at silence" % name)
     if total >= 5 * 1024 * 1024:
         bad.append("total size %d bytes is 5 MB or more" % total)

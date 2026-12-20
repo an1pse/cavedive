@@ -105,6 +105,22 @@ static void check_master(void) {
     for (int i = 0; i < 2 * 400 - 2; i += 2) CHECK(fabsf(out[i + 2] - out[i]) < 0.01f);
 }
 
+static void check_chain(void) {
+    static float a[1000], b[441];
+    for (int i = 0; i < 1000; ++i) a[i] = 0.5f;
+    for (int i = 0; i < 441; ++i) b[i] = 0.5f;
+    mix_sound first = { a, 1000, false }, then = { b, 441, true };
+    mix_listener L = { { 0, 0, 0 }, { 1, 0, 0 } };
+    static float out[2 * 3000];
+    mixer_init();
+    mix_voice_id v = mixer_play(&first, 1.0f, false, (vec3s){ 0 }, 0);
+    mixer_chain(v, &then, 100, 1.0f);
+    mixer_mix(&L, 1, out, 3000);
+    // the join is as smooth as the sounds: no fade to nothing between them, and the second goes on looping
+    for (int i = 600; i < 2999; ++i) CHECK_NEAR(out[2 * i], 0.5f * 0.7071068f, 1e-4);
+    CHECK(mixer_playing(v));
+}
+
 int main(void) {
     for (int i = 0; i < 1000; ++i) ones[i] = 1.0f;
     for (int i = 0; i < 441; ++i) ramp[i] = sinf(2 * PI * i / 441.0f); // one cycle: seamless
@@ -114,5 +130,6 @@ int main(void) {
     check_loop_and_stop();
     check_stealing();
     check_master();
+    check_chain();
     PROBE_END();
 }

@@ -31,6 +31,7 @@ static const float VOLUME[SND_COUNT] = {
 #define DARK_FLOOR 0.3f // what the cave and its distant sounds keep of their level in the dark
 #define CLIMB_RUNG 0.7f // blocks climbed between two sounds
 #define MOTOR_RELEASE 0.15f // seconds the motor takes to fade out
+#define DRILL_JOIN_FRAMES 1323 // where the motor loop goes on after the spin-up: 30 ms
 #define SPINUP_DEFAULT 0.65f // seconds before the motor loop, when the spin-up isn't there to be measured
 #define LOST_HOLD 2.0f // seconds of silence after losing: the thud, then about a second of nothing
 
@@ -45,12 +46,11 @@ static struct {
     uint32_t rng;
     loop cave, breath, hum, whine, flame, motor, grind;
     sound_id grind_sound;
-    mix_voice_id spinup;
     bool spin_pending;
     float spin_wait;
     int motor_tier;
     float motor_release; // seconds of the fade-out left; 0 when the motor isn't being released
-    bool was_drill, was_refused;
+    bool was_drill, refused_latch;
     float time, next_distant;
     float step_acc, climb_acc;
     float lost_hold;
@@ -109,7 +109,6 @@ static void loop_stop(loop *l) {
 static void silence_drill(void) {
     loop_stop(&S.motor);
     loop_stop(&S.grind);
-    mixer_stop(S.spinup);
     S.spin_pending = false;
     S.motor_release = 0.0f;
     S.was_drill = false;
@@ -117,7 +116,7 @@ static void silence_drill(void) {
 
 extern void sound_events_reset(uint32_t seed) {
     mixer_init();
-    S = (typeof(S)){ .rng = seed ? seed : 1, .spinup = -1 };
+    S = (typeof(S)){ .rng = seed ? seed : 1 };
     S.next_distant = DISTANT_MIN_WAIT + (DISTANT_MAX_WAIT - DISTANT_MIN_WAIT) * rnd();
     S.machine = wrld.has_machine;
     S.machine_at = cell_at(wrld.machine_light);
@@ -143,22 +142,28 @@ static void drill(const sound_frame *f, float q) {
         S.motor_release = 0.0f;
         S.motor_tier = tier;
         if (!silenced()) {
-            S.spinup = start(SND_DRILL_SPINUP, tier, 1.0f, false, (vec3s){ 0 });
+            // The motor is chained on to the spin-up inside the mixer, to the sample: the spin-up's file ends in the motor's first
+            // DRILL_JOIN_FRAMES (gen_sounds.py's JOIN), so the voice goes on from there. It is the motor's voice from then on.
+            S.motor.id = start(SND_DRILL_SPINUP, tier, 1.0f, false, (vec3s){ 0 });
+            S.motor.on = true;
+            mixer_chain(S.motor.id, sound_get(SND_DRILL_MOTOR, tier), DRILL_JOIN_FRAMES, VOLUME[SND_DRILL_MOTOR]);
             const mix_sound *s = sound_get(SND_DRILL_SPINUP, tier);
             S.spin_wait = s ? (float)s->frames / MIX_RATE : SPINUP_DEFAULT;
             S.spin_pending = true;
         }
     }
     if (!on && S.was_drill) {
-        mixer_stop(S.spinup);
+        if (S.spin_pending) loop_stop(&S.motor); // let go before the motor began
+        else if (S.motor.on) S.motor_release = MOTOR_RELEASE;
         S.spin_pending = false;
-        if (S.motor.on) S.motor_release = MOTOR_RELEASE;
     }
     S.was_drill = on;
 
-    if (S.spin_pending && on && (S.spin_wait -= f->dt) <= 0.0f) {
-        S.spin_pending = false;
-        loop_run(&S.motor, SND_DRILL_MOTOR, S.motor_tier, q, false, (vec3s){ 0 });
+    if (S.spin_pending && on) {
+        if ((S.spin_wait -= f->dt) <= 0.0f) {
+            S.spin_pending = false;
+            if (sound_events_trace) sound_events_trace(SND_DRILL_MOTOR, S.motor_tier, q, true, false, (vec3s){ 0 });
+        }
     } else if (S.motor.on && S.motor_release > 0.0f) {
         S.motor_release -= f->dt;
         if (S.motor_release <= 0.0f) {
@@ -182,9 +187,12 @@ static void drill(const sound_frame *f, float q) {
         loop_stop(&S.grind);
     }
 
-    bool refused = f->refused && !f->in_menu;
-    if (refused && !S.was_refused) one_shot(SND_REFUSED, 0, 1.0f, false, (vec3s){ 0 });
-    S.was_refused = refused;
+    // One clunk for a press, however the aim moves while the button stays down.
+    if (!f->dig_held || f->in_menu) S.refused_latch = false;
+    if (f->refused && !f->in_menu && !S.refused_latch) {
+        S.refused_latch = true;
+        one_shot(SND_REFUSED, 0, 1.0f, false, (vec3s){ 0 });
+    }
 }
 
 extern void sound_events_update(const sound_frame *f) {
@@ -210,12 +218,11 @@ extern void sound_events_update(const sound_frame *f) {
         distant(f, faint);
     }
 
-    if (f->on_ground && !f->on_ladder && !f->in_menu) {
-        S.step_acc += f->walked;
-        if (S.step_acc >= STRIDE) {
-            S.step_acc = fmodf(S.step_acc, STRIDE);
-            one_shot(step_sound(f->floor_tier), -1, 1.0f, false, none);
-        }
+    // The held item's bob is lowest half a stride in, and it keeps counting in the air and on ladders: so does this.
+    if (!f->in_menu) {
+        float total = S.step_acc + f->walked;
+        S.step_acc = fmodf(total, STRIDE);
+        if (total >= STRIDE / 2 && f->on_ground && !f->on_ladder) one_shot(step_sound(f->floor_tier), -1, 1.0f, false, none);
     }
     if (f->on_ladder && !f->in_menu) {
         S.climb_acc += f->climbed;

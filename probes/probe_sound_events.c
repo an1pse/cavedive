@@ -24,7 +24,7 @@ static void check_walking_and_drill(void) {
     sound_frame f = { .dt = 1 / 60.0f, .on_ground = true, .floor_tier = 0, .dark = 1 };
     sound_events_reset(1);
     trace_clear();
-    f.walked = STRIDE * 0.9f; sound_events_update(&f); CHECK_INT(trace_count(SND_STEP_SOFT), 0);
+    f.walked = STRIDE * 0.4f; sound_events_update(&f); CHECK_INT(trace_count(SND_STEP_SOFT), 0); // the bob is lowest half a stride in
     f.walked = STRIDE * 0.2f; sound_events_update(&f); CHECK_INT(trace_count(SND_STEP_SOFT), 1);
     f.floor_tier = 2; f.walked = STRIDE; sound_events_update(&f); CHECK_INT(trace_count(SND_STEP_HARD), 1);
     f.floor_tier = -1; f.walked = STRIDE; sound_events_update(&f); CHECK_INT(trace_count(SND_STEP_STONE), 1); // boundary and machine: stone
@@ -56,6 +56,9 @@ static void check_walking_and_drill(void) {
     // Review Focus 3: a refused press clunks once
     f.dig = DIG_NONE; f.refused = true;
     for (int i = 0; i < 60; ++i) sound_events_update(&f);
+    CHECK_INT(trace_count(SND_REFUSED), 1);
+    f.refused = false; sound_events_update(&f);
+    f.refused = true; sound_events_update(&f);               // the aim crossed back onto rock it can't dig: the same press
     CHECK_INT(trace_count(SND_REFUSED), 1);
     f.dig_held = false; f.refused = false; sound_events_update(&f);
     f.dig_held = true; f.refused = true; sound_events_update(&f);
