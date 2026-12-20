@@ -264,6 +264,9 @@ typedef struct {
 
 typedef enum { DIG_NONE, DIG_PROGRESS, DIG_BROKE } dig_result;
 
+#define BOB_RATE 2.2f // radians of the held item's bob per metre walked
+#define STRIDE (PI / BOB_RATE) // metres between footsteps: the held item's bob is at its lowest once a stride
+
 // What the crosshair shows: how the dig goes while the button is held on a block, or with a ladder in hand whether one fits.
 typedef enum { CROSSHAIR_IDLE, CROSSHAIR_DIGGING, CROSSHAIR_BLOCKED } crosshair_kind;
 
@@ -468,6 +471,14 @@ extern int menu_lines(const menu_state *m, const game_state *g, char lines[][MEN
 extern void edit_update(float dt);
 extern void edit_cancel_dig(void);
 extern crosshair_state edit_crosshair(void); // as of the last edit_update
+typedef struct {
+    dig_result result;
+    int target[3];
+    int tier;      // the rock tier of the target before it was dug, -1 if it isn't rock
+    bool button;   // the dig button is down
+    bool refused;  // the drill in hand can't dig what the crosshair is on
+} dig_report;
+extern dig_report edit_dig_report(void); // as of the last edit_update; meaningless while a menu is open
 extern bool edit_aims_at_machine(void); // a machine block is under the crosshair, within reach
 
 extern bool debug_enabled(void); // CAVEDIVE_DEBUG=1

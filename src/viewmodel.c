@@ -13,7 +13,6 @@ _Static_assert(SPRITE_LAMP == TOOL_TIERS, "every tool tier has a model");
 #define SWITCH_HALF (SWITCH_TIME / 2)
 #define SWITCH_DROP 40.0f // out of sight, whatever else moves the model
 #define BOB_HEIGHT 1.5f
-#define BOB_RATE 2.2f // radians per metre walked
 #define SPIN_RATE (360.0f * 6) // degrees a second of the bit while digging
 #define SHAKE_TIME (1 / 30.0f) // a drill on one side, before it jumps to the other
 #define SHAKE_SIZE 1.0f
@@ -44,7 +43,7 @@ extern held_pose held_step(held_anim *a, const game_state *g, float walked, bool
     p.sprite = a->shown;
 
     // Half a wave at a time: it keeps the sine positive, and the sum small enough to stay exact.
-    a->walked = fmodf(a->walked + walked, PI / BOB_RATE);
+    a->walked = fmodf(a->walked + walked, STRIDE);
     p.dy += BOB_HEIGHT * sinf(a->walked * BOB_RATE);
 
     const bool drill = a->shown < TOOL_TIERS;

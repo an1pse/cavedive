@@ -116,3 +116,5 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - The files are all normalised to the same peak. How loud each is next to the others is set in code, not in the files.
 - Capture runs and probes never open an audio device: `app_run` starts audio only when `capture_active()` is false, and probes link no `audio.c`. `CAVEDIVE_MUTE=1` starts the game without sound.
 - Everything that blocks the frame loop for long (a new game) calls `audio_fade_out_now` first, so the stream never runs dry at full volume.
+- `sound_events.c` owns "what plays when", and its volumes table says how loud each sound is next to the others; `mixer.c` owns how it sounds (voices, distance, pan, fades). Both are GL-free and probed. `audio.c` is the only file that touches SDL's audio, so probes get `sound_get` from `probes/stubs.c`, which finds no sound, and the rules run on without any.
+- A loop is kept on by the rules, not by the mixer's answer: with no device (`sound_get` is NULL) a loop must not restart every frame.

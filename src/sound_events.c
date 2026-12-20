@@ -1,0 +1,257 @@
+#include <math.h>
+#include <string.h>
+#include "sound.h"
+
+// What plays when. The mixer owns how it sounds; this file owns when, how loud and from where.
+
+// How loud each sound is next to the others. The files are all normalised to the same peak. The drill (motor and grind) is the
+// loudest thing, the cave tone sits low under everything, and the distant sounds are quiet: they are placed 12 to 20 blocks away,
+// where distance takes most of their level, so theirs is higher than it looks.
+static const float VOLUME[SND_COUNT] = {
+    [SND_CAVE_TONE] = 0.20f, [SND_DRIP] = 2.2f, [SND_SETTLE] = 2.4f, [SND_GUST] = 2.0f,
+    [SND_STEP_SOFT] = 0.35f, [SND_STEP_STONE] = 0.35f, [SND_STEP_HARD] = 0.38f, [SND_CLIMB] = 0.4f,
+    [SND_DRILL_SPINUP] = 0.9f, [SND_DRILL_MOTOR] = 0.8f,
+    [SND_GRIND_SOFT] = 0.75f, [SND_GRIND_STONE] = 0.8f, [SND_GRIND_HARD] = 0.85f,
+    [SND_BREAK] = 0.9f, [SND_REFUSED] = 0.6f,
+    [SND_PICKUP_AGATE] = 0.6f, [SND_PICKUP_ITEM] = 0.6f,
+    [SND_PLACE_LAMP] = 0.55f, [SND_PLACE_LADDER] = 0.55f, [SND_PLACE_BEACON] = 0.45f,
+    [SND_MACHINE_HUM] = 0.45f, [SND_CRT_WHINE] = 0.05f, [SND_KEY_CLICK] = 0.4f, [SND_SELL] = 0.5f, [SND_BUY] = 0.5f,
+    [SND_FLAME] = 0.45f, [SND_BREATH] = 0.4f, [SND_LOSE] = 1.0f,
+};
+
+#define MAX_DISTANT 24.0f
+#define MAX_MACHINE 20.0f
+#define MAX_FLAME 6.0f
+#define MAX_OTHER 16.0f
+
+#define DISTANT_MIN_WAIT 8.0f // seconds between distant sounds
+#define DISTANT_MAX_WAIT 25.0f
+#define DISTANT_MIN_AT 12.0f // blocks away
+#define DISTANT_MAX_AT 20.0f
+#define DARK_FLOOR 0.3f // what the cave and its distant sounds keep of their level in the dark
+#define CLIMB_RUNG 0.7f // blocks climbed between two sounds
+#define MOTOR_RELEASE 0.15f // seconds the motor takes to fade out
+#define SPINUP_DEFAULT 0.65f // seconds before the motor loop, when the spin-up isn't there to be measured
+#define LOST_HOLD 2.0f // seconds of silence after losing: the thud, then about a second of nothing
+
+sound_trace_fn sound_events_trace;
+
+typedef struct {
+    mix_voice_id id;
+    bool on; // wanted: kept on while the sound exists, restarted if the mixer gave it up
+} loop;
+
+static struct {
+    uint32_t rng;
+    loop cave, breath, hum, whine, flame, motor, grind;
+    sound_id grind_sound;
+    mix_voice_id spinup;
+    bool spin_pending;
+    float spin_wait;
+    int motor_tier;
+    float motor_release; // seconds of the fade-out left; 0 when the motor isn't being released
+    bool was_drill, was_refused;
+    float time, next_distant;
+    float step_acc, climb_acc;
+    float lost_hold;
+    bool machine;
+    vec3s machine_at;
+} S;
+
+static float rnd(void) { // xorshift32, in [0, 1)
+    S.rng ^= S.rng << 13;
+    S.rng ^= S.rng >> 17;
+    S.rng ^= S.rng << 5;
+    return (S.rng >> 8) / 16777216.0f;
+}
+
+static float max_distance(sound_id id) {
+    switch (id) {
+    case SND_DRIP: case SND_SETTLE: case SND_GUST: return MAX_DISTANT;
+    case SND_MACHINE_HUM: case SND_CRT_WHINE: return MAX_MACHINE;
+    case SND_FLAME: return MAX_FLAME;
+    default: return MAX_OTHER;
+    }
+}
+
+static mix_voice_id start(sound_id id, int variant, float gain, bool placed, vec3s at) {
+    if (sound_events_trace) sound_events_trace(id, variant, gain, true, placed, at);
+    return mixer_play(sound_get(id, variant), gain * VOLUME[id], placed, at, max_distance(id));
+}
+
+static vec3s cell_at(const int at[3]) { return (vec3s){ (float)at[0], (float)at[1], (float)at[2] }; }
+
+static bool silenced(void) { return S.lost_hold > 0.0f; }
+
+static void one_shot(sound_id id, int variant, float gain, bool placed, vec3s at) {
+    if (silenced()) return;
+    start(id, variant < 0 ? (int)(rnd() * sound_variants(id)) % sound_variants(id) : variant, gain, placed, at);
+}
+
+// Keeps a loop playing at this volume: starts it, or sets its volume and place.
+static void loop_run(loop *l, sound_id id, int variant, float gain, bool placed, vec3s at) {
+    bool given_up = l->on && sound_get(id, variant) && !mixer_playing(l->id); // stolen by a louder sound
+    if (!l->on || given_up) {
+        l->id = start(id, variant, gain, placed, at);
+        l->on = true;
+        return;
+    }
+    if (sound_events_trace) sound_events_trace(id, variant, gain, false, placed, at);
+    mixer_set_gain(l->id, gain * VOLUME[id]);
+    if (placed) mixer_move(l->id, at);
+}
+
+static void loop_stop(loop *l) {
+    if (l->on) mixer_stop(l->id);
+    l->on = false;
+}
+
+static void silence_drill(void) {
+    loop_stop(&S.motor);
+    loop_stop(&S.grind);
+    mixer_stop(S.spinup);
+    S.spin_pending = false;
+    S.motor_release = 0.0f;
+    S.was_drill = false;
+}
+
+extern void sound_events_reset(uint32_t seed) {
+    mixer_init();
+    S = (typeof(S)){ .rng = seed ? seed : 1, .spinup = -1 };
+    S.next_distant = DISTANT_MIN_WAIT + (DISTANT_MAX_WAIT - DISTANT_MIN_WAIT) * rnd();
+    S.machine = wrld.has_machine;
+    S.machine_at = cell_at(wrld.machine_light);
+}
+
+static sound_id step_sound(int tier) {
+    return tier == 0 ? SND_STEP_SOFT : tier == 2 ? SND_STEP_HARD : SND_STEP_STONE; // machine and boundary rock count as stone
+}
+
+static void distant(const sound_frame *f, float level) {
+    float roll = rnd();
+    sound_id id = roll < 0.5f ? SND_DRIP : roll < 0.8f ? SND_SETTLE : SND_GUST;
+    float angle = rnd() * 2.0f * PI, d = DISTANT_MIN_AT + (DISTANT_MAX_AT - DISTANT_MIN_AT) * rnd();
+    vec3s at = { f->listener.x + cosf(angle) * d, f->listener.y, f->listener.z + sinf(angle) * d };
+    one_shot(id, -1, level, true, at);
+}
+
+static void drill(const sound_frame *f, float q) {
+    bool on = f->drill_in_hand && f->dig_held && !f->in_menu;
+    int tier = f->tool_tier < 0 ? 0 : f->tool_tier > 2 ? 2 : f->tool_tier;
+    if (on && !S.was_drill) {
+        loop_stop(&S.motor); // a quick second press: the old motor is cut, the new one spins up
+        S.motor_release = 0.0f;
+        S.motor_tier = tier;
+        if (!silenced()) {
+            S.spinup = start(SND_DRILL_SPINUP, tier, 1.0f, false, (vec3s){ 0 });
+            const mix_sound *s = sound_get(SND_DRILL_SPINUP, tier);
+            S.spin_wait = s ? (float)s->frames / MIX_RATE : SPINUP_DEFAULT;
+            S.spin_pending = true;
+        }
+    }
+    if (!on && S.was_drill) {
+        mixer_stop(S.spinup);
+        S.spin_pending = false;
+        if (S.motor.on) S.motor_release = MOTOR_RELEASE;
+    }
+    S.was_drill = on;
+
+    if (S.spin_pending && on && (S.spin_wait -= f->dt) <= 0.0f) {
+        S.spin_pending = false;
+        loop_run(&S.motor, SND_DRILL_MOTOR, S.motor_tier, q, false, (vec3s){ 0 });
+    } else if (S.motor.on && S.motor_release > 0.0f) {
+        S.motor_release -= f->dt;
+        if (S.motor_release <= 0.0f) {
+            S.motor_release = 0.0f;
+            loop_stop(&S.motor);
+        } else {
+            loop_run(&S.motor, SND_DRILL_MOTOR, S.motor_tier, q * S.motor_release / MOTOR_RELEASE, false, (vec3s){ 0 });
+        }
+    } else if (S.motor.on && on) {
+        loop_run(&S.motor, SND_DRILL_MOTOR, S.motor_tier, q, false, (vec3s){ 0 });
+    }
+
+    // The grind: only while the bit is biting rock. Lamps, ladders, beacons and caches are picked up without one.
+    bool grinding = on && f->dig == DIG_PROGRESS && f->target_tier >= 0;
+    if (grinding) {
+        sound_id id = f->target_tier == 0 ? SND_GRIND_SOFT : f->target_tier == 1 ? SND_GRIND_STONE : SND_GRIND_HARD;
+        if (S.grind.on && S.grind_sound != id) loop_stop(&S.grind);
+        S.grind_sound = id;
+        loop_run(&S.grind, id, 0, q, true, cell_at(f->dig_target));
+    } else {
+        loop_stop(&S.grind);
+    }
+
+    bool refused = f->refused && !f->in_menu;
+    if (refused && !S.was_refused) one_shot(SND_REFUSED, 0, 1.0f, false, (vec3s){ 0 });
+    S.was_refused = refused;
+}
+
+extern void sound_events_update(const sound_frame *f) {
+    if (S.lost_hold > 0.0f) S.lost_hold -= f->dt;
+    float q = silenced() ? 0.0f : 1.0f; // the volume of everything that goes on, after losing
+    float dark = fmaxf(0.0f, fminf(1.0f, f->dark));
+    float faint = DARK_FLOOR + (1.0f - DARK_FLOOR) * dark;
+    vec3s none = { 0 };
+
+    loop_run(&S.cave, SND_CAVE_TONE, 0, faint * q, false, none);
+    if (1.0f - dark > 0.01f) loop_run(&S.breath, SND_BREATH, 0, (1.0f - dark) * q, false, none);
+    else loop_stop(&S.breath);
+    if (S.machine) {
+        loop_run(&S.hum, SND_MACHINE_HUM, 0, q, true, S.machine_at);
+        loop_run(&S.whine, SND_CRT_WHINE, 0, q, true, S.machine_at);
+    }
+    if (f->has_lamp_near) loop_run(&S.flame, SND_FLAME, 0, q, true, f->nearest_lamp);
+    else loop_stop(&S.flame);
+
+    S.time += f->dt;
+    if (S.time >= S.next_distant) {
+        S.next_distant = S.time + DISTANT_MIN_WAIT + (DISTANT_MAX_WAIT - DISTANT_MIN_WAIT) * rnd();
+        distant(f, faint);
+    }
+
+    if (f->on_ground && !f->on_ladder && !f->in_menu) {
+        S.step_acc += f->walked;
+        if (S.step_acc >= STRIDE) {
+            S.step_acc = fmodf(S.step_acc, STRIDE);
+            one_shot(step_sound(f->floor_tier), -1, 1.0f, false, none);
+        }
+    }
+    if (f->on_ladder && !f->in_menu) {
+        S.climb_acc += f->climbed;
+        if (S.climb_acc >= CLIMB_RUNG) {
+            S.climb_acc = fmodf(S.climb_acc, CLIMB_RUNG);
+            one_shot(SND_CLIMB, -1, 1.0f, false, none);
+        }
+    }
+    drill(f, q);
+}
+
+extern void sound_broke(const int at[3], block_type what) {
+    vec3s where = cell_at(at);
+    if (block_rock_tier(what) < 0) { // a lamp, a ladder, a beacon or a cache comes up whole
+        one_shot(SND_PICKUP_ITEM, 0, 1.0f, true, where);
+        return;
+    }
+    one_shot(SND_BREAK, -1, 1.0f, true, where);
+    if (block_is_agate(what)) one_shot(SND_PICKUP_AGATE, 0, 1.0f, true, where);
+}
+
+extern void sound_placed(const int at[3], block_type what, int beacon_colour) {
+    vec3s where = cell_at(at);
+    if (what == LAMP) one_shot(SND_PLACE_LAMP, 0, 1.0f, true, where);
+    else if (what == BEACON) one_shot(SND_PLACE_BEACON, beacon_colour < 0 ? 0 : beacon_colour % BEACON_MAX, 1.0f, true, where);
+    else if (block_is_ladder(what)) one_shot(SND_PLACE_LADDER, 0, 1.0f, true, where);
+}
+
+extern void sound_menu(menu_sound kind) {
+    sound_id id = kind == MENU_SOUND_SELL ? SND_SELL : kind == MENU_SOUND_BUY ? SND_BUY : SND_KEY_CLICK;
+    one_shot(id, 0, 1.0f, false, (vec3s){ 0 });
+}
+
+extern void sound_lost(void) {
+    silence_drill();
+    S.lost_hold = 0.0f; // so that the thud itself isn't held back
+    start(SND_LOSE, 0, 1.0f, false, (vec3s){ 0 });
+    S.lost_hold = LOST_HOLD;
+}

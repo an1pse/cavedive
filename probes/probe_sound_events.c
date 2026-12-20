@@ -1,0 +1,138 @@
+#include "probe.h"
+#include "sound.h"
+
+#define MAX_TRACE 4096
+static struct { sound_id id; int variant; float gain; bool started, placed; vec3s at; } log_[MAX_TRACE];
+static int log_count;
+
+static void tracer(sound_id id, int variant, float gain, bool started, bool placed, vec3s at) {
+    if (log_count < MAX_TRACE) log_[log_count++] = (typeof(log_[0])){ id, variant, gain, started, placed, at };
+}
+static void trace_clear(void) { log_count = 0; }
+static int trace_count(sound_id id) {
+    int n = 0;
+    for (int i = 0; i < log_count; ++i) n += log_[i].id == id && log_[i].started;
+    return n;
+}
+static float trace_last_gain(sound_id id) {
+    float g = -1;
+    for (int i = 0; i < log_count; ++i) if (log_[i].id == id) g = log_[i].gain;
+    return g;
+}
+
+static void check_walking_and_drill(void) {
+    sound_frame f = { .dt = 1 / 60.0f, .on_ground = true, .floor_tier = 0, .dark = 1 };
+    sound_events_reset(1);
+    trace_clear();
+    f.walked = STRIDE * 0.9f; sound_events_update(&f); CHECK_INT(trace_count(SND_STEP_SOFT), 0);
+    f.walked = STRIDE * 0.2f; sound_events_update(&f); CHECK_INT(trace_count(SND_STEP_SOFT), 1);
+    f.floor_tier = 2; f.walked = STRIDE; sound_events_update(&f); CHECK_INT(trace_count(SND_STEP_HARD), 1);
+    f.floor_tier = -1; f.walked = STRIDE; sound_events_update(&f); CHECK_INT(trace_count(SND_STEP_STONE), 1); // boundary and machine: stone
+    f.floor_tier = 2;
+    f.in_menu = true; f.walked = STRIDE * 3; sound_events_update(&f); CHECK_INT(trace_count(SND_STEP_HARD), 1); // no steps in menus
+    f.in_menu = false; f.on_ladder = true; f.walked = 0; f.climbed = 0.75f; sound_events_update(&f);
+    CHECK_INT(trace_count(SND_CLIMB), 1);
+    f.walked = STRIDE * 3; f.climbed = 0; sound_events_update(&f); CHECK_INT(trace_count(SND_STEP_HARD), 1);   // no steps on a ladder
+    f.walked = 0;
+    // darkness
+    f.on_ladder = false; f.dark = 0.25f; sound_events_update(&f);
+    CHECK_NEAR(trace_last_gain(SND_BREATH), 0.75f, 1e-5);
+    CHECK_NEAR(trace_last_gain(SND_CAVE_TONE), 0.3f + 0.7f * 0.25f, 1e-5);
+    // the drill: spin-up once per press, the grind only while it progresses
+    f.dark = 1; f.drill_in_hand = true; f.dig_held = true; f.tool_tier = 1; sound_events_update(&f);
+    CHECK_INT(trace_count(SND_DRILL_SPINUP), 1);
+    f.dig = DIG_PROGRESS; f.target_tier = 1;
+    for (int i = 0; i < 60; ++i) sound_events_update(&f);
+    CHECK_INT(trace_count(SND_GRIND_STONE), 1);
+    CHECK_INT(trace_count(SND_DRILL_SPINUP), 1);
+    CHECK_INT(trace_count(SND_DRILL_MOTOR), 1);            // after the spin-up
+    f.dig = DIG_NONE; sound_events_update(&f);             // the grind stops; a new one starts with the next progress
+    f.dig = DIG_PROGRESS; sound_events_update(&f);
+    CHECK_INT(trace_count(SND_GRIND_STONE), 2);
+    f.dig = DIG_PROGRESS; f.target_tier = 2; sound_events_update(&f);
+    CHECK_INT(trace_count(SND_GRIND_HARD), 1);             // the rock's tier chooses the grind
+    f.target_tier = -1; f.dig = DIG_PROGRESS; sound_events_update(&f);
+    CHECK_INT(trace_count(SND_GRIND_SOFT) + trace_count(SND_GRIND_HARD) + trace_count(SND_GRIND_STONE), 3); // lamps and ladders: no grind
+    // Review Focus 3: a refused press clunks once
+    f.dig = DIG_NONE; f.refused = true;
+    for (int i = 0; i < 60; ++i) sound_events_update(&f);
+    CHECK_INT(trace_count(SND_REFUSED), 1);
+    f.dig_held = false; f.refused = false; sound_events_update(&f);
+    f.dig_held = true; f.refused = true; sound_events_update(&f);
+    CHECK_INT(trace_count(SND_REFUSED), 2);
+    // a press that ends before the spin-up does starts no motor
+    sound_events_reset(2); trace_clear();
+    f = (sound_frame){ .dt = 1 / 60.0f, .dark = 1, .drill_in_hand = true, .dig_held = true };
+    sound_events_update(&f);
+    f.dig_held = false;
+    for (int i = 0; i < 120; ++i) sound_events_update(&f);
+    CHECK_INT(trace_count(SND_DRILL_SPINUP), 1);
+    CHECK_INT(trace_count(SND_DRILL_MOTOR), 0);
+    // a lamp in hand is not a drill
+    sound_events_reset(3); trace_clear();
+    f = (sound_frame){ .dt = 1 / 60.0f, .dark = 1, .dig_held = true };
+    sound_events_update(&f);
+    CHECK_INT(trace_count(SND_DRILL_SPINUP), 0);
+}
+
+static void check_distant_and_flames(void) {
+    sound_frame f = { .dt = 1 / 60.0f, .on_ground = true, .dark = 1, .listener = { 100, 40, 100 } };
+    sound_events_reset(7); trace_clear();
+    for (int i = 0; i < 60 * 60; ++i) sound_events_update(&f);
+    int n = trace_count(SND_DRIP) + trace_count(SND_SETTLE) + trace_count(SND_GUST);
+    CHECK(n >= 2 && n <= 8);
+    for (int i = 0; i < log_count; ++i) {
+        if (log_[i].id != SND_DRIP && log_[i].id != SND_SETTLE && log_[i].id != SND_GUST) continue;
+        float d = hypotf(log_[i].at.x - 100, log_[i].at.z - 100);
+        CHECK(log_[i].placed && d >= 12 - 1e-3f && d <= 20 + 1e-3f);
+        CHECK(log_[i].variant >= 0 && log_[i].variant < sound_variants(log_[i].id));
+    }
+    // in the dark they are fainter
+    f.dark = 0; trace_clear();
+    for (int i = 0; i < 60 * 60; ++i) sound_events_update(&f);
+    for (int i = 0; i < log_count; ++i)
+        if (log_[i].id == SND_DRIP && log_[i].started) CHECK_NEAR(log_[i].gain, 0.3f, 1e-5);
+    // flames only near a lamp
+    trace_clear();
+    f.has_lamp_near = true; f.nearest_lamp = (vec3s){ 101, 40, 100 };
+    sound_events_update(&f); CHECK_INT(trace_count(SND_FLAME), 1);
+    sound_events_update(&f); CHECK_INT(trace_count(SND_FLAME), 1);
+    f.has_lamp_near = false; sound_events_update(&f);
+    f.has_lamp_near = true; sound_events_update(&f); CHECK_INT(trace_count(SND_FLAME), 2);
+}
+
+static void check_hooks(void) {
+    sound_frame f = { .dt = 1 / 60.0f, .dark = 1 };
+    sound_events_reset(9); trace_clear();
+    int at[3] = { 1, 2, 3 };
+    sound_broke(at, SOFT);
+    CHECK_INT(trace_count(SND_BREAK), 1); CHECK_INT(trace_count(SND_PICKUP_AGATE), 0);
+    sound_broke(at, AGATE_HARD);
+    CHECK_INT(trace_count(SND_BREAK), 2); CHECK_INT(trace_count(SND_PICKUP_AGATE), 1);
+    sound_broke(at, LAMP); sound_broke(at, BEACON); sound_broke(at, LADDER_PX); sound_broke(at, CACHE);
+    CHECK_INT(trace_count(SND_PICKUP_ITEM), 4); CHECK_INT(trace_count(SND_BREAK), 2);
+    sound_placed(at, LAMP, 0); sound_placed(at, BRIDGE_Z, 0); sound_placed(at, BEACON, 4);
+    CHECK_INT(trace_count(SND_PLACE_LAMP), 1); CHECK_INT(trace_count(SND_PLACE_LADDER), 1); CHECK_INT(trace_count(SND_PLACE_BEACON), 1);
+    for (int i = 0; i < log_count; ++i) if (log_[i].id == SND_PLACE_BEACON) CHECK_INT(log_[i].variant, 4);
+    sound_menu(MENU_SOUND_KEY); sound_menu(MENU_SOUND_SELL); sound_menu(MENU_SOUND_BUY);
+    CHECK_INT(trace_count(SND_KEY_CLICK), 1); CHECK_INT(trace_count(SND_SELL), 1); CHECK_INT(trace_count(SND_BUY), 1);
+    // losing: the thud, then nothing else for a while, then everything again
+    trace_clear();
+    sound_lost();
+    CHECK_INT(trace_count(SND_LOSE), 1);
+    sound_broke(at, SOFT); sound_menu(MENU_SOUND_KEY);
+    CHECK_INT(trace_count(SND_BREAK), 0); CHECK_INT(trace_count(SND_KEY_CLICK), 0);
+    sound_events_update(&f);
+    CHECK_NEAR(trace_last_gain(SND_CAVE_TONE), 0.0f, 1e-6);
+    for (int i = 0; i < 60 * 4; ++i) sound_events_update(&f);
+    CHECK_NEAR(trace_last_gain(SND_CAVE_TONE), 1.0f, 1e-5);
+    sound_broke(at, SOFT); CHECK_INT(trace_count(SND_BREAK), 1);
+}
+
+int main(void) {
+    sound_events_trace = tracer;
+    check_walking_and_drill();
+    check_distant_and_flames();
+    check_hooks();
+    PROBE_END();
+}

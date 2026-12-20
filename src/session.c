@@ -57,6 +57,7 @@ static void respawn(void) {
 
 // The machine takes its fee, the carried mineral stays in a cache at the feet, and the player starts again.
 static void lose(void) {
+    sound_lost();
     ivec3s fell = block_containing(player.position);
     int cache[3], units = game_apply_loss(&game);
     edit_cancel_dig();
@@ -103,6 +104,7 @@ static bool load_game(void) {
 extern void session_start(void) {
     find_save_path();
     if (!load_game()) new_game();
+    sound_events_reset((uint32_t)SDL_GetTicksNS());
 }
 
 extern void session_restart(void) {
@@ -110,6 +112,7 @@ extern void session_restart(void) {
     if (save_path && !SDL_RemovePath(save_path)) // no save to delete is fine
         SDL_Log("Couldn't delete the old save: %s", SDL_GetError());
     new_game();
+    sound_events_reset((uint32_t)SDL_GetTicksNS());
 }
 
 // Sends the whole world to the GPU, after it was replaced.

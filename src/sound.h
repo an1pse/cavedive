@@ -52,7 +52,9 @@ typedef enum {
 // A sound with numbered files has variants, counted from 0 here whatever the first file's number: the 3 drips, the drill's 3
 // tiers, the beacon's 6 colours, and so on. NULL while audio is off (captures, probes, CAVEDIVE_MUTE=1, no device).
 extern const mix_sound *sound_get(sound_id id, int variant);
-extern int sound_variants(sound_id id);
+extern int sound_variants(sound_id id); // sound_files.c: GL-free, so that the event rules and their probe can choose among them
+extern bool sound_loops(sound_id id);
+extern void sound_file_name(sound_id id, int variant, char *out, size_t size); // without folder or extension
 
 extern bool audio_start(void); // false, and silent from then on, for capture runs' callers, CAVEDIVE_MUTE=1 or no device
 // Advances the master fade, then tops the stream up to 50 to 80 ms of sound.
@@ -61,5 +63,40 @@ extern void audio_fade_to(float master, float seconds); // 1 is full, 0 is silen
 // Fades to silence over about 0.1 s and queues it at once, for before something that stalls the frame loop.
 extern void audio_fade_out_now(void);
 extern void audio_stop(void);
+
+// What plays when (sound_events.c): GL-free and SDL-free. Volumes are in a table there.
+
+typedef enum { MENU_SOUND_KEY, MENU_SOUND_SELL, MENU_SOUND_BUY } menu_sound;
+
+typedef struct {
+    float dt;
+    bool on_ground, on_ladder, in_menu;
+    float walked;          // horizontal blocks this frame
+    float climbed;         // vertical blocks this frame, on a ladder
+    int floor_tier;        // block_rock_tier under the feet; -1 counts as stone
+    bool drill_in_hand, dig_held;
+    dig_result dig;        // this frame's dig_step result
+    int dig_target[3];
+    int target_tier;       // the rock tier of the block being dug; -1 for lamps, ladders, beacons and caches
+    bool refused;          // the crosshair is red with the drill in hand
+    int tool_tier;
+    float dark;            // the dark meter, 1 full .. 0 lost
+    vec3s listener;
+    bool has_lamp_near;
+    vec3s nearest_lamp;    // within 6 blocks
+} sound_frame;
+
+extern void sound_events_reset(uint32_t seed); // a new session: silences everything, restarts the loops and the distant sounds
+extern void sound_events_update(const sound_frame *f);
+// One-shots, called where the thing happens.
+extern void sound_broke(const int at[3], block_type what); // `what` is the block that was there
+extern void sound_placed(const int at[3], block_type what, int beacon_colour);
+extern void sound_menu(menu_sound kind);
+extern void sound_lost(void); // the thud, then about a second with all else silent
+
+// For probes: told of every sound the rules start (started) and every volume they set on a loop. gain is the rule's own, before
+// the volumes table.
+typedef void (*sound_trace_fn)(sound_id id, int variant, float gain, bool started, bool placed, vec3s at);
+extern sound_trace_fn sound_events_trace;
 
 #endif // SOUND_H

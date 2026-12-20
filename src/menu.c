@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "vixx.h"
+#include "sound.h"
 
 #define MINERAL_NAME "RED" // placeholder; in capitals, like every line
 #define SPARED_LINE "THE MACHINE SPARES YOU A LAMP"
@@ -23,6 +24,7 @@ static int item_count(menu_kind k) {
 
 extern void menu_open(menu_state *m, menu_kind k, game_state *g) {
     *m = (menu_state){ .open = k };
+    sound_menu(MENU_SOUND_KEY);
     if (k == MENU_MACHINE) {
         g->fuel = game_fuel_max(g);
         m->spared = game_lifeline(g);
@@ -64,13 +66,20 @@ static void move_selection(menu_state *m, int by) {
 extern menu_action menu_key(menu_state *m, game_state *g, SDL_Scancode key) {
     if (m->open == MENU_NONE) return ACT_NONE;
     switch (key) {
-    case SDL_SCANCODE_W: case SDL_SCANCODE_UP:   move_selection(m, -1); break;
-    case SDL_SCANCODE_S: case SDL_SCANCODE_DOWN: move_selection(m, 1); break;
-    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_SPACE:
-        return m->open == MENU_MACHINE ? machine_activate(m->selected, g) : pause_activate(m);
+    case SDL_SCANCODE_W: case SDL_SCANCODE_UP:   move_selection(m, -1); sound_menu(MENU_SOUND_KEY); break;
+    case SDL_SCANCODE_S: case SDL_SCANCODE_DOWN: move_selection(m, 1); sound_menu(MENU_SOUND_KEY); break;
+    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_SPACE: {
+        int credits = g->credits; // a sale raises them, a purchase lowers them, and what can't be afforded leaves them be
+        menu_action act = m->open == MENU_MACHINE ? machine_activate(m->selected, g) : pause_activate(m);
+        sound_menu(g->credits > credits ? MENU_SOUND_SELL : g->credits < credits ? MENU_SOUND_BUY : MENU_SOUND_KEY);
+        return act;
+    }
     case SDL_SCANCODE_E:
-        return m->open == MENU_MACHINE ? ACT_CLOSE : ACT_NONE;
+        if (m->open != MENU_MACHINE) return ACT_NONE;
+        sound_menu(MENU_SOUND_KEY);
+        return ACT_CLOSE;
     case SDL_SCANCODE_ESCAPE:
+        sound_menu(MENU_SOUND_KEY);
         if (!m->confirming) return ACT_CLOSE;
         m->confirming = false;
         break;

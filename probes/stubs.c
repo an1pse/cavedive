@@ -12,3 +12,11 @@ SDL_MouseButtonFlags SDL_GetMouseState(float *x, float *y) {
     if (y) *y = 0.0f;
     return 0;
 }
+
+// audio.c opens a device, so probes have none: every sound is missing and the event rules go on without them.
+#include "sound.h"
+const mix_sound *sound_get(sound_id id, int variant) {
+    (void)id;
+    (void)variant;
+    return NULL;
+}

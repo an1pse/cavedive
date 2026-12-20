@@ -18,11 +18,50 @@ static void in_hand_draw(float walked, float dt, int px_w, int px_h) {
     held_model_draw(pose, light_tint_at(eye.x, eye.y, eye.z, light_flicker(game.game_time)), px_w, px_h);
 }
 
+static float climbed; // blocks the last walk moved the player up or down a ladder
+
 // player_update, and how many metres it moved the player over the ground.
 static float walk(float dt) {
     vec3s from = player.position;
     player_update(dt);
+    climbed = player_on_ladder() ? fabsf(player.position.y - from.y) : 0.0f;
     return hypotf(player.position.x - from.x, player.position.z - from.z);
+}
+
+#define LAMP_HEARD 6 // blocks: a lamp's flame is heard from this far
+
+// The nearest lamp within earshot of the eye, if any.
+static bool lamp_near(vec3s eye, vec3s *at) {
+    ivec3s c = block_containing(eye);
+    float best = (LAMP_HEARD + 1.0f) * (LAMP_HEARD + 1.0f);
+    bool found = false;
+    for (int z = c.z - LAMP_HEARD; z <= c.z + LAMP_HEARD; ++z)
+        for (int y = c.y - LAMP_HEARD; y <= c.y + LAMP_HEARD; ++y)
+            for (int x = c.x - LAMP_HEARD; x <= c.x + LAMP_HEARD; ++x) {
+                if (world_get_block(x, y, z) != LAMP) continue;
+                float d = (x - eye.x) * (x - eye.x) + (y - eye.y) * (y - eye.y) + (z - eye.z) * (z - eye.z);
+                if (d >= best) continue;
+                best = d;
+                *at = (vec3s){ (float)x, (float)y, (float)z };
+                found = true;
+            }
+    return found;
+}
+
+// What the sound rules need to know of this frame.
+static void sound_step(float walked, float dt) {
+    bool in_menu = menu.open != MENU_NONE;
+    dig_report r = in_menu ? (dig_report){0} : edit_dig_report();
+    ivec3s under = block_containing((vec3s){ player.position.x, player.position.y - 0.1f, player.position.z });
+    sound_frame f = {
+        .dt = dt, .on_ground = player.on_ground, .on_ladder = player_on_ladder(), .in_menu = in_menu,
+        .walked = walked, .climbed = climbed, .floor_tier = block_rock_tier(world_get_block(under.x, under.y, under.z)),
+        .drill_in_hand = game.held == HELD_TOOL, .dig_held = r.button, .dig = r.result,
+        .dig_target = { r.target[0], r.target[1], r.target[2] }, .target_tier = r.tier, .refused = r.refused,
+        .tool_tier = game.tool_tier, .dark = game.dark, .listener = camera.position,
+    };
+    f.has_lamp_near = lamp_near(camera.position, &f.nearest_lamp);
+    sound_events_update(&f);
 }
 
 // The player's own light shines from the block the eye is in.
@@ -52,7 +91,6 @@ extern int app_run(void) {
     in_hand_reset();
     upload_world();
 
-    mix_voice_id cave = -1; // Task 4 replaces this with the event rules
     Uint64 now = SDL_GetTicksNS();
     timer timer = { .last_frame = now, .fps_window_start = now };
     while (!window_should_close()) {
@@ -84,8 +122,8 @@ extern int app_run(void) {
         }
         if (capture_frame()) break;
         window_swap();
+        sound_step(walked, dt);
         audio_update(&(mix_listener){ camera.position, camera.right }, dt);
-        if (!mixer_playing(cave)) cave = mixer_play(sound_get(SND_CAVE_TONE, 0), 0.3f, false, (vec3s){ 0 }, 0);
     }
 
     save_game(); // however the player quit

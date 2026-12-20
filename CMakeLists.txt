@@ -29,6 +29,8 @@ set(CAVEDIVE_CORE
     src/compass.c
     src/menu.c
     src/mixer.c
+    src/sound_files.c
+    src/sound_events.c
     src/viewmodel.c
     src/save.c
     src/vx_meshing.c
@@ -100,6 +102,7 @@ cavedive_probe(menu)
 cavedive_probe(viewmodel)
 cavedive_probe(model)
 cavedive_probe(mixer)
+cavedive_probe(sound_events)
 if(NOT WIN32) # they use POSIX calls to make writing and allocating fail
     cavedive_probe(mem)
     cavedive_probe(save)

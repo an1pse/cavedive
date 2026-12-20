@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <SDL3/SDL_audio.h>
@@ -8,61 +9,21 @@
 #define QUEUE_FILL_MS 65 // ...to this much
 #define FADE_OUT_NOW 0.1f // seconds
 
-// Where each sound's files are: the name has a %d when it has variants, numbered from `first`.
-static const struct { const char *name; int first, count; } files[SND_COUNT] = {
-    [SND_CAVE_TONE] = { "cave_tone", 0, 1 },
-    [SND_DRIP] = { "drip_%d", 1, 3 },
-    [SND_SETTLE] = { "settle_%d", 1, 2 },
-    [SND_GUST] = { "gust_%d", 1, 1 },
-    [SND_STEP_SOFT] = { "step_soft_%d", 1, 3 },
-    [SND_STEP_STONE] = { "step_stone_%d", 1, 3 },
-    [SND_STEP_HARD] = { "step_hard_%d", 1, 3 },
-    [SND_CLIMB] = { "climb_%d", 1, 2 },
-    [SND_DRILL_SPINUP] = { "drill_spinup_%d", 0, 3 },
-    [SND_DRILL_MOTOR] = { "drill_motor_%d", 0, 3 },
-    [SND_GRIND_SOFT] = { "grind_soft", 0, 1 },
-    [SND_GRIND_STONE] = { "grind_stone", 0, 1 },
-    [SND_GRIND_HARD] = { "grind_hard", 0, 1 },
-    [SND_BREAK] = { "break_%d", 1, 2 },
-    [SND_REFUSED] = { "refused", 0, 1 },
-    [SND_PICKUP_AGATE] = { "pickup_agate", 0, 1 },
-    [SND_PICKUP_ITEM] = { "pickup_item", 0, 1 },
-    [SND_PLACE_LAMP] = { "place_lamp", 0, 1 },
-    [SND_PLACE_LADDER] = { "place_ladder", 0, 1 },
-    [SND_PLACE_BEACON] = { "place_beacon_%d", 0, 6 },
-    [SND_MACHINE_HUM] = { "machine_hum", 0, 1 },
-    [SND_CRT_WHINE] = { "crt_whine", 0, 1 },
-    [SND_KEY_CLICK] = { "key_click", 0, 1 },
-    [SND_SELL] = { "sell", 0, 1 },
-    [SND_BUY] = { "buy", 0, 1 },
-    [SND_FLAME] = { "flame", 0, 1 },
-    [SND_BREATH] = { "breath", 0, 1 },
-    [SND_LOSE] = { "lose", 0, 1 },
-};
 #define MAX_VARIANTS 6
-
-static const bool loops[SND_COUNT] = {
-    [SND_CAVE_TONE] = true, [SND_DRILL_MOTOR] = true, [SND_GRIND_SOFT] = true, [SND_GRIND_STONE] = true,
-    [SND_GRIND_HARD] = true, [SND_MACHINE_HUM] = true, [SND_CRT_WHINE] = true, [SND_FLAME] = true, [SND_BREATH] = true,
-};
 
 static mix_sound sounds[SND_COUNT][MAX_VARIANTS];
 static SDL_AudioStream *stream; // NULL while audio is off
 static float master = 1.0f, master_target = 1.0f, master_rate; // master_rate: units a second
 static mix_listener listener = { { 0, 0, 0 }, { 1, 0, 0 } };
 
-extern int sound_variants(sound_id id) {
-    return files[id].count;
-}
-
 extern const mix_sound *sound_get(sound_id id, int variant) {
-    if (!stream || id < 0 || id >= SND_COUNT || variant < 0 || variant >= files[id].count) return NULL;
+    if (!stream || id < 0 || id >= SND_COUNT || variant < 0 || variant >= sound_variants(id)) return NULL;
     return &sounds[id][variant];
 }
 
 static void load_file(sound_id id, int variant) {
     char name[96], path[4096];
-    snprintf(name, sizeof name, files[id].name, files[id].first + variant);
+    sound_file_name(id, variant, name, sizeof name);
     const char *base = SDL_GetBasePath();
     snprintf(path, sizeof path, "%ssounds/%s.wav", base ? base : "", name);
     SDL_AudioSpec spec;
@@ -81,7 +42,7 @@ static void load_file(sound_id id, int variant) {
     const Sint16 *in = (const Sint16 *)data;
     for (int i = 0; i < frames; ++i) samples[i] = in[i] / 32768.0f;
     SDL_free(data);
-    sounds[id][variant] = (mix_sound){ samples, frames, loops[id] };
+    sounds[id][variant] = (mix_sound){ samples, frames, sound_loops(id) };
 }
 
 extern bool audio_start(void) {
@@ -99,7 +60,7 @@ extern bool audio_start(void) {
         return false;
     }
     for (int id = 0; id < SND_COUNT; ++id)
-        for (int v = 0; v < files[id].count; ++v) load_file(id, v);
+        for (int v = 0; v < sound_variants(id); ++v) load_file(id, v);
     mixer_init();
     stream = s;
     SDL_ResumeAudioStreamDevice(stream);
@@ -117,6 +78,7 @@ static void queue(int frames, float end) {
     arena_mark mark = scratch_begin();
     float *buffer = arena_alloc(&scratch, (size_t)frames * 2, sizeof *buffer);
     mixer_mix(&listener, end, buffer, frames);
+    for (int i = 0; i < frames * 2; ++i) buffer[i] = fmaxf(-1.0f, fminf(1.0f, buffer[i])); // loud moments clip, they don't wrap
     SDL_PutAudioStreamData(stream, buffer, frames * 2 * (int)sizeof *buffer);
     scratch_end(mark);
 }

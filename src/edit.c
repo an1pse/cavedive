@@ -1,7 +1,9 @@
 #include "gfx.h"
+#include "sound.h"
 
 static dig_state digging;
 static crosshair_kind crosshair;
+static dig_report report;
 
 static void rebuild(vx_chunk **chunks, size_t n) {
     for (size_t i = 0; i < n; ++i) {
@@ -31,6 +33,11 @@ static ladder_plan plan_ladder(void) {
 extern void edit_cancel_dig(void) {
     digging = (dig_state){0};
     crosshair = CROSSHAIR_IDLE;
+    report = (dig_report){0};
+}
+
+extern dig_report edit_dig_report(void) {
+    return report;
 }
 
 extern crosshair_state edit_crosshair(void) {
@@ -55,7 +62,12 @@ extern void edit_update(float dt) {
     // Digging one cell of a ladder removes all of it, and its record.
     const ladder_record *found = hit.hit ? ladder_at(hit.block[0], hit.block[1], hit.block[2]) : NULL;
     const ladder_record ladder = found ? *found : (ladder_record){0};
-    if (dig_step(&digging, &game, &hit, held, dt) != DIG_BROKE) return;
+    const block_type before = hit.hit ? world_get_block(hit.block[0], hit.block[1], hit.block[2]) : AIR;
+    report = (dig_report){ .result = dig_step(&digging, &game, &hit, held, dt), .tier = block_rock_tier(before), .button = held,
+                           .refused = game.held == HELD_TOOL && crosshair == CROSSHAIR_BLOCKED,
+                           .target = { hit.block[0], hit.block[1], hit.block[2] } };
+    if (report.result != DIG_BROKE) return;
+    sound_broke(hit.block, before);
     if (found) rebuild_ladder(&ladder);
     else chunk_rebuild_around(hit.block[0], hit.block[2]);
 }
@@ -63,7 +75,9 @@ extern void edit_update(float dt) {
 // Planned afresh at the click: ladder_place trusts the plan to fit the world as it is.
 static void place_ladder_in_hand(void) {
     const ladder_plan plan = plan_ladder();
-    if (ladder_place(&game, &plan)) rebuild_ladder(ladder_at(plan.start[0], plan.start[1], plan.start[2]));
+    if (!ladder_place(&game, &plan)) return;
+    sound_placed(plan.start, plan.type, 0);
+    rebuild_ladder(ladder_at(plan.start[0], plan.start[1], plan.start[2]));
 }
 
 // Right click places what is in hand, a lamp against the face under the crosshair, a ladder or a beacon, and does nothing
@@ -77,8 +91,12 @@ extern void on_mouse_button(Uint8 button) {
     }
     voxel_hit hit = aim();
     bool placed = false;
-    if (button == SDL_BUTTON_RIGHT && game.held == HELD_LAMP) placed = place_lamp(&game, &hit);
-    else if (button == SDL_BUTTON_RIGHT && game.held == HELD_BEACON) placed = beacon_place(&game, &hit);
+    block_type kind = STONE; // what was placed, for its sound
+    if (button == SDL_BUTTON_RIGHT && game.held == HELD_LAMP) placed = place_lamp(&game, &hit), kind = LAMP;
+    else if (button == SDL_BUTTON_RIGHT && game.held == HELD_BEACON) placed = beacon_place(&game, &hit), kind = BEACON;
     else if (button == SDL_BUTTON_MIDDLE && debug_enabled()) placed = place_block(&hit, STONE);
-    if (placed) chunk_rebuild_around(hit.block[0] + hit.normal[0], hit.block[2] + hit.normal[2]);
+    if (!placed) return;
+    int cell[3] = { hit.block[0] + hit.normal[0], hit.block[1] + hit.normal[1], hit.block[2] + hit.normal[2] };
+    if (kind != STONE) sound_placed(cell, kind, kind == BEACON ? beacon_colour_at(cell[0], cell[1], cell[2]) : 0);
+    chunk_rebuild_around(cell[0], cell[2]);
 }
