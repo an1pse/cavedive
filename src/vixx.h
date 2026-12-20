@@ -477,7 +477,7 @@ typedef struct {
     int tier;      // the rock tier of the target before it was dug, -1 if it isn't rock
     bool button;   // the dig button is down
     bool in_reach; // the crosshair is on a block within REACH
-    bool refused;  // the drill in hand can't dig what the crosshair is on
+    bool refused;  // the drill in hand can't dig what the crosshair is on: too hard, or agate with a full pack
 } dig_report;
 extern dig_report edit_dig_report(void); // as of the last edit_update; meaningless while a menu is open
 extern bool edit_aims_at_machine(void); // a machine block is under the crosshair, within reach

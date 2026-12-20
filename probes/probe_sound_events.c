@@ -117,6 +117,27 @@ static void check_drill_needs_target(void) {
     CHECK_NEAR(trace_last_gain(SND_DRILL_MOTOR), -1.0f, 1e-5); // nothing heard of it
 }
 
+// Rock too hard for the drill, or agate with a full pack: the clunk alone, without the motor.
+static void check_refused_is_only_a_clunk(void) {
+    sound_frame f = { .dt = 1 / 60.0f, .dark = 1, .drill_in_hand = true, .dig_held = true, .in_reach = true, .refused = true };
+    sound_events_reset(6); trace_clear();
+    for (int i = 0; i < 120; ++i) sound_events_update(&f);
+    CHECK_INT(trace_count(SND_REFUSED), 1);
+    CHECK_INT(trace_count(SND_DRILL_SPINUP), 0);
+    CHECK_INT(trace_count(SND_DRILL_MOTOR), 0);
+    // the pack fills up in the middle of a press: the motor stops and the clunk says why
+    sound_events_reset(6); trace_clear();
+    f.refused = false; f.dig = DIG_PROGRESS;
+    for (int i = 0; i < 120; ++i) sound_events_update(&f);
+    CHECK_INT(trace_count(SND_DRILL_MOTOR), 1);
+    f.refused = true; f.dig = DIG_NONE;
+    for (int i = 0; i < 30; ++i) sound_events_update(&f);
+    CHECK_INT(trace_count(SND_REFUSED), 1);
+    trace_clear();
+    for (int i = 0; i < 30; ++i) sound_events_update(&f);
+    CHECK_NEAR(trace_last_gain(SND_DRILL_MOTOR), -1.0f, 1e-5); // nothing heard of it
+}
+
 static void check_distant_and_flames(void) {
     sound_frame f = { .dt = 1 / 60.0f, .on_ground = true, .dark = 1, .listener = { 100, 40, 100 } };
     sound_events_reset(7); trace_clear();
@@ -176,6 +197,7 @@ int main(void) {
     check_walking_and_drill();
     check_step_cadence();
     check_drill_needs_target();
+    check_refused_is_only_a_clunk();
     check_distant_and_flames();
     check_hooks();
     PROBE_END();

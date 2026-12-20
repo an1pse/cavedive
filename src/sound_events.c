@@ -135,7 +135,7 @@ static void distant(const sound_frame *f, float level) {
 }
 
 static void drill(const sound_frame *f, float q) {
-    bool on = f->drill_in_hand && f->dig_held && f->in_reach && !f->in_menu;
+    bool on = f->drill_in_hand && f->dig_held && f->in_reach && !f->refused && !f->in_menu; // refused: the clunk alone
     int tier = f->tool_tier < 0 ? 0 : f->tool_tier > 2 ? 2 : f->tool_tier;
     if (on && !S.was_drill && S.motor_release > 0.0f && S.motor_tier == tier) {
         S.motor_release = 0.0f; // still turning, as when the aim slips past a block's edge: it picks up again without a spin-up
