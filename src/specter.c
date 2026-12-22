@@ -124,6 +124,13 @@ static bool best_cell(const flood *f, const int from[3], const int *toward, int 
     return best != INT32_MAX;
 }
 
+// A living one is there already: none is put down nearer than SPACING.
+static bool taken(vec3s at) {
+    for (size_t i = 0; i < specters.count; ++i)
+        if (specters.items[i].mood != SPECTER_DYING && apart(specters.items[i].position, at) < SPACING) return true;
+    return false;
+}
+
 static bool crowded(const specter *s, vec3s to) {
     for (size_t i = 0; i < specters.count; ++i) {
         const specter *o = &specters.items[i];
@@ -408,7 +415,7 @@ extern bool specter_debug_place(vec3s feet, vec3s front) {
         for (int dy = -DEBUG_STEPS; dy <= DEBUG_STEPS; ++dy)
             for (int dx = -DEBUG_STEPS; dx <= DEBUG_STEPS; ++dx) {
                 const int c[3] = { p.x + dx, p.y + dy, p.z + dz };
-                if (flood_dist(f, c[0], c[1], c[2]) != DEBUG_STEPS || lit(c)) continue;
+                if (flood_dist(f, c[0], c[1], c[2]) != DEBUG_STEPS || lit(c) || taken(at_cell(c))) continue;
                 float ahead = glms_vec3_dot(glms_vec3_normalize(glms_vec3_sub(at_cell(c), feet)), front);
                 if (ahead > best) { best = ahead; best_at = at_cell(c); }
             }
@@ -470,10 +477,7 @@ static void gather(vec3s player_feet) {
                         const int at[3] = { c->pos[0] + dx, c->pos[1] + dy, c->pos[2] + dz };
                         int d = flood_dist(f, at[0], at[1], at[2]);
                         if (d >= best || lit(at) || apart(at_cell(at), player_feet) < PLAYER_GAP) continue;
-                        bool taken = false;
-                        for (size_t i = 0; i < specters.count; ++i)
-                            taken |= apart(specters.items[i].position, at_cell(at)) < SPACING;
-                        if (taken) continue;
+                        if (taken(at_cell(at))) continue;
                         best = d;
                         cell_copy(cell, at);
                     }

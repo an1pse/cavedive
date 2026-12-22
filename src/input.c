@@ -52,7 +52,7 @@ static void debug_key(SDL_Scancode key) {
     switch (key) {
     case SDL_SCANCODE_K:
         if (!specter_debug_place(player.position, camera.front))
-            fprintf(stderr, "K: no dark cell with room for a body is 12 steps away\n");
+            fprintf(stderr, "K: no free dark cell with room for a body is 12 steps away\n");
         break;
     case SDL_SCANCODE_B: game.has_blade = true; break;
     case SDL_SCANCODE_C: game.credits += DEBUG_CREDITS; break;

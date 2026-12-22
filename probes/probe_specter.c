@@ -522,8 +522,16 @@ static void test_debug_place(void) {
     CHECK_INT((int)specters.count, 1);
     CHECK(!specters.items[0].wild && specters.items[0].mood == SPECTER_CALM);
     CHECK_NEAR(specters.items[0].position.x, 112, 1e-5);
+    CHECK(!specter_debug_place(feet(100, 30, 100), (vec3s){ 1, 0, 0 })); // the only such cell is taken
     specter_kill(0, BY_BLADE);
     CHECK_INT(game.specters_left, 0);
+    CHECK(specter_debug_place(feet(100, 30, 100), (vec3s){ 1, 0, 0 })); // and free again once that one is dead
+    rock(); // a way both ways: a second press gives the other
+    air_box(80, 30, 100, 120, 31, 100);
+    ready();
+    for (int i = 0; i < 2; ++i) CHECK(specter_debug_place(feet(100, 30, 100), (vec3s){ 1, 0, 0 }));
+    CHECK_NEAR(specters.items[0].position.x, 112, 1e-5);
+    CHECK_NEAR(specters.items[1].position.x, 88, 1e-5);
     tunnel(105); // too short
     CHECK(!specter_debug_place(feet(100, 30, 100), (vec3s){ 1, 0, 0 }));
     CHECK_INT((int)specters.count, 0);
