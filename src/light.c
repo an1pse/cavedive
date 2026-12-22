@@ -95,6 +95,10 @@ static void emit(light_channel ch, const light_box *b) {
             for (int y = b->lo[1]; y <= b->hi[1]; ++y)
                 for (int x = b->lo[0]; x <= b->hi[0]; ++x)
                     if (world_get_block(x, y, z) == LAMP) raise_light(grid, x, y, z, LAMP_LEVEL);
+        for (int i = 0; wrld.has_machine && i < ROOM_LIGHTS; ++i) {
+            const int *c = wrld.room_lights[i];
+            if (box_holds(b, c)) raise_light(grid, c[0], c[1], c[2], ROOM_LIGHT_LEVEL);
+        }
         break;
     case LIGHT_GREEN: {
         const int *m = wrld.machine_light;
@@ -185,6 +189,10 @@ extern uint8_t light_get(light_channel ch, int x, int y, int z) {
 extern uint8_t light_claimed(int x, int y, int z) {
     uint8_t fixed = light_get(LIGHT_FIXED, x, y, z), green = light_get(LIGHT_GREEN, x, y, z);
     return fixed > green ? fixed : green;
+}
+
+extern bool territory_claimed(int x, int y, int z) {
+    return world_in_room(x, y, z) || light_claimed(x, y, z) >= CLAIM_LEVEL;
 }
 
 extern bool light_take_dirty(int lo[3], int hi[3]) {

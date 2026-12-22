@@ -48,8 +48,8 @@ Sell your agate at the machine. It also sells bigger packs, a lantern, lamps, la
 ### Light
 
 - **Lamp.** You start with one in hand. It lights your way and burns no fuel, but you can't dig rock while you hold it. Place it, dig in its light, then dig the lamp to pick it up again. If you have no lamp and can't afford one, the machine gives you one.
-- **Lantern.** You wear it, so it shines whatever you hold. It holds five minutes of fuel. It burns none near the machine or a placed lamp, and using the machine refills it.
-- **Darkness.** Away from the machine and placed lamps, the DARK meter drains when you have neither a lamp in hand nor a burning lantern. It lasts 30 seconds. Only the light of the machine or a placed lamp refills it.
+- **Lantern.** You wear it, so it shines whatever you hold. It holds five minutes of fuel. It burns none in the machine room, or near a placed lamp, and using the machine refills it.
+- **Darkness.** Away from the machine room and placed lamps, the DARK meter drains when you have neither a lamp in hand nor a burning lantern. It lasts 30 seconds. Only the machine room, or the light of the machine or a placed lamp, refills it.
 
 When the meter is empty, you wake up at the machine, which keeps a quarter of your credits. You keep your stake, gear, lamps, ladders, and beacons, those in stock and those placed. What you carried stays in a cache where you fell. Dig the cache to get it back.
 

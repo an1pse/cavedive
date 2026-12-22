@@ -13,6 +13,7 @@ const model_def MODELS[MODEL_COUNT] = {
     [MODEL_CACHE] = MODEL_FROM(cache_boxes, CACHE),
     [MODEL_BEACON] = MODEL_FROM(beacon_boxes, BEACON),
     [MODEL_MACHINE] = MODEL_FROM(machine_boxes, MACHINE),
+    [MODEL_ROOM_LIGHT] = MODEL_FROM(room_light_boxes, ROOM_LIGHT),
     [MODEL_DRILL0] = MODEL_FROM(drill0_boxes, DRILL0),
     [MODEL_DRILL1] = MODEL_FROM(drill1_boxes, DRILL1),
     [MODEL_DRILL2] = MODEL_FROM(drill2_boxes, DRILL2),

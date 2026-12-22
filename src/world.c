@@ -26,6 +26,13 @@ extern void world_fill(block_type b) {
         memset(wrld.chunks[i].blocks, b, sizeof wrld.chunks[i].blocks);
 }
 
+extern bool world_in_room(int x, int y, int z) {
+    const int p[3] = { x, y, z };
+    for (int i = 0; i < 3; ++i)
+        if (p[i] < wrld.room_min[i] || p[i] > wrld.room_max[i]) return false;
+    return wrld.has_machine;
+}
+
 extern bool block_is_machine(block_type b) {
     return b >= MACHINE_BODY && b <= MACHINE_KEYS;
 }

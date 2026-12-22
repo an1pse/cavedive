@@ -5,7 +5,7 @@
 // A model on the GPU: built once around its own origin.
 typedef struct { GLuint vao, vbo; GLsizei vertices; } gpu_mesh;
 
-static gpu_mesh machine;
+static gpu_mesh machine, room_light;
 static gpu_mesh held_body[MODEL_COUNT], held_bit[MODEL_COUNT]; // the bit is empty for all but the drills
 static GLuint held_shader, atlas;
 static GLint mvp_uniform, rotation_uniform, tint_uniform;
@@ -32,6 +32,9 @@ extern void models_gl_init(GLuint atlas_texture) {
     vx_mesh mesh = {0};
     model_emit(&mesh, MODEL_MACHINE, 0, 0, 0, 0);
     machine = upload(&mesh);
+    mesh = (vx_mesh){0};
+    model_emit(&mesh, MODEL_ROOM_LIGHT, 0, 0, 0, 0);
+    room_light = upload(&mesh);
 
     for (int m = MODEL_DRILL0; m < MODEL_COUNT; ++m) {
         mesh = (vx_mesh){0};
@@ -62,6 +65,17 @@ extern void machine_draw(shader_interface *s) {
     glBindVertexArray(machine.vao);
     glDrawArrays(GL_TRIANGLES, 0, machine.vertices);
     glUniform1i(s->uniforms.light_box_on, 0);
+}
+
+// A fixture in each light's cell, unless something fills it.
+extern void room_lights_draw(shader_interface *s) {
+    glBindVertexArray(room_light.vao);
+    for (int i = 0; i < ROOM_LIGHTS; ++i) {
+        const int *c = wrld.room_lights[i];
+        if (world_get_block(c[0], c[1], c[2]) != AIR) continue;
+        glUniform3f(s->uniforms.chunk_offset, (float)c[0], (float)c[1], (float)c[2]);
+        glDrawArrays(GL_TRIANGLES, 0, room_light.vertices);
+    }
 }
 
 // Draws what is in hand over the finished frame. The depth buffer is cleared first, so that no wall cuts into the model.

@@ -16,6 +16,7 @@ static void check_bounds(void) {
     CHECK_NEAR(MODELS[MODEL_LAMP].lo[1], -0.5f, 1e-6);   // stands on the floor
     CHECK_NEAR(MODELS[MODEL_CACHE].lo[1], -0.5f, 1e-6);
     CHECK_NEAR(MODELS[MODEL_BEACON].lo[1], -0.5f, 1e-6);
+    CHECK_NEAR(MODELS[MODEL_ROOM_LIGHT].hi[1], 0.5f, 1e-6); // flush with the ceiling
     // The machine fits its cube, every axis, and faces +z.
     for (int a = 0; a < 3; ++a) {
         CHECK(MODELS[MODEL_MACHINE].lo[a] >= -0.5f - 1e-6);

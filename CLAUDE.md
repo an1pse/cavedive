@@ -32,7 +32,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 ```
 
 - Captures are byte-deterministic. Before a refactoring, take a set with `captures.sh`, then compare after each step. The window must keep its size, so turn off a tiling window manager first.
-- The spawn point is in claimed light, where the dark meter refills. To capture darkness, add `CAVEDIVE_CAMERA="256,46.12,259,-90,0"`, and keep `CAVEDIVE_DARK` well above 0, or the capture ends in a loss.
+- The machine room, spawn point included, is claimed territory, where the dark meter refills. To capture darkness, add `CAVEDIVE_CAMERA="253,45.12,274,90,0"` (a black tunnel; `256,46.12,270,-90,0` looks back at the lit room, where the darkness effect shows), and keep `CAVEDIVE_DARK` well above 0, or the capture ends in a loss.
 - A capture with the eye inside rock is black.
 - In `machine_close`, the machine's hood, keyboard and monitors must show lit.
 
@@ -62,13 +62,14 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - Some blocks exist together with a list entry. Change them only through their functions: `cache_drop` and `cache_take` for `caches`, `ladder_place` and `ladder_take` for `placed_ladders`, `beacon_place` and `beacon_take` for `placed_beacons`. `world_generate` clears none of these lists.
 - A ladder spans up to 8 cells. Copy its record before `dig_step`, which makes the pointer invalid, and re-mesh what `ladder_affected_chunks` returns.
 - "Solid" has three meanings. `block_solid` is for meshing and light. `world_blocks_player` adds bridges. `world_raycast` also hits lamps, caches, ladders and beacons, where they are drawn.
+- "Claimed" in the rules of play means `territory_claimed` (the whole machine room, or claimed light), never `light_claimed` alone. The room's nine ceiling lights are sources in `wrld`, not blocks.
 - Change `game.held` through `game_select` or `game_toggle_held`, because a lamp, ladder or beacon can be in hand only while one is in stock.
 - Probes and captures rely on the coordinates of the machine room and the spawn point (`gen.c`).
 
 ## Rendering
 
 - Two pairs of functions repeat the same maths in C and in the voxel shader, so change both together: `light_tint_at` (`light.c`) and the shader's light formulas, and `light_sample_point` (`model.c`) and `sample_point`. The light constants in `vixx.h` must stay plain literals, because `shaders.c` pastes them into the shader.
-- `LAMP`, `CACHE` and `BEACON` cells are baked into the chunk mesh as models. `MACHINE_*` cells mesh to nothing, and `machine_draw` draws the machine once, at the end of `draw`.
+- `LAMP`, `CACHE` and `BEACON` cells are baked into the chunk mesh as models. `MACHINE_*` cells mesh to nothing, and `machine_draw` draws the machine once, near the end of `draw`, followed by `room_lights_draw` for the ceiling fixtures.
 - Keep the near plane at 0.1. At 1.0 the player saw through nearby walls.
 - `chunk_mesh` must stay fast: one dig re-meshes up to 3 whole chunks in a frame. Time it with idle gaps between calls, as in play. A tight loop reads several times too fast.
 - `draw` expects blending to be off, and `ui_end` turns it off again.

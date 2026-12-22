@@ -359,6 +359,18 @@ def k_flame(w, h, rng):
     return c
 
 
+def k_diffuser(w, h, rng):
+    """The ceiling light's panel, emissive and warm: a hot middle, a darker rim and two ribs across it."""
+    c = Canvas(w, h, (255, 214, 150, EMISSIVE))
+    for y in range(h):
+        for x in range(w):
+            edge = min(x, y, w - 1 - x, h - 1 - y)
+            col = (214, 140, 70) if edge == 0 else (255, 236, 196) if edge >= 2 else (255, 214, 150)
+            k = 0.86 if h >= 6 and y in (h // 3, h - 1 - h // 3) else 1 + (rng.random() - 0.5) * 0.06
+            c.set(x, y, shade(col + (EMISSIVE,), k)[:3] + (EMISSIVE,))
+    return c
+
+
 def k_soot(w, h, rng):
     c = Canvas(w, h, (40, 34, 30))
     c.noise(rng, 0.25)
@@ -576,7 +588,8 @@ KINDS = {"panel": k_panel, "plate": k_plate, "screen": k_screen, "glass_edge": k
          "keytop": k_keytop, "keyside": k_keyside, "hazard": k_hazard, "base": k_base, "hood_in": k_hood_in, "post": k_post,
          "flame": k_flame, "soot": k_soot, "ribs": k_ribs, "wood": k_wood, "crate_in": k_crate_in,
          "agate": k_agate, "bracket": k_bracket, "slat": k_slat, "cell": k_cell, "steel": k_steel, "hose": k_hose,
-         "warn": k_warn, "fin": k_fin, "agate_glow": k_agate_glow, "gem_white": k_gem_white, "rail": k_rail}
+         "warn": k_warn, "fin": k_fin, "agate_glow": k_agate_glow, "gem_white": k_gem_white, "rail": k_rail,
+         "diffuser": k_diffuser}
 
 
 def gem_canvas(kind, rgb):
@@ -612,10 +625,14 @@ class Patch:
         self.x = self.y = None
         self.fixed = None
         self.held = texels_per_unit > 1  # held art goes into HELD_REGIONS
+        self.late = late
 
 
 patches = {}
 texels_per_unit = 1  # texels per model unit of the model being built: 1 for the world's, 2 for the held ones
+late = False  # whether the model being built came after the art was first packed
+# Models added since. Their new patches are packed below everything else, so that no older art moves in the atlas.
+LATE_MODELS = {"ROOM_LIGHT"}
 
 
 def patch_for(tex, w, h):
@@ -830,6 +847,16 @@ def build_machine():
 
 
 
+def build_room_light():
+    """A flat beige frame against the ceiling and a warm panel below it, in the machine's style. The cell's top is at y = 8."""
+    frame = Tex("panel", base=BE, screws=True, scuff=0.07, seams=(("h", 0.5),))
+    edge = Tex("panel", base=SHD, scuff=0.1)
+    return [
+        box((-6, 7, -6), (12, 1, 12), all=edge, ny=frame, py=UNDER),
+        box((-4, 6, -4), (8, 1, 8), all=Tex("diffuser"), py=UNDER),
+    ]
+
+
 # ---------------------------------------------------------------- the held models
 
 def hbox(x, y, z, w, h, l, all=None, part="PART_BODY", **faces):
@@ -969,7 +996,8 @@ def build_held_beacon():
 # Name, builder, texels per model unit.
 MODEL_BUILDERS = [("LAMP", build_lamp, 1), ("CACHE", build_cache, 1), ("BEACON", build_beacon, 1), ("MACHINE", build_machine, 1),
                   ("DRILL0", lambda: build_drill(0), 2), ("DRILL1", lambda: build_drill(1), 2), ("DRILL2", lambda: build_drill(2), 2),
-                  ("HELD_LAMP", build_held_lamp, 2), ("HELD_LADDER", build_held_ladder, 2), ("HELD_BEACON", build_held_beacon, 2)]
+                  ("HELD_LAMP", build_held_lamp, 2), ("HELD_LADDER", build_held_ladder, 2), ("HELD_BEACON", build_held_beacon, 2),
+                  ("ROOM_LIGHT", build_room_light, 1)]
 
 
 # ---------------------------------------------------------------- packing, painting, writing
@@ -995,7 +1023,7 @@ def pack():
     """Gives every patch its place, and returns the number of rows that the world models use."""
     x0, y0, x1, y1 = REGION
     key = lambda p: (-p.h, -p.w, repr(p.tex.key))
-    world = sorted((p for p in patches.values() if p.fixed is None and not p.held), key=key)
+    world = sorted((p for p in patches.values() if p.fixed is None and not p.held and not p.late), key=key)
     left = shelf_pack(world, REGION)
     assert not left, "the world models' art does not fit its region"
     used = max(p.y + p.h for p in world) - y0
@@ -1003,6 +1031,9 @@ def pack():
     for region in HELD_REGIONS + [(x0, y0 + used, x1, y1)]:
         held = shelf_pack(held, region)
     assert not held, f"{len(held)} patches of held art, {sum(p.w * p.h for p in held)} texels, have no room"
+    bottom = max(p.y + p.h for p in patches.values() if p.fixed is None and not p.late and p.x >= x0)
+    late_art = sorted((p for p in patches.values() if p.fixed is None and p.late), key=key)
+    assert not shelf_pack(late_art, (x0, bottom, x1, y1)), "the later models' art does not fit below the rest"
     return used
 
 
@@ -1080,10 +1111,11 @@ def check_closed(name, boxes, axes):
 
 
 def build():
-    global texels_per_unit
+    global texels_per_unit, late
     patches.clear()
     for name, builder, per_unit in MODEL_BUILDERS:
         texels_per_unit = per_unit
+        late = name in LATE_MODELS
         models[name] = builder()
         check_coplanar(name, models[name])
         if name == "MACHINE":

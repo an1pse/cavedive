@@ -136,7 +136,7 @@ typedef struct {
 // Box models, drawn from the generated data in models_data.h (tools/gen_models.py). Coordinates are in blocks. World models
 // are relative to their cell's centre, with the floor at y = -0.5; the machine to the centre of the cell at
 // wrld.machine_origin, spanning -0.5 to 2.5; held models stand in their own space, the body's back at the origin, pointing -z.
-typedef enum { MODEL_LAMP, MODEL_CACHE, MODEL_BEACON, MODEL_MACHINE,
+typedef enum { MODEL_LAMP, MODEL_CACHE, MODEL_BEACON, MODEL_MACHINE, MODEL_ROOM_LIGHT, // the held ones stay last and in order
                MODEL_DRILL0, MODEL_DRILL1, MODEL_DRILL2, MODEL_HELD_LAMP, MODEL_HELD_LADDER, MODEL_HELD_BEACON,
                MODEL_COUNT } model_id;
 typedef enum { PART_BODY, PART_BIT, PART_GEM } model_part;
@@ -169,11 +169,17 @@ typedef struct {
     vec3s chunk_pos; // world position of block (0, 0, 0)
 } vx_chunk;
 
+// The machine room's ceiling lights: part of the room like the machine's own light, not blocks.
+#define ROOM_LIGHTS 9
+#define ROOM_LIGHT_LEVEL 15
+
 typedef struct {
     vx_chunk *chunks; // GRID_AREA chunks, indexed cz * WORLD_SIZE + cx
     uint32_t seed;
     int machine_origin[3]; // lowest corner block
     int machine_light[3];  // air cell the machine's light comes from
+    int room_min[3], room_max[3];    // the machine room's air, inclusive
+    int room_lights[ROOM_LIGHTS][3]; // cells the ceiling lights shine from
     bool has_machine;
 } vx_world;
 
@@ -370,6 +376,7 @@ extern block_type world_get_block(int x, int y, int z);
 extern bool world_solid_at(int x, int y, int z); // everything outside the world is solid
 extern bool world_blocks_player(int x, int y, int z); // world_solid_at, or a bridge: what the player collides with and stands on
 extern bool world_free_at(int x, int y, int z); // air inside the world
+extern bool world_in_room(int x, int y, int z); // in the box of the machine room; false without a machine
 extern bool world_write_block(int x, int y, int z, block_type block); // generation and save loading, never a player edit
 extern bool world_set_block(int x, int y, int z, block_type block); // a player edit, kept in world_edits
 extern voxel_hit world_raycast(vec3s origin, vec3s dir, float max_dist); // lamps, caches and ladders only where they're drawn
@@ -382,6 +389,7 @@ extern void light_block_changed(int x, int y, int z); // call after every world_
 extern void light_set_player(int x, int y, int z, uint8_t level); // level 0 turns it off
 extern uint8_t light_get(light_channel ch, int x, int y, int z);
 extern uint8_t light_claimed(int x, int y, int z); // never counts the player's own light, lantern or lamp in hand
+extern bool territory_claimed(int x, int y, int z); // safe ground: the whole machine room, or light_claimed at CLAIM_LEVEL or above
 extern bool light_take_dirty(int lo[3], int hi[3]); // inclusive box of changes since the last call
 extern float light_flicker(float game_time); // what warm light's brightness is multiplied by, around 1
 extern vec3s light_tint_at(int x, int y, int z, float flicker); // what the voxel shader multiplies a texel by; can exceed 1

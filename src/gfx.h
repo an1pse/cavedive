@@ -15,7 +15,7 @@ static inline vec4s atlas_tile_uv(int tile) {
     return (vec4s){ uv.x, uv.y, uv.x + ATLAS_TILE_U, uv.y + ATLAS_TILE_V };
 }
 
-extern void models_gl_init(GLuint atlas_texture); // builds the GPU buffers of the models that are drawn on their own: the machine and the held ones; after the atlas
+extern void models_gl_init(GLuint atlas_texture); // builds the GPU buffers of the models that are drawn on their own: the machine, the room light and the held ones; after the atlas
 extern void chunk_upload(vx_chunk *chunk); // sends chunk->mesh to the GPU and releases it
 extern void chunk_rebuild_around(int x, int z); // re-mesh and upload every chunk a block change there affects
 

@@ -2,7 +2,7 @@
 # Renders the captures that a refactoring must not change. With a third argument, compares them with that folder's.
 set -euo pipefail
 game=$1/Contents/MacOS/cavedive out=$2 original=${3:-}
-away="256,46.12,259,-90,0" # outside claimed light, with the machine in view
+away="253,45.12,274,90,0" # a dark tunnel south of the room, open for 24 blocks ahead
 mkdir -p "$out"
 shot() { # name, then the variables to set
     local name=$1; shift
@@ -10,7 +10,7 @@ shot() { # name, then the variables to set
 }
 shot start
 shot away CAVEDIVE_CAMERA="$away"
-shot dark CAVEDIVE_CAMERA="$away" CAVEDIVE_DARK=0.5
+shot dark CAVEDIVE_CAMERA="256,46.12,270,-90,0" CAVEDIVE_DARK=0.5 # looks back at the lit room: the effect needs something to work on
 shot drill CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0
 shot better_drill CAVEDIVE_HELD=tool CAVEDIVE_TOOL=1
 shot best_drill CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2
@@ -27,6 +27,7 @@ shot objects_demo CAVEDIVE_OBJECT_DEMO=1 CAVEDIVE_CAMERA="256,46.1,259.5,-90,-25
 shot machine_close CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_CAMERA="256,46.6,255.6,-90,0"
 # Close captures, one per model. The held ones look down a tunnel with the lantern lit, past the model.
 tunnel="256,46.12,259,90,0"
+shot room_light_close CAVEDIVE_CAMERA="260,46.12,262,-90,55" # a ceiling fixture, from below
 shot drill_close CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
 shot better_drill_close CAVEDIVE_HELD=tool CAVEDIVE_TOOL=1 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
 shot best_drill_close CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"

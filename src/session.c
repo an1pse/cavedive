@@ -66,11 +66,11 @@ static void lose(void) {
     else game.carried = units; // no room for a cache: the player keeps the mineral
 }
 
-// In claimed light at the eye the dark meter refills. Elsewhere the lantern burns fuel, and without any light of
+// In claimed territory at the eye the dark meter refills. Elsewhere the lantern burns fuel, and without any light of
 // the player's own the meter drains.
 extern void survival_update(float dt) {
     ivec3s eye = block_containing(camera.position);
-    survival_step(&game, light_claimed(eye.x, eye.y, eye.z) >= CLAIM_LEVEL, dt);
+    survival_step(&game, territory_claimed(eye.x, eye.y, eye.z), dt);
     if (survival_lost(&game)) lose();
 }
 
