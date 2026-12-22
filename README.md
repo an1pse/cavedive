@@ -25,6 +25,7 @@ The game is developed and tested on an Apple M2. Other platforms are untested.
 | W, A, S, D | Move |
 | Mouse | Look around |
 | Space | Jump, or jump off a ladder |
+| Hold left Shift | Crouch: slower and quieter |
 | Hold left click | Dig the block under the crosshair |
 | Right click | Place the lamp, ladder or beacon in your hand |
 | 1, 2, 3, 4 | Take the tool, a lamp, a ladder, or a beacon in hand |

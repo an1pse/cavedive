@@ -30,6 +30,7 @@ static const float VOLUME[SND_COUNT] = {
 #define DISTANT_MAX_AT 20.0f
 #define DARK_FLOOR 0.3f // what the cave and its distant sounds keep of their level in the dark
 #define CLIMB_RUNG 0.7f // blocks climbed between two sounds
+#define CROUCH_STEP_GAIN 0.3f // what steps and rungs keep of their level crouched
 #define MOTOR_RELEASE 0.15f // seconds the motor takes to fade out
 #define DRILL_JOIN_FRAMES 1323 // where the motor loop goes on after the spin-up: 30 ms
 #define SPINUP_DEFAULT 0.65f // seconds before the motor loop, when the spin-up isn't there to be measured
@@ -220,18 +221,19 @@ extern void sound_events_update(const sound_frame *f) {
         distant(f, faint);
     }
 
+    float tread = f->crouched ? CROUCH_STEP_GAIN : 1.0f;
     // The held item's bob is lowest half a stride in, and it keeps counting in the air and on ladders: so does this.
     if (!f->in_menu) {
         float total = S.step_acc + f->walked;
         bool lowest = (S.step_acc < STRIDE / 2 && total >= STRIDE / 2) || total >= STRIDE * 1.5f; // passed this frame
         S.step_acc = fmodf(total, STRIDE);
-        if (lowest && f->on_ground && !f->on_ladder) one_shot(step_sound(f->floor_tier), -1, 1.0f, false, none);
+        if (lowest && f->on_ground && !f->on_ladder) one_shot(step_sound(f->floor_tier), -1, tread, false, none);
     }
     if (f->on_ladder && !f->in_menu) {
         S.climb_acc += f->climbed;
         if (S.climb_acc >= CLIMB_RUNG) {
             S.climb_acc = fmodf(S.climb_acc, CLIMB_RUNG);
-            one_shot(SND_CLIMB, -1, 1.0f, false, none);
+            one_shot(SND_CLIMB, -1, tread, false, none);
         }
     }
     drill(f, q);

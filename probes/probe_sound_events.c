@@ -93,6 +93,18 @@ static void check_step_cadence(void) {
     }
 }
 
+static void check_crouched_is_quieter(void) {
+    sound_frame f = { .dt = 1 / 60.0f, .on_ground = true, .dark = 1, .walked = STRIDE };
+    sound_events_reset(8); trace_clear();
+    sound_events_update(&f);
+    float standing = trace_last_gain(SND_STEP_SOFT);
+    f.crouched = true; trace_clear(); sound_events_update(&f);
+    CHECK_INT(trace_count(SND_STEP_SOFT), 1);
+    CHECK_NEAR(trace_last_gain(SND_STEP_SOFT), 0.3f * standing, 1e-6);
+    f.walked = 0; f.on_ground = false; f.on_ladder = true; f.climbed = 0.75f; trace_clear(); sound_events_update(&f);
+    CHECK_NEAR(trace_last_gain(SND_CLIMB), 0.3f, 1e-6);
+}
+
 // The drill runs only with a block in reach under the crosshair.
 static void check_drill_needs_target(void) {
     sound_frame f = { .dt = 1 / 60.0f, .dark = 1, .drill_in_hand = true, .dig_held = true };
@@ -196,6 +208,7 @@ int main(void) {
     sound_events_trace = tracer;
     check_walking_and_drill();
     check_step_cadence();
+    check_crouched_is_quieter();
     check_drill_needs_target();
     check_refused_is_only_a_clunk();
     check_distant_and_flames();

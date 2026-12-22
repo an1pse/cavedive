@@ -74,6 +74,7 @@ typedef enum { MENU_SOUND_KEY, MENU_SOUND_SELL, MENU_SOUND_BUY } menu_sound;
 typedef struct {
     float dt;
     bool on_ground, on_ladder, in_menu;
+    bool crouched;         // quiets the steps and rungs
     float walked;          // horizontal blocks this frame
     float climbed;         // vertical blocks this frame, on a ladder
     int floor_tier;        // block_rock_tier under the feet; -1 counts as stone

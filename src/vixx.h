@@ -197,9 +197,18 @@ typedef struct {
     bool on_ground;
     bool flying;
     bool jumped_off; // rising from a jump off a ladder, still in its cells: until the player leaves them or falls, it doesn't hold
+    bool crouched;   // Shift is held
+    float crouch;    // 0 standing .. 1 fully down; moves over CROUCH_TIME
+    bool jumped, landed; // in the last player_drive
+    float fell;      // blocks from the top of the last fall or jump to where it landed; valid when landed
+    float peak;      // the highest the feet have been since something last held them
 } player_state;
 
-typedef struct { float forward, strafe; bool jump; } player_input; // forward: W = 1, S = -1
+typedef struct { float forward, strafe; bool jump, crouch; } player_input; // forward: W = 1, S = -1
+
+#define NOISE_WALK 10.0f
+#define NOISE_JUMP 14.0f
+#define NOISE_DRILL 18.0f
 
 // LIGHT_FIXED: placed lamps. LIGHT_GREEN: the machine. LIGHT_PLAYER: the lantern or the lamp in hand.
 typedef enum { LIGHT_FIXED, LIGHT_GREEN, LIGHT_PLAYER, LIGHT_CHANNELS } light_channel;
@@ -488,6 +497,8 @@ extern void player_place_eye(vec3s eye);
 extern void player_update(float dt);
 extern void player_drive(player_input in, float dt); // walking and climbing: what player_update does with the keys, unless flying
 extern void player_physics(float dt); // moves the player as no input would, at the velocity it has
+// How far off the player is heard this frame, in blocks; 0 for silent. walked and climbed are blocks moved in this frame.
+extern float player_noise(const player_state *p, float walked, float climbed, float dt, bool drilling);
 extern bool player_on_ladder(void); // in a wall ladder's cell, or with the feet right on top of one
 extern void player_toggle_flying(void); // only with the debug switch
 extern bool player_overlaps_block(int x, int y, int z);
