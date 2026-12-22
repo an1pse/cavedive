@@ -53,6 +53,8 @@ extern void combat_cancel_fight(void) {
     combat.progress = 0;
 }
 
+extern uint32_t combat_drilled(void) { return combat.off_target ? 0 : (uint32_t)combat.target; }
+
 extern fight_result drill_fight(const game_state *g, int aimed, bool held, float dt) {
     if (g->held != HELD_TOOL || !held || combat.hot > 0) {
         combat_cancel_fight();

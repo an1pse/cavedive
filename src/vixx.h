@@ -465,7 +465,8 @@ typedef struct {
 } specter;
 typedef struct { specter *items; size_t count, capacity; } specter_list;
 extern specter_list specters;
-typedef struct { float dt; vec3s feet; float noise; } specter_frame; // the player's feet, and player_noise
+// The player's feet, player_noise, and combat_drilled.
+typedef struct { float dt; vec3s feet; float noise; uint32_t drilled; } specter_frame;
 
 // Places game.specters_left wild ones afresh, none near `player`. Calls reach_fill, so the light must be in place.
 extern void specters_reset(uint32_t seed, vec3s player);
@@ -481,7 +482,6 @@ extern void specters_calm(void); // after a loss
 extern bool specters_guard(int x, int y, int z); // a living one is within 4 blocks of this block
 
 // Killing them (combat.c): the drill and its heat, and the blade.
-#define COMBAT_REACH 3.0f
 #define OVERHEAT_TIME 20.0f // seconds an overheated drill neither digs nor kills
 #define SWING_TIME 0.35f    // seconds of one swing of the blade
 // The index of the nearest living one whose body the look (a unit vector) meets within reach, nothing solid nearer; -1.
@@ -495,6 +495,7 @@ typedef enum { FIGHT_NONE, FIGHT_DRILLING, FIGHT_KILLED, FIGHT_OVERHEATED } figh
 extern void combat_reset(void);
 extern void combat_step(const game_state *g, float dt); // time passing: heat, streak, swing; a new tool tier cools it
 extern void combat_cancel_fight(void); // a part-done fight starts over
+extern uint32_t combat_drilled(void);  // the seed of the specter the drill is on, 0 for none or in the grace of a slip
 // FIGHT_DRILLING also while the aim is off the target within its grace.
 extern fight_result drill_fight(const game_state *g, int aimed, bool held, float dt); // `aimed` as from specter_aimed
 extern int blade_strike(game_state *g, int aimed); // agate paid, or -1 if nothing was struck; starts the swing unless one is under way

@@ -76,7 +76,8 @@ static void specter_step(float walked, float dt) {
     dig_report r = edit_dig_report();
     bool drilling = drill_running(game.held == HELD_TOOL, r.button, r.in_reach, r.refused, r.fight);
     specter_frame f = { .dt = dt, .feet = player.position,
-                        .noise = player_noise(&player, walked, climbed, dt, drilling) };
+                        .noise = player_noise(&player, walked, climbed, dt, drilling),
+                        .drilled = combat_drilled() };
     if (specters_update(&f)) session_hurt();
 }
 
