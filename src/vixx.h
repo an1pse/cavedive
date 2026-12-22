@@ -160,7 +160,7 @@ extern vec3s light_sample_point(vec3s p, vec3s n, bool use_box, vec3s box_lo, ve
 extern float held_aim_dist(model_id m); // longer than the model, so its tip stops short of the crosshair
 extern mat4s held_mvp(model_id m, float aspect, float dx, float dy);
 
-// The Severance Blade, the owner's pixel art held in the left hand (blade_gl.c draws it).
+// The Severance Blade, TheWiseHedgehog's pixel art (assets/CREDITS.md) held in the left hand (blade_gl.c draws it).
 // A mesh from a picture: one cube per pixel with alpha >= 128, one pixel thick, faces between two filled pixels left out.
 // The picture is one unit tall, centred across, with its bottom row at y = 0. Returns the vertices added.
 extern int sprite_extrude(vx_mesh *mesh, const uint8_t *rgba, int w, int h);
