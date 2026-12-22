@@ -38,13 +38,15 @@ static float switch_step(held_anim *a, int held, float dt) {
     return from_rest / SWITCH_HALF * SWITCH_DROP;
 }
 
+extern float held_bob(const held_anim *a) { return BOB_HEIGHT * sinf(a->walked * BOB_RATE); }
+
 extern held_pose held_step(held_anim *a, const game_state *g, float walked, bool digging, float dt) {
     held_pose p = { .dy = switch_step(a, held_sprite(g), dt) };
     p.sprite = a->shown;
 
     // Half a wave at a time: it keeps the sine positive, and the sum small enough to stay exact.
     a->walked = fmodf(a->walked + walked, STRIDE);
-    p.dy += BOB_HEIGHT * sinf(a->walked * BOB_RATE);
+    p.dy += held_bob(a);
 
     const bool drill = a->shown < TOOL_TIERS;
     if (drill && digging && a->shown == held_sprite(g)) // a drill on its way down has stopped turning

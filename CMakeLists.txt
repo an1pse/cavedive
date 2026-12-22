@@ -25,6 +25,10 @@ set(CAVEDIVE_CORE
     src/dig.c
     src/ladder.c
     src/beacon.c
+    src/flood.c
+    src/specter.c
+    src/specter_shape.c
+    src/combat.c
     src/model.c
     src/compass.c
     src/menu.c
@@ -54,21 +58,25 @@ add_executable(cavedive WIN32 MACOSX_BUNDLE
     src/atlas.c
     src/light_gl.c
     src/model_gl.c
+    src/specter_gl.c
+    src/blade_gl.c
     src/post.c
     src/ui.c
     src/hud.c
     src/screen.c
     assets/atlas.png
+    assets/sev_blade.png
     ${CAVEDIVE_SOUNDS})
-set_source_files_properties(assets/atlas.png PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+set_source_files_properties(assets/atlas.png assets/sev_blade.png PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 set_source_files_properties(${CAVEDIVE_SOUNDS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/sounds)
 target_include_directories(cavedive SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/")
 target_compile_options(cavedive PRIVATE -Wall -Wextra -Wno-missing-braces)
 target_link_libraries(cavedive PRIVATE glad SDL3::SDL3)
 if(NOT APPLE)
-    # No bundle: the atlas sits beside the program.
+    # No bundle: the pictures sit beside the program.
     add_custom_command(TARGET cavedive POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets/atlas.png" "$<TARGET_FILE_DIR:cavedive>")
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/atlas.png" "${CMAKE_CURRENT_SOURCE_DIR}/assets/sev_blade.png"
+        "$<TARGET_FILE_DIR:cavedive>")
     add_custom_command(TARGET cavedive POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/sounds" "$<TARGET_FILE_DIR:cavedive>/sounds")
 endif()
@@ -97,10 +105,16 @@ cavedive_probe(game)
 cavedive_probe(dig)
 cavedive_probe(ladder)
 cavedive_probe(beacon)
+cavedive_probe(flood)
+cavedive_probe(specter)
+cavedive_probe(specter_shape)
+cavedive_probe(combat)
+cavedive_probe(player)
 cavedive_probe(compass)
 cavedive_probe(menu)
 cavedive_probe(viewmodel)
 cavedive_probe(model)
+target_compile_definitions(probe_model PRIVATE ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 cavedive_probe(mixer)
 cavedive_probe(sound_events)
 if(NOT WIN32) # they use POSIX calls to make writing and allocating fail

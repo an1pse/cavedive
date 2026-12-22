@@ -280,6 +280,38 @@ static void check_cell_index(void) {
     }
 }
 
+// The machine room is claimed to its corners, and its ceiling lights are sources that a block in their cell only puts out.
+static void check_room(void) {
+    world_generate(WORLD_SEED);
+    light_init();
+    light_rebuild_all();
+    for (int z = wrld.room_min[2]; z <= wrld.room_max[2]; ++z)
+        for (int y = wrld.room_min[1]; y <= wrld.room_max[1]; ++y)
+            for (int x = wrld.room_min[0]; x <= wrld.room_max[0]; ++x)
+                if (world_get_block(x, y, z) == AIR) {
+                    CHECK(territory_claimed(x, y, z));
+                    if (y == 46) CHECK(light_claimed(x, y, z) >= CLAIM_LEVEL);
+                }
+    CHECK(!territory_claimed(256, 46, 300));
+    CHECK(!world_in_room(263, 46, 256));
+    CHECK(world_in_room(262, 49, 262));
+    for (int i = 0; i < ROOM_LIGHTS; ++i) {
+        const int *c = wrld.room_lights[i];
+        CHECK_INT(light_get(LIGHT_FIXED, c[0], c[1], c[2]), ROOM_LIGHT_LEVEL);
+    }
+    change_block(252, 49, 252, STONE);
+    CHECK_INT(light_get(LIGHT_FIXED, 252, 49, 252), 0);
+    CHECK(light_get(LIGHT_FIXED, 251, 49, 252) < 14);
+    change_block(252, 49, 252, AIR);
+    CHECK_INT(light_get(LIGHT_FIXED, 252, 49, 252), ROOM_LIGHT_LEVEL);
+    CHECK_INT(light_get(LIGHT_FIXED, 251, 49, 252), ROOM_LIGHT_LEVEL - 1);
+
+    wrld.has_machine = false;
+    CHECK(!world_in_room(256, 46, 256));
+    light_rebuild_all();
+    CHECK_INT(light_get(LIGHT_FIXED, 256, 49, 256), 0);
+}
+
 // The world and its light are allocated once, however many games are started.
 static void check_memory(void) {
     size_t before = arena_used(&permanent);
@@ -304,6 +336,7 @@ int main(void) {
     check_local_equals_rebuild();
     check_bridge();
     check_cell_index();
+    check_room();
     check_memory();
     PROBE_END();
 }

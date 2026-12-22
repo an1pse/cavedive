@@ -14,6 +14,13 @@
 #define TERMINAL_SPEED 50.0f
 #define STEP_RATE      240.0f // physics sub-steps per second
 #define SKIN           0.001f // gap kept between the player and a block face
+#define CROUCH_SPEED   2.0f
+#define CROUCH_CLIMB   1.5f
+#define CROUCH_EYE     1.1f
+#define CROUCH_TIME    0.12f  // seconds for the eye to go all the way down or up
+#define QUIET_FALL     3.0f   // a crouched landing from no higher than this is silent
+#define LANDING_MIN    0.1f   // a smaller drop is the player settling, not landing
+#define MOVE_HEARD     0.1f   // blocks/s: slower than this makes no noise
 
 player_state player = {0};
 
@@ -68,7 +75,8 @@ static bool ladder_holds(void) {
 }
 
 static void sync_camera(void) {
-    camera.position = glms_vec3_add(player.position, (vec3s){ 0.0f, EYE_HEIGHT, 0.0f });
+    const float eye = EYE_HEIGHT - (EYE_HEIGHT - CROUCH_EYE) * player.crouch;
+    camera.position = glms_vec3_add(player.position, (vec3s){ 0.0f, eye, 0.0f });
 }
 
 // Moves along one axis, then backs out of the first solid block the move ran into.
@@ -111,7 +119,7 @@ static void simulate(float dt, float climb) {
     for (int s = 0; s < steps; ++s) {
         const bool climbing = ladder_holds();
         if (climbing)
-            player.velocity.y = climb * CLIMB_SPEED;
+            player.velocity.y = climb * (player.crouched ? CROUCH_CLIMB : CLIMB_SPEED);
         else if (!player.flying && !(player.on_ground && player.velocity.y <= 0.0f))
             player.velocity.y = fmaxf(player.velocity.y - GRAVITY * h, -TERMINAL_SPEED);
         if (player.on_ground && player.velocity.y < 0.0f)
@@ -123,7 +131,14 @@ static void simulate(float dt, float climb) {
         }
         move_axis(0, player.velocity.x * h);
         move_axis(2, player.velocity.z * h);
+        const bool was_on_ground = player.on_ground;
         player.on_ground = !player.flying && standing();
+        if (player.on_ground && !was_on_ground && player.peak - player.position.y > LANDING_MIN) {
+            player.landed = true;
+            player.fell = player.peak - player.position.y;
+        }
+        player.peak = player.on_ground || player.flying || ladder_holds() ? player.position.y
+                                                                          : fmaxf(player.peak, player.position.y);
         if (player.velocity.y <= 0.0f || !player_on_ladder()) player.jumped_off = false;
     }
     sync_camera();
@@ -133,7 +148,12 @@ extern void player_physics(float dt) { simulate(dt, 0.0f); }
 
 extern void player_drive(player_input in, float dt) {
     const bool held = ladder_holds();
+    player.jumped = player.landed = false;
+    player.crouched = in.crouch;
+    const float step = dt / CROUCH_TIME;
+    player.crouch = in.crouch ? fminf(player.crouch + step, 1.0f) : fmaxf(player.crouch - step, 0.0f);
     if (in.jump && (player.on_ground || held)) {
+        player.jumped = true;
         player.velocity.y = JUMP_SPEED;
         player.jumped_off = held;
     }
@@ -141,7 +161,7 @@ extern void player_drive(player_input in, float dt) {
     const float walk = ladder_holds() && !player.on_ground && in.forward < 0.0f ? 0.0f : in.forward;
     vec3s heading = { cosf(to_radian(camera.yaw)), 0.0f, sinf(to_radian(camera.yaw)) };
     vec3s wish = glms_vec3_add(glms_vec3_scale(heading, walk), glms_vec3_scale(camera.right, in.strafe));
-    wish = glms_vec3_scale(glms_vec3_normalize(wish), WALK_SPEED);
+    wish = glms_vec3_scale(glms_vec3_normalize(wish), player.crouched ? CROUCH_SPEED : WALK_SPEED);
     player.velocity.x = wish.x;
     player.velocity.z = wish.z;
     simulate(dt, in.forward);
@@ -169,8 +189,17 @@ extern void player_update(float dt) {
         const bool jump = key[SDL_SCANCODE_SPACE] && jump_ready;
         // Jumping again at every catch would climb faster than CLIMB_SPEED, so off a ladder each jump takes a new press.
         if (jump && ladder_holds()) jump_ready = false;
-        player_drive((player_input){ forward, strafe, jump }, dt);
+        player_drive((player_input){ forward, strafe, jump, key[SDL_SCANCODE_LSHIFT] }, dt);
     }
+}
+
+extern float player_noise(const player_state *p, float walked, float climbed, float dt, bool drilling) {
+    if (p->flying) return 0.0f;
+    if (drilling) return NOISE_DRILL;
+    // Two skins of slack, so that float rounding doesn't make a drop of exactly QUIET_FALL heard.
+    if ((p->jumped && !p->crouched) || (p->landed && !(p->crouched && p->fell <= QUIET_FALL + 2.0f * SKIN))) return NOISE_JUMP;
+    const float moving = MOVE_HEARD * dt;
+    return !p->crouched && (walked > moving || climbed > moving) ? NOISE_WALK : 0.0f;
 }
 
 extern void player_spawn(vec3s feet) {
@@ -200,5 +229,7 @@ extern bool debug_enabled(void) {
 extern void player_toggle_flying(void) {
     if (!debug_enabled()) return;
     player.flying = !player.flying;
+    player.crouched = false;
+    player.crouch = 0.0f;
     player.velocity = (vec3s){ 0 };
 }

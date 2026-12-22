@@ -6,7 +6,7 @@
 #define MINERAL_NAME "RED" // placeholder; in capitals, like every line
 #define SPARED_LINE "THE MACHINE SPARES YOU A LAMP"
 
-enum { SELL, TOOL, LANTERN, PACK, BUY_LAMP, BUY_LADDER, BUY_BEACON, STAKE, CLOSE, MACHINE_ITEMS };
+enum { SELL, TOOL, LANTERN, PACK, BUY_LAMP, BUY_LADDER, BUY_BEACON, BUY_BLADE, STAKE, CLOSE, MACHINE_ITEMS };
 enum { RESUME, SAVE_QUIT, NEW_GAME, PAUSE_ITEMS };
 
 static const char *const TOOL_NAME[] = { "DRILL", "BETTER DRILL", "BEST DRILL" };
@@ -40,6 +40,7 @@ static menu_action machine_activate(int item, game_state *g) {
     case BUY_LAMP: econ_buy_lamp(g); break;
     case BUY_LADDER: econ_buy_ladder(g); break;
     case BUY_BEACON: econ_buy_beacon(g); break;
+    case BUY_BLADE: econ_buy_blade(g); break;
     case STAKE:    econ_buy_stake(g); break;
     case CLOSE:    return ACT_CLOSE;
     }
@@ -136,6 +137,10 @@ static void machine_item_line(char out[MENU_COLS], int item, const game_state *g
         snprintf(label, sizeof label, "BEACON (HAVE %d)", g->beacons);
         priced_line(out, label, econ_next_cost(ECON_BEACON, g));
         break;
+    case BUY_BLADE:
+        if (g->has_blade) snprintf(out, MENU_COLS, "SEVERANCE BLADE: OWNED");
+        else priced_line(out, "SEVERANCE BLADE", econ_next_cost(ECON_BLADE, g));
+        break;
     case STAKE:
         cost = econ_next_cost(ECON_STAKE, g);
         priced_line(out, cost >= 0 ? "STAKE: BUY 1% OF THIS MACHINE" : "STAKE: 100% OWNED", cost);
@@ -162,6 +167,7 @@ extern int menu_lines(const menu_state *m, const game_state *g, char lines[][MEN
     if (!machine) snprintf(all[n++], MENU_COLS, "PAUSED");
     else if (g->machine_owned) snprintf(all[n++], MENU_COLS, "THIS MACHINE IS YOURS");
     else snprintf(all[n++], MENU_COLS, "ASSAY & EXCHANGE  STAKE %d%%", g->stake);
+    if (machine && g->has_blade) snprintf(all[n++], MENU_COLS, "SPECTERS LEFT %d", g->specters_left);
     if (machine && m->spared) snprintf(all[n++], MENU_COLS, "%s", SPARED_LINE);
     snprintf(all[n++], MENU_COLS, "%s", RULE);
 

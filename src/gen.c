@@ -25,6 +25,7 @@ static const int room_max[3] = { 262, 49, 262 };
 
 static const int machine_origin[3] = { 255, 45, 250 };
 static const int machine_light[3]  = { 256, 46, 253 };
+static const int room_light_at[3]  = { 252, 256, 260 }; // x and z of the ceiling lights, three by three
 #define MACHINE_SIZE 3
 
 #define TUNNEL_STEPS    150
@@ -181,6 +182,13 @@ static void place_machine(void) {
     for (int i = 0; i < 3; ++i) {
         wrld.machine_origin[i] = machine_origin[i];
         wrld.machine_light[i]  = machine_light[i];
+        wrld.room_min[i]       = room_min[i];
+        wrld.room_max[i]       = room_max[i];
+    }
+    for (int i = 0; i < ROOM_LIGHTS; ++i) {
+        wrld.room_lights[i][0] = room_light_at[i % 3];
+        wrld.room_lights[i][1] = room_max[1];
+        wrld.room_lights[i][2] = room_light_at[i / 3];
     }
     wrld.has_machine = true;
 }

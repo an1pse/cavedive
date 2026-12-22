@@ -66,9 +66,12 @@ static void wheel_turned(const SDL_MouseWheelEvent *wheel) {
     static bool passed_on;
     if (wheel->timestamp >= last + WHEEL_BURST_GAP) passed_on = false;
     last = wheel->timestamp;
-    if (passed_on || wheel->y == 0) return;
+    float step = wheel->y;
+    // macOS turns Shift + wheel into sideways scrolling, and crouching is Shift.
+    if (step == 0 && (SDL_GetModState() & SDL_KMOD_SHIFT)) step = wheel->x;
+    if (passed_on || step == 0) return;
     passed_on = true;
-    on_mouse_wheel(wheel->y);
+    on_mouse_wheel(step);
 }
 
 extern void event_poll(void) {

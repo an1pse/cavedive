@@ -29,7 +29,8 @@ extern void chunk_upload(vx_chunk *chunk) {
     chunk_mesh_release(chunk);
 }
 
-static bool planes_bb_check(vec4s *planes, vx_bounding_box bb) {
+extern bool frustum_sees(vx_bounding_box bb) {
+    const vec4s *planes = camera.frustum.planes;
     for (size_t i = 0; i < 6; ++i) {
         vec3s plane = (vec3s){ planes[i].x, planes[i].y, planes[i].z };
         float d = planes[i].w;
@@ -76,11 +77,15 @@ extern void draw(shader_interface *shader_interface, float game_time) {
     glFrontFace(GL_CCW);
 
     for (size_t i = 0; i < GRID_AREA; ++i) {
-        if (planes_bb_check(camera.frustum.planes, wrld.chunks[i].bounding_box)) {
+        if (frustum_sees(wrld.chunks[i].bounding_box)) {
             glUniform3fv(shader_interface->uniforms.chunk_offset, 1, wrld.chunks[i].chunk_pos.raw);
             glBindVertexArray(wrld.chunks[i].VAO);
             glDrawArrays(GL_TRIANGLES, 0, wrld.chunks[i].vertex_count);
         }
     }
-    if (wrld.has_machine) machine_draw(shader_interface);
+    if (wrld.has_machine) {
+        machine_draw(shader_interface);
+        room_lights_draw(shader_interface);
+    }
+    specters_draw(game_time);
 }

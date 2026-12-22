@@ -1,7 +1,7 @@
 #include "probe.h"
 
 static void survive(game_state *g, bool claimed, int steps) {
-    for (int i = 0; i < steps; ++i) survival_step(g, claimed, 0.1f);
+    for (int i = 0; i < steps; ++i) survival_step(g, claimed, false, 0.1f);
 }
 
 static void test_start_and_holding(void) {
@@ -104,12 +104,12 @@ static void test_survival(void) {
 
     // A long hitch counts as 0.1 s; zero and negative dt change nothing.
     game_new(&g); g.has_lantern = true; g.fuel = 300; game_select(&g, HELD_TOOL);
-    survival_step(&g, false, 5.0f); CHECK_NEAR(g.fuel, 299.9f, 1e-3);
-    g.fuel = 0; g.dark = 0.01f; survival_step(&g, false, 2.0f); CHECK(!survival_lost(&g));
+    survival_step(&g, false, false, 5.0f); CHECK_NEAR(g.fuel, 299.9f, 1e-3);
+    g.fuel = 0; g.dark = 0.01f; survival_step(&g, false, false, 2.0f); CHECK(!survival_lost(&g));
     g.fuel = 50; g.dark = 0.5f;
-    survival_step(&g, false, 0); survival_step(&g, false, -1); survival_step(&g, true, -1);
+    survival_step(&g, false, false, 0); survival_step(&g, false, false, -1); survival_step(&g, true, false, -1);
     CHECK_NEAR(g.fuel, 50, 1e-6); CHECK_NEAR(g.dark, 0.5f, 1e-6);
-    g.fuel = 0; survival_step(&g, false, -1); survival_step(&g, true, 0); CHECK_NEAR(g.dark, 0.5f, 1e-6);
+    g.fuel = 0; survival_step(&g, false, false, -1); survival_step(&g, true, false, 0); CHECK_NEAR(g.dark, 0.5f, 1e-6);
 }
 
 static void test_lifeline(void) {
@@ -163,6 +163,20 @@ static void test_beacons(void) {
     CHECK_INT(game_light_level(&g), 0);
     game_state bad = g; bad.beacons = 0; CHECK(!game_valid(&bad));
     g.credits = 100; game_apply_loss(&g); CHECK_INT(g.beacons, 2);
+}
+
+// The blade is bought once, and the count of wild specters is bounded.
+static void test_blade(void) {
+    CHECK_INT(stake_bonus(0), 1); CHECK_INT(stake_bonus(24), 1); CHECK_INT(stake_bonus(25), 2); CHECK_INT(stake_bonus(100), 5);
+    CHECK_INT(stake_bonus(100), SPECTERS_PER_CACHE_MAX);
+    game_state g; game_new(&g);
+    CHECK_INT(g.specters_left, 60); CHECK(!g.has_blade); CHECK_INT(econ_next_cost(ECON_BLADE, &g), 3000);
+    g.credits = 2999; CHECK(!econ_buy_blade(&g)); CHECK(!g.has_blade); CHECK_INT(g.credits, 2999);
+    g.credits = 3000; CHECK(econ_buy_blade(&g)); CHECK(g.has_blade); CHECK_INT(g.credits, 0);
+    g.credits = 9000; CHECK(!econ_buy_blade(&g)); CHECK_INT(econ_next_cost(ECON_BLADE, &g), -1); CHECK_INT(g.credits, 9000);
+    g.specters_left = 0; CHECK(game_valid(&g));
+    g.specters_left = 61; CHECK(!game_valid(&g));
+    g.specters_left = -1; CHECK(!game_valid(&g));
 }
 
 int main(void) {
@@ -220,6 +234,7 @@ int main(void) {
     test_start_and_holding();
     test_ladders();
     test_beacons();
+    test_blade();
     test_lantern();
     test_survival();
     test_lifeline();

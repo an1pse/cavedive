@@ -34,6 +34,7 @@ void mixer_set_gain(mix_voice_id v, float gain);
 // When a one-shot reaches its end, goes straight on with `then` from its frame `start`, at `gain`, with no fade between: for a sound
 // whose file ends where the next one's begins. The voice keeps its id, so stopping and gain changes carry on through it.
 void mixer_chain(mix_voice_id v, const mix_sound *then, int start, float gain);
+void mixer_offset(mix_voice_id v, float part); // a loop not yet mixed starts this far into its file, 0 .. 1
 void mixer_stop(mix_voice_id v); // fades out, then frees
 bool mixer_playing(mix_voice_id v);
 // Adds the next `frames` of every voice into out (interleaved stereo, overwritten). `master` multiplies everything.
@@ -49,6 +50,7 @@ typedef enum {
     SND_DRILL_SPINUP, SND_DRILL_MOTOR, SND_GRIND_SOFT, SND_GRIND_STONE, SND_GRIND_HARD, SND_BREAK, SND_REFUSED,
     SND_PICKUP_AGATE, SND_PICKUP_ITEM, SND_PLACE_LAMP, SND_PLACE_LADDER, SND_PLACE_BEACON,
     SND_MACHINE_HUM, SND_CRT_WHINE, SND_KEY_CLICK, SND_SELL, SND_BUY, SND_FLAME, SND_BREATH, SND_LOSE,
+    SND_SPECTER_WHISPER, SND_SPECTER_HUNT, SND_SPECTER_HIT, SND_SPECTER_DIE, SND_OVERHEAT, SND_BLADE_SWING, SND_BLADE_KILL,
     SND_COUNT
 } sound_id;
 
@@ -71,9 +73,12 @@ extern void audio_stop(void);
 
 typedef enum { MENU_SOUND_KEY, MENU_SOUND_SELL, MENU_SOUND_BUY } menu_sound;
 
+#define SPECTER_VOICES 3 // specters that have a voice at once
+
 typedef struct {
     float dt;
     bool on_ground, on_ladder, in_menu;
+    bool crouched;         // quiets the steps and rungs
     float walked;          // horizontal blocks this frame
     float climbed;         // vertical blocks this frame, on a ladder
     int floor_tier;        // block_rock_tier under the feet; -1 counts as stone
@@ -82,21 +87,33 @@ typedef struct {
     dig_result dig;        // this frame's dig_step result
     int dig_target[3];
     int target_tier;       // the rock tier of the block being dug; -1 for lamps, ladders, beacons and caches
-    bool refused;          // the crosshair is red with the drill in hand
+    fight_result fight;    // the drill on a specter
+    bool refused;          // red with the drill in hand (hot included), or on a guarded block with anything in hand
     int tool_tier;
     float dark;            // the dark meter, 1 full .. 0 lost
     vec3s listener;
     bool has_lamp_near;
     vec3s nearest_lamp;    // within 6 blocks
+    int n_specters;        // the living ones with a voice, nearest first
+    struct { vec3s at; float anger; uint32_t seed; } near[SPECTER_VOICES];
 } sound_frame;
 
 extern void sound_events_reset(uint32_t seed); // a new session: silences everything, restarts the loops and the distant sounds
 extern void sound_events_update(const sound_frame *f);
+// Whether the drill's motor runs, outside a menu: it is heard by the player and by specters.
+extern bool drill_running(bool drill_in_hand, bool dig_held, bool in_reach, bool refused, fight_result fight);
 // One-shots, called where the thing happens.
 extern void sound_broke(const int at[3], block_type what); // `what` is the block that was there
 extern void sound_placed(const int at[3], block_type what, int beacon_colour);
 extern void sound_menu(menu_sound kind);
 extern void sound_lost(void); // the thud, then about a second with all else silent
+extern void sound_specter_hit(void);
+extern void sound_specter_died(vec3s at);
+extern void sound_overheated(void);
+extern void sound_blade(bool killed); // one swing
+// Once a frame, before sound_events_update: from `specters` and f->listener, fills in the near ones, and plays the deaths since
+// the last call, only the nearest SPECTER_VOICES of them.
+extern void sound_hear_specters(sound_frame *f);
 
 // For probes: told of every sound the rules start (started) and every volume they set on a loop. gain is the rule's own, before
 // the volumes table.

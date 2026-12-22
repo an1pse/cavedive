@@ -436,6 +436,86 @@ def lose(rng):
     return mix(n, (thud, 1.0), (unit(wall), 0.6))
 
 
+# The specters' voice: breath through a throat, and nothing voiced. Whisper and hunt are the same throat.
+THROAT = [(820, 7.0, 1.0), (1750, 9.0, 0.6), (2900, 8.0, 0.3)]   # formants: Hz, q, gain
+OTHER_THROAT = [(620, 7.0, 1.0), (1250, 9.0, 0.6), (2500, 8.0, 0.25)]
+
+
+def throat(rng, n, formants, bright):
+    """Noise through the formants; `bright` raises the upper ones."""
+    layers = [(unit(lnoise(rng, n, lambda x, f=f, q=q: bandpass(x, f, q), cross=0.6)), g * (1 + bright * k))
+              for k, (f, q, g) in enumerate(formants)]
+    return unit(mix(n, *layers))
+
+
+def specter_voice(rng, length, bright, slow, surge, surges, rough):
+    """Drifts between two shapes of the throat, once in `slow` s; surges `surges` times a second, rough at 23 Hz."""
+    n = secs(length)
+    a, b = throat(rng, n, THROAT, bright), throat(rng, n, OTHER_THROAT, bright)
+    turn = lfo(n, length, round(length / slow), 1.0)                 # 0 .. 2
+    body = [p * math.sqrt(w / 2) + q * math.sqrt(1 - w / 2) if w < 2 else p for p, q, w in zip(a, b, turn)]
+    body = times(body, lfo(n, length, max(1, round(length * surges)), surge))
+    body = times(body, lfo(n, length, round(length * 23), rough, 0.9))     # dry: a rasp, far above the pace of syllables
+    hiss = unit(lnoise(rng, n, lambda x: highpass(x, 4500), cross=0.6))
+    return mix(n, (body, 1.0), (hiss, 0.05 + 0.2 * bright))
+
+
+def specter_whisper(rng):
+    return specter_voice(rng, 8.0, 0.0, 8.0, 0.35, 0.25, 0.25)
+
+
+def specter_hunt(rng):
+    return specter_voice(rng, 4.0, 0.8, 2.0, 0.6, 1.75, 0.4)
+
+
+def specter_hit(rng):
+    n = secs(0.5)
+    blow = sweep(n, 150, 55, 0.09, rise=0.003)
+    slap = times(lowpass(noise(rng, n), 900, 2), decay(n, 0.035))
+    ice = times(bandpass(noise(rng, n), 1400, 3), decay(n, 0.09))
+    return mix(n, (blow, 1.0), (unit(slap), 0.35), (unit(ice), 0.15))
+
+
+def specter_die(rng):
+    n = secs(1.1)
+    rip = secs(0.55)
+    onsets = []                      # threads giving way, fewer and fewer
+    t = 0
+    while t < rip:
+        onsets.append((t, rng.uniform(0.3, 1.0) * (1 - 0.6 * t / rip)))
+        t += rng.randrange(secs(0.002), secs(0.006) + secs(0.02) * t // rip)
+    grains = times(noise(rng, n), burst(rng, n, onsets, 0.0025))
+    low, high = unit(bandpass(grains, 1500, 0.9)), unit(bandpass(grains, 4200, 1.0))
+    cloth = [a * (1 - min(1.0, i / rip)) + b * min(1.0, i / rip) for i, (a, b) in enumerate(zip(low, high))]
+    air = unit(bandpass(noise(rng, n), 800, 0.6))
+    env = [math.sin(math.pi * min(1.0, i / n)) ** 2 * (1 - i / n) for i in range(n)]
+    return mix(n, (cloth, 0.6), (times(air, env), 1.6))
+
+
+def overheat(rng):
+    n = secs(1.4)
+    hiss = unit(highpass(lowpass(noise(rng, n), 5000, 2), 2000))
+    env = [min(1.0, i / secs(0.02)) * math.exp(-i / (0.4 * RATE)) for i in range(n)]
+    whine = sweep(secs(0.45), 420, 60, 0.18, rise=0.005)          # the motor running down
+    onsets = sorted((rng.randrange(secs(0.2), secs(1.0)), rng.uniform(0.2, 0.7)) for _ in range(9))
+    spit = times(unit(bandpass(noise(rng, n), 3200, 2)), burst(rng, n, onsets, 0.003))
+    return mix(n, (times(hiss, env), 0.8), (whine, 1.2), (spit, 0.5))
+
+
+def blade_swing(rng):
+    n = secs(0.2)
+    low, high = unit(bandpass(noise(rng, n), 2500, 2.5)), unit(bandpass(noise(rng, n), 5500, 2.5))
+    env = [math.sin(math.pi * i / n) ** 3 for i in range(n)]
+    return [(a * (1 - i / n) + b * i / n) * env[i] for i, (a, b) in enumerate(zip(low, high))]
+
+
+def blade_kill(rng):
+    n = secs(0.45)
+    air = unit(bandpass(noise(rng, n), 7000, 2.0))
+    env = [min(1.0, i / secs(0.04)) * math.exp(-i / (0.09 * RATE)) for i in range(n)]
+    return times(air, env)
+
+
 # ---- registry --------------------------------------------------------------
 
 def sounds():
@@ -458,6 +538,9 @@ def sounds():
     s += [("machine_hum", True, machine_hum), ("crt_whine", True, crt_whine), ("key_click", False, key_click),
           ("sell", False, sell), ("buy", False, buy), ("flame", True, flame), ("breath", True, breath),
           ("lose", False, lose)]
+    s += [("specter_whisper", True, specter_whisper), ("specter_hunt", True, specter_hunt),
+          ("specter_hit", False, specter_hit), ("specter_die", False, specter_die), ("overheat", False, overheat),
+          ("blade_swing", False, blade_swing), ("blade_kill", False, blade_kill)]
     return s
 
 
@@ -517,8 +600,8 @@ def check():
             bad.append("%s: does not start at silence" % name)
         elif not loops and (abs(y[0]) > 64 or abs(y[-1]) > 64):
             bad.append("%s: does not start and end at silence" % name)
-    if total >= 5 * 1024 * 1024:
-        bad.append("total size %d bytes is 5 MB or more" % total)
+    if total >= 7 * 1024 * 1024:
+        bad.append("total size %d bytes is 7 MB or more" % total)
     for b in bad:
         print(b)
     if bad:

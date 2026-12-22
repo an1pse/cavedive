@@ -28,7 +28,7 @@ extern float dig_hardness(int x, int y, int z) {
 }
 
 static bool can_dig(const game_state *g, int x, int y, int z) {
-    if (dig_hardness(x, y, z) < 0 || g->tool_tier < dig_required_tier(x, y, z)) return false;
+    if (dig_hardness(x, y, z) < 0 || g->tool_tier < dig_required_tier(x, y, z) || specters_guard(x, y, z)) return false;
     block_type b = world_get_block(x, y, z);
     if (g->held != HELD_TOOL && b != LAMP && b != BEACON && !block_is_ladder(b)) return false; // an item in hand only picks those up
     return (!block_is_agate(b) && b != CACHE) || g->carried < game_capacity(g);
@@ -71,6 +71,7 @@ extern dig_result dig_step(dig_state *d, game_state *g, const voxel_hit *hit, bo
 
 extern crosshair_kind dig_crosshair(const game_state *g, const voxel_hit *hit, bool held) {
     if (!held || !hit->hit) return CROSSHAIR_IDLE;
+    if (specters_guard(hit->block[0], hit->block[1], hit->block[2])) return CROSSHAIR_BLOCKED; // whatever is in hand
     if (can_dig(g, hit->block[0], hit->block[1], hit->block[2])) return CROSSHAIR_DIGGING;
     return g->held == HELD_TOOL ? CROSSHAIR_BLOCKED : CROSSHAIR_IDLE; // red means the tool in hand fails
 }
@@ -117,7 +118,8 @@ extern bool cache_drop(int x, int y, int z, int units, int out[3]) {
             for (int dz = -r; dz <= r; ++dz)
                 for (int dx = -r; dx <= r; ++dx) {
                     if (abs(dx) + abs(dy) + abs(dz) != dist || !world_free_at(x + dx, y + dy, z + dz)) continue;
-                    mineral_cache c = { .pos = { x + dx, y + dy, z + dz }, .units = units };
+                    mineral_cache c = { .pos = { x + dx, y + dy, z + dz }, .units = units,
+                                        .specters = game.specters_left ? stake_bonus(game.stake) : 0 };
                     nob_da_append(&caches, c);
                     change_block(c.pos[0], c.pos[1], c.pos[2], CACHE);
                     for (int i = 0; i < 3; ++i) out[i] = c.pos[i];

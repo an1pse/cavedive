@@ -8,24 +8,29 @@
 #include "vixx.h"
 
 // The file, little-endian: magic, u32 version, u32 seed, the fields of game_state in order (i32, enums too; f32; u8 for bool),
-// feet (3 f32), yaw, pitch, u32 count and the edits (i32 index, u8 type), u32 count and the caches (i32 x, y, z, units),
+// except that has_blade is written before specters_left,
+// feet (3 f32), yaw, pitch, u32 count and the edits (i32 index, u8 type), u32 count and the caches (i32 x, y, z, units,
+// u8 specters),
 // u32 count and the placed ladders (i32 x, y, z of the first cell, u8 type, u8 length),
 // u32 count and the placed beacons (i32 x, y, z, u8 colour), in the order of placed_beacons.
 // Edits are in ascending order of index, one per cell. Caches and ladders follow the order of the edits of their (first) cells.
 // Any change to this needs a new VERSION. Version 2, which had no ladders, neither game_state.ladders nor the list, still loads,
 // and so does version 3, which had no game_state.beacons and no beacons. Both load with no beacons. A beacon in hand, or a
 // BEACON cell among the edits, is therefore refused in them: neither has any stock or list entry to go with it.
+// Version 4 had no game_state.specters_left and has_blade, and no specters byte per cache. Versions 2 to 4 load with no
+// blade, every wild specter left, and at each cache the number for the saved stake.
 #define MAGIC "CDSV"
-#define VERSION 4
+#define VERSION 5
 #define OLDEST_VERSION 2
-#define FIXED_BYTES 86 // everything before the first edit, their count included
+#define FIXED_BYTES 91 // everything before the first edit, their count included
 #define COUNT_BYTES 4 // of the caches, of the ladders, and of the beacons
 #define EDIT_BYTES 5
-#define CACHE_BYTES 16
+#define CACHE_BYTES 17
+#define OLD_CACHE_BYTES 16 // before version 5
 #define LADDER_BYTES 14
 #define BEACON_BYTES 13
 
-_Static_assert(sizeof(game_state) == 56, "game_state changed: save and load the new field, and raise VERSION and FIXED_BYTES");
+_Static_assert(sizeof(game_state) == 64, "game_state changed: save and load the new field, and raise VERSION and FIXED_BYTES");
 
 // Bytes being written, in scratch memory. It has room for all of them from the start.
 typedef struct {
@@ -37,6 +42,7 @@ typedef struct {
 typedef struct {
     uint32_t seed;
     game_state game;
+    size_t cache_bytes; // of one entry, by the file's version
     vec3s feet;
     float yaw, pitch;
     const uint8_t *edits, *caches, *ladders, *beacons;
@@ -83,6 +89,7 @@ static void put_edits(byte_list *out, byte_list *cache_blocks) {
             if (memcmp(m->pos, c, sizeof c) != 0) continue;
             for (int a = 0; a < 3; ++a) put_i32(cache_blocks, c[a]);
             put_i32(cache_blocks, m->units);
+            put_u8(cache_blocks, (uint8_t)m->specters);
         }
     }
     scratch_end(mark);
@@ -126,6 +133,8 @@ static void put_game(byte_list *out, const game_state *g) {
     put_f32(out, g->game_time);
     put_i32(out, g->ladders);
     put_i32(out, g->beacons);
+    put_u8(out, g->has_blade);
+    put_i32(out, g->specters_left);
 }
 
 static void put_save(byte_list *out, vec3s feet, float yaw, float pitch) {
@@ -205,7 +214,10 @@ static bool take_game(reader *r, uint32_t version, game_state *g) {
     g->game_time = take_f32(r);
     g->ladders   = version >= 3 ? take_i32(r) : 0;
     g->beacons   = version >= 4 ? take_i32(r) : 0; // so that a beacon in hand fails game_valid in versions 2 and 3
-    return lantern <= 1 && owned <= 1 && game_valid(g);
+    uint8_t blade = version >= 5 ? *take(r, 1) : 0;
+    g->has_blade = blade;
+    g->specters_left = version >= 5 ? take_i32(r) : SPECTERS_WILD;
+    return lantern <= 1 && owned <= 1 && blade <= 1 && game_valid(g);
 }
 
 // A count, then that many entries. Dividing keeps a huge count from overflowing.
@@ -245,10 +257,11 @@ static bool edits_and_caches_valid(const save_data *s) {
 
         // Generation makes no CACHE blocks, so the entries must match these edits one to one.
         if (n_caches == s->n_caches) return false;
-        const uint8_t *c = s->caches + (size_t)n_caches++ * CACHE_BYTES;
+        const uint8_t *c = s->caches + (size_t)n_caches++ * s->cache_bytes;
         for (int a = 0; a < 3; ++a)
             if (get_i32(c + 4 * a) != cell[a]) return false;
         if (get_i32(c + 12) <= 0) return false;
+        if (s->cache_bytes == CACHE_BYTES && c[16] > SPECTERS_PER_CACHE_MAX) return false;
     }
     return n_caches == s->n_caches;
 }
@@ -337,7 +350,8 @@ static bool parse(const uint8_t *bytes, size_t size, save_data *s) {
     s->pitch = take_f32(&r);
     if (!in_world(s->feet) || !isfinite(s->yaw) || !isfinite(s->pitch)) return false;
     s->edits  = take_entries(&r, EDIT_BYTES, &s->n_edits);
-    s->caches = take_entries(&r, CACHE_BYTES, &s->n_caches);
+    s->cache_bytes = version >= 5 ? CACHE_BYTES : OLD_CACHE_BYTES;
+    s->caches = take_entries(&r, s->cache_bytes, &s->n_caches);
     s->ladders = NULL;
     s->n_ladders = 0;
     if (version >= 3) s->ladders = take_entries(&r, LADDER_BYTES, &s->n_ladders);
@@ -377,8 +391,9 @@ static void apply(const save_data *s) {
     }
     caches.count = 0;
     for (uint32_t i = 0; i < s->n_caches; ++i) {
-        const uint8_t *c = s->caches + (size_t)i * CACHE_BYTES;
-        mineral_cache m = { .pos = { get_i32(c), get_i32(c + 4), get_i32(c + 8) }, .units = get_i32(c + 12) };
+        const uint8_t *c = s->caches + (size_t)i * s->cache_bytes;
+        mineral_cache m = { .pos = { get_i32(c), get_i32(c + 4), get_i32(c + 8) }, .units = get_i32(c + 12),
+                            .specters = s->cache_bytes == CACHE_BYTES ? c[16] : stake_bonus(s->game.stake) };
         nob_da_append(&caches, m);
     }
     // parse already matched these entries to the BEACON edits written above, and every colour is below BEACON_MAX.

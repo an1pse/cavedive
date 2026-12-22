@@ -87,11 +87,13 @@ extern void voxel_shader_create(shader_interface *shader_interface);
 extern GLuint ui_shader_create(void);
 extern GLuint held_shader_create(void);
 extern GLuint post_shader_create(void);
+extern GLuint specter_shader_create(void);
 
 extern void draw(shader_interface *shader_interface, float game_time);
-extern void machine_draw(shader_interface *shader_interface); // the machine's model; the end of draw
+extern void machine_draw(shader_interface *shader_interface); // the machine's model; near the end of draw
+extern void room_lights_draw(shader_interface *shader_interface); // the ceiling fixtures; after machine_draw, with a machine
 extern void on_mouse_button(Uint8 button);
-extern void on_mouse_wheel(float y); // once per burst of scrolling, with its first vertical step; y is never 0
+extern void on_mouse_wheel(float y); // once per burst of scrolling, with its first step (with Shift held, maybe a sideways one); never 0
 extern void on_key_down(SDL_Scancode key);
 extern void on_focus_lost(void);
 

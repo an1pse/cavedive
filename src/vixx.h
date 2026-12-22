@@ -136,7 +136,7 @@ typedef struct {
 // Box models, drawn from the generated data in models_data.h (tools/gen_models.py). Coordinates are in blocks. World models
 // are relative to their cell's centre, with the floor at y = -0.5; the machine to the centre of the cell at
 // wrld.machine_origin, spanning -0.5 to 2.5; held models stand in their own space, the body's back at the origin, pointing -z.
-typedef enum { MODEL_LAMP, MODEL_CACHE, MODEL_BEACON, MODEL_MACHINE,
+typedef enum { MODEL_LAMP, MODEL_CACHE, MODEL_BEACON, MODEL_MACHINE, MODEL_ROOM_LIGHT, // the held ones stay last and in order
                MODEL_DRILL0, MODEL_DRILL1, MODEL_DRILL2, MODEL_HELD_LAMP, MODEL_HELD_LADDER, MODEL_HELD_BEACON,
                MODEL_COUNT } model_id;
 typedef enum { PART_BODY, PART_BIT, PART_GEM } model_part;
@@ -160,6 +160,16 @@ extern vec3s light_sample_point(vec3s p, vec3s n, bool use_box, vec3s box_lo, ve
 extern float held_aim_dist(model_id m); // longer than the model, so its tip stops short of the crosshair
 extern mat4s held_mvp(model_id m, float aspect, float dx, float dy);
 
+// The Severance Blade, the owner's pixel art held in the left hand (blade_gl.c draws it).
+// A mesh from a picture: one cube per pixel with alpha >= 128, one pixel thick, faces between two filled pixels left out.
+// The picture is one unit tall, centred across, with its bottom row at y = 0. Returns the vertices added.
+extern int sprite_extrude(vx_mesh *mesh, const uint8_t *rgba, int w, int h);
+// Corners of the blade's picture, which lies across it: the tip at the top left, the grip's end at the bottom right.
+#define BLADE_TIP ((vec3s){ -0.5f, 1.0f, 0.0f })
+#define BLADE_END ((vec3s){ 0.5f, 0.0f, 0.0f })
+// As held_mvp, for that mesh. swing: 0 at rest .. 1 at the end of the arc, both the rest pose.
+extern mat4s blade_mvp(float aspect, float dx, float dy, float swing);
+
 typedef struct {
     block_type blocks[CHUNK_VOLUME];
     vx_mesh mesh; // CPU-side vertices; released once uploaded
@@ -169,11 +179,17 @@ typedef struct {
     vec3s chunk_pos; // world position of block (0, 0, 0)
 } vx_chunk;
 
+// The machine room's ceiling lights: part of the room like the machine's own light, not blocks.
+#define ROOM_LIGHTS 9
+#define ROOM_LIGHT_LEVEL 15
+
 typedef struct {
     vx_chunk *chunks; // GRID_AREA chunks, indexed cz * WORLD_SIZE + cx
     uint32_t seed;
     int machine_origin[3]; // lowest corner block
     int machine_light[3];  // air cell the machine's light comes from
+    int room_min[3], room_max[3];    // the machine room's air, inclusive
+    int room_lights[ROOM_LIGHTS][3]; // cells the ceiling lights shine from
     bool has_machine;
 } vx_world;
 
@@ -197,9 +213,18 @@ typedef struct {
     bool on_ground;
     bool flying;
     bool jumped_off; // rising from a jump off a ladder, still in its cells: until the player leaves them or falls, it doesn't hold
+    bool crouched;   // Shift is held
+    float crouch;    // 0 standing .. 1 fully down; moves over CROUCH_TIME
+    bool jumped, landed; // in the last player_drive
+    float fell;      // blocks from the top of the last fall or jump to where it landed; valid when landed
+    float peak;      // the highest the feet have been since something last held them
 } player_state;
 
-typedef struct { float forward, strafe; bool jump; } player_input; // forward: W = 1, S = -1
+typedef struct { float forward, strafe; bool jump, crouch; } player_input; // forward: W = 1, S = -1
+
+#define NOISE_WALK 10.0f
+#define NOISE_JUMP 14.0f
+#define NOISE_DRILL 18.0f
 
 // LIGHT_FIXED: placed lamps. LIGHT_GREEN: the machine. LIGHT_PLAYER: the lantern or the lamp in hand.
 typedef enum { LIGHT_FIXED, LIGHT_GREEN, LIGHT_PLAYER, LIGHT_CHANNELS } light_channel;
@@ -238,6 +263,9 @@ static inline void cell_from_index(uint32_t index, int cell[3]) {
 #define TOOL_TIERS 3
 #define PACK_TIERS 4
 
+#define SPECTERS_WILD 60
+#define SPECTERS_PER_CACHE_MAX 5
+
 typedef enum { HELD_TOOL, HELD_LAMP, HELD_LADDER, HELD_BEACON } held_item;
 
 typedef struct {
@@ -254,6 +282,8 @@ typedef struct {
     float game_time;
     int ladders; // placeable ladders in stock, the one in hand included
     int beacons; // placeable beacons in stock, the one in hand included
+    int specters_left; // wild ones that the blade hasn't killed, 0..SPECTERS_WILD
+    bool has_blade;
 } game_state;
 
 typedef struct {
@@ -288,7 +318,11 @@ typedef struct {
     float spin;     // degrees the bit has turned, from 0 to 360; it keeps its angle while the drill is still
 } held_anim;
 
-typedef struct { int pos[3]; int units; } mineral_cache;
+typedef struct {
+    int pos[3];
+    int units;
+    int specters; // still to be killed at this cache, 0..SPECTERS_PER_CACHE_MAX
+} mineral_cache;
 
 typedef struct {
     mineral_cache *items;
@@ -325,8 +359,13 @@ typedef struct {
     size_t capacity;
 } beacon_list;
 
+// Distance and the way through open cells, for bodies 1 wide and 2 high (flood.c). A cell (x, y, z) is the body's lower one.
+#define FLOOD_RADIUS 24
+#define FLOOD_NONE 255
+typedef struct flood flood; // distances from one cell, up to FLOOD_RADIUS steps to the 6 neighbours
+
 #define MENU_COLS 48      // a line's characters, terminator included
-#define MENU_MAX_LINES 16 // at least as many as any screen has
+#define MENU_MAX_LINES 20 // at least as many as any screen has
 
 typedef enum { MENU_NONE, MENU_MACHINE, MENU_PAUSE } menu_kind;
 typedef enum { ACT_NONE, ACT_CLOSE, ACT_SAVE_QUIT, ACT_NEW_GAME } menu_action;
@@ -338,7 +377,7 @@ typedef struct {
     bool spared;     // the machine gave a free lamp as its screen opened
 } menu_state;
 
-typedef enum { ECON_TOOL, ECON_LANTERN, ECON_PACK, ECON_LAMP, ECON_LADDER, ECON_BEACON, ECON_STAKE } econ_kind;
+typedef enum { ECON_TOOL, ECON_LANTERN, ECON_PACK, ECON_LAMP, ECON_LADDER, ECON_BEACON, ECON_BLADE, ECON_STAKE } econ_kind;
 
 extern vx_world wrld;
 extern world_edit_list world_edits; // every player edit since world_generate, in order
@@ -361,6 +400,7 @@ extern block_type world_get_block(int x, int y, int z);
 extern bool world_solid_at(int x, int y, int z); // everything outside the world is solid
 extern bool world_blocks_player(int x, int y, int z); // world_solid_at, or a bridge: what the player collides with and stands on
 extern bool world_free_at(int x, int y, int z); // air inside the world
+extern bool world_in_room(int x, int y, int z); // in the box of the machine room; false without a machine
 extern bool world_write_block(int x, int y, int z, block_type block); // generation and save loading, never a player edit
 extern bool world_set_block(int x, int y, int z, block_type block); // a player edit, kept in world_edits
 extern voxel_hit world_raycast(vec3s origin, vec3s dir, float max_dist); // lamps, caches and ladders only where they're drawn
@@ -373,14 +413,110 @@ extern void light_block_changed(int x, int y, int z); // call after every world_
 extern void light_set_player(int x, int y, int z, uint8_t level); // level 0 turns it off
 extern uint8_t light_get(light_channel ch, int x, int y, int z);
 extern uint8_t light_claimed(int x, int y, int z); // never counts the player's own light, lantern or lamp in hand
+extern bool territory_claimed(int x, int y, int z); // safe ground: the whole machine room, or light_claimed at CLAIM_LEVEL or above
 extern bool light_take_dirty(int lo[3], int hi[3]); // inclusive box of changes since the last call
 extern float light_flicker(float game_time); // what warm light's brightness is multiplied by, around 1
 extern vec3s light_tint_at(int x, int y, int z, float flicker); // what the voxel shader multiplies a texel by; can exceed 1
 
+extern bool body_fits(int x, int y, int z); // neither this cell nor the one above stops the player (world_blocks_player)
+// A goal where a body doesn't fit moves to the nearest cell within 2 where it does, below first; with none, every distance is
+// FLOOD_NONE. From a pool of 8: valid until 8 other goals have been asked for. Asking again refills it after a player's edit.
+extern const flood *flood_to(const int goal[3]);
+extern bool flood_ready(const int goal[3]); // flood_to would answer from the pool, without filling
+extern int flood_dist(const flood *f, int x, int y, int z); // steps to the goal; FLOOD_NONE if further or cut off
+extern bool flood_next(const flood *f, const int at[3], int out[3]); // a neighbour one step nearer; false at the goal or off the flood
+// Which bodies are joined to `from`, over the whole world. Also empties the flood pool: generating and loading write blocks
+// without logging edits, so call it after either. Digging only joins more cells.
+// It takes some 56 ms, so only specters_reset calls it, and flood pointers from before it are no longer valid.
+extern void reach_fill(const int from[3]);
+extern bool reach_has(int x, int y, int z); // as of the last reach_fill
+extern bool reach_pick(uint32_t r, int out[3]); // the r'th of the reached cells, counting around; false if there are none
+
+// Specters (specter.c): blind, hunting by sound. A specter's cell is the lower of the two its body is in.
+typedef enum { SPECTER_CALM, SPECTER_HUNTING, SPECTER_SEARCHING, SPECTER_CALLED, SPECTER_DYING } specter_mood;
+typedef enum { BY_DRILL, BY_BLADE, BY_LIGHT, BY_ROOM } specter_end;
+#define SPECTER_HALF_WIDTH 0.3f
+#define SPECTER_HEIGHT 1.9f
+#define BURN_TIME 4.0f    // seconds of light that destroy one
+#define DYING_SHOWN 0.8f  // seconds an entry stays after it died
+#define BURNT_SHOWN 1.6f  // the same after burning away, which is slower
+typedef struct {
+    vec3s position;      // centre of the body's foot, like the player's
+    float yaw;           // degrees, as the camera's
+    specter_mood mood;
+    float anger;         // eased over 0.33 s toward 0 when calm and 1 when hunting, called or searching: only for its look and sound
+    float burn;          // seconds of light taken, 0..4
+    float lunge;         // 0 at rest .. 1 at the moment of the hit
+    float dying;         // seconds since it died
+    bool wild;           // counts toward game.specters_left
+    int home[3];         // its cache's cell, when not wild
+    uint32_t seed;       // its own look, and no other's
+    bool held;           // a capture's: stays just as it was put
+    bool death_heard;    // sound_events.c's: its death has been played, or passed over
+    // private to specter.c after this
+    int to[3], from[3];  // the cell it is making for, and the one it drifted out of
+    int goal[3];         // where it last heard something, or was called to
+    int stop[3];         // with no way through to the goal, the nearest point it can reach, as of stop_edits
+    size_t stop_edits;
+    bool stopped;
+    int post[3];         // where it gathered; it stays near while `posted`
+    bool posted, lunging;
+    float silent, waited, pause, retry, rest, swing;
+} specter;
+typedef struct { specter *items; size_t count, capacity; } specter_list;
+extern specter_list specters;
+// The player's feet, player_noise, and combat_drilled.
+typedef struct { float dt; vec3s feet; float noise; uint32_t drilled; } specter_frame;
+
+// Places game.specters_left wild ones afresh, none near `player`. Calls reach_fill, so the light must be in place.
+extern void specters_reset(uint32_t seed, vec3s player);
+extern void specters_clear(void); // none, and none come: captures
+extern specter *specter_add(vec3s at, specter_mood mood); // a wild one, for probes and captures; valid until another is made
+// The debug aid's: a calm one 12 steps from `feet` in the dark where no living one is, the most `front`ward, that
+// specters_left doesn't count. False if there is no such cell.
+extern bool specter_debug_place(vec3s feet, vec3s front);
+extern int specters_update(const specter_frame *f);       // hits landed on the player in this step: 0 or 1
+// Counts, returns and calls; the entry goes on dying for a while. Indices change only in specters_update.
+extern void specter_kill(size_t i, specter_end by);
+extern void specters_calm(void); // after a loss
+extern bool specters_guard(int x, int y, int z); // a living one is within 4 blocks of this block
+
+// Killing them (combat.c): the drill and its heat, and the blade.
+#define COMBAT_REACH 3.0f
+#define OVERHEAT_TIME 20.0f // seconds an overheated drill neither digs nor kills
+#define SWING_TIME 0.35f    // seconds of one swing of the blade
+// The index of the nearest living one whose body the look (a unit vector) meets within reach, nothing solid nearer; -1. The
+// one with the seed `keep` comes before a nearer one, so that the drill holds its target; 0 for none.
+extern int specter_aimed(vec3s eye, vec3s front, float reach, int keep);
+// target: the seed of the one being drilled, 0 for none, since indices change. hot: seconds of overheating left; swing: seconds
+// of the blade's swing left; tier: the drill that the heat is in.
+// swing_held: the swing stands still, for captures.
+typedef struct { int target; float progress, off_target, hot, since_kill, swing; int streak, tier; bool swing_held; } combat_state;
+extern combat_state combat;
+typedef enum { FIGHT_NONE, FIGHT_DRILLING, FIGHT_KILLED, FIGHT_OVERHEATED } fight_result; // overheating kills too
+extern void combat_reset(void);
+extern void combat_step(const game_state *g, float dt); // time passing: heat, streak, swing; a new tool tier cools it
+extern void combat_cancel_fight(void); // a part-done fight starts over
+extern uint32_t combat_drilled(void);  // the seed of the specter the drill is on, 0 for none or in the grace of a slip
+// FIGHT_DRILLING also while the aim is off the target within its grace.
+extern fight_result drill_fight(const game_state *g, int aimed, bool held, float dt); // `aimed` as from specter_aimed
+extern int blade_strike(game_state *g, int aimed); // agate paid, or -1 if nothing was struck; starts the swing unless one is under way
+
+// The ringed shroud (specter_shape.c): its cubes and orbs, about the foot of the body, y up and the front towards +z.
+typedef enum { SHROUD_BODY, SHROUD_LEFT_ARM, SHROUD_RIGHT_ARM, SHROUD_HEM, SHROUD_STRAND } shroud_part;
+// edge: 0 inside .. 1 loose; h, k: random. along: down an arm, the hem or a strand. On a strand, h is shared by the whole
+// strand and k is how far below its root the cube hangs.
+typedef struct { vec3s at; float size, edge, h, k, along; uint8_t part; } shroud_cube;
+#define SHROUD_MAX_CUBES 1200
+extern int shroud_build(shroud_cube out[], int max); // the same every time; how many there are
+typedef struct { vec3s at; float radius; } shroud_orb;
+#define SHROUD_ORBS 13 // 5 inside, 8 in the ring
+extern void shroud_orbs(float time, float anger, uint32_t seed, shroud_orb out[SHROUD_ORBS]);
+
 extern void chunk_mesh(vx_chunk *chunk);
 extern void chunk_mesh_release(vx_chunk *chunk); // empties chunk->mesh and keeps its buffer for the next chunk_mesh
 
-extern void game_new(game_state *g); // one lamp, in hand; dark full, everything else zero
+extern void game_new(game_state *g); // one lamp, in hand; dark full, every wild specter left, everything else zero
 extern int econ_rate_hundredths(int stake); // what a carried unit sells for, in hundredths of a credit
 extern int econ_sale_total(const game_state *g); // credits for all carried units, rounded down once
 extern int econ_stake_cost(int stake); // price of the next percent
@@ -392,6 +528,8 @@ extern bool econ_buy_pack(game_state *g);
 extern bool econ_buy_lamp(game_state *g);
 extern bool econ_buy_ladder(game_state *g);
 extern bool econ_buy_beacon(game_state *g);
+extern bool econ_buy_blade(game_state *g); // once
+extern int stake_bonus(int stake); // the specters that gather at a cache, and the agate that a blade kill pays
 extern int econ_next_cost(econ_kind kind, const game_state *g); // -1 when maxed
 extern bool game_valid(const game_state *g); // a state that play can reach; loading accepts no other
 extern int game_capacity(const game_state *g);
@@ -401,11 +539,14 @@ extern bool game_select(game_state *g, held_item h); // false if there is no lam
 extern void game_toggle_held(game_state *g);
 extern bool game_lifeline(game_state *g); // a free lamp for a player with none and too poor to buy one
 extern float game_tool_speed(const game_state *g);
-extern void survival_step(game_state *g, bool claimed, float dt);
+extern void survival_hit(game_state *g); // a specter's: a quarter of the dark meter
+// `hurt`: hit a moment ago, so claimed ground doesn't refill.
+extern void survival_step(game_state *g, bool claimed, bool hurt, float dt);
 extern bool survival_lost(const game_state *g);
 extern int game_apply_loss(game_state *g); // returns the carried units dropped
 
 extern int held_sprite(const game_state *g); // what is in hand, as in held_pose
+extern float held_bob(const held_anim *a); // the walking part of a pose's dy, as of the last held_step
 // Moves the model of what is in hand one frame on. `walked` is the metres covered on the ground in this frame.
 extern held_pose held_step(held_anim *a, const game_state *g, float walked, bool digging, float dt);
 
@@ -477,7 +618,9 @@ typedef struct {
     int tier;      // the rock tier of the target before it was dug, -1 if it isn't rock
     bool button;   // the dig button is down
     bool in_reach; // the crosshair is on a block within REACH
-    bool refused;  // the drill in hand can't dig what the crosshair is on: too hard, or agate with a full pack
+    bool refused;  // red crosshair on a press: a specter guards the block, whatever is in hand; or the drill in hand is hot,
+                   // or can't dig it: too hard, or agate with a full pack
+    fight_result fight; // what the drill did to a specter in this frame
 } dig_report;
 extern dig_report edit_dig_report(void); // as of the last edit_update; meaningless while a menu is open
 extern bool edit_aims_at_machine(void); // a machine block is under the crosshair, within reach
@@ -488,6 +631,8 @@ extern void player_place_eye(vec3s eye);
 extern void player_update(float dt);
 extern void player_drive(player_input in, float dt); // walking and climbing: what player_update does with the keys, unless flying
 extern void player_physics(float dt); // moves the player as no input would, at the velocity it has
+// How far off the player is heard this frame, in blocks; 0 for silent. walked and climbed are blocks moved in this frame.
+extern float player_noise(const player_state *p, float walked, float climbed, float dt, bool drilling);
 extern bool player_on_ladder(void); // in a wall ladder's cell, or with the feet right on top of one
 extern void player_toggle_flying(void); // only with the debug switch
 extern bool player_overlaps_block(int x, int y, int z);

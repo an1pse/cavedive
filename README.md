@@ -25,8 +25,9 @@ The game is developed and tested on an Apple M2. Other platforms are untested.
 | W, A, S, D | Move |
 | Mouse | Look around |
 | Space | Jump, or jump off a ladder |
+| Hold left Shift | Crouch: slower and quieter |
 | Hold left click | Dig the block under the crosshair |
-| Right click | Place the lamp, ladder or beacon in your hand |
+| Right click | Place the lamp, ladder or beacon in your hand, or swing the blade |
 | 1, 2, 3, 4 | Take the tool, a lamp, a ladder, or a beacon in hand |
 | Mouse wheel | Switch to the next item |
 | E | Use the machine |
@@ -38,19 +39,27 @@ In menus, W and S or the arrow keys move, and Enter or Space selects. The game a
 
 ### Digging and selling
 
-A ring around the crosshair fills as you dig. If you let go or look away, the dig starts over. A red crosshair means that you need a better tool, your pack is full, or the block can't be dug.
+A ring around the crosshair fills as you dig. If you let go or look away, the dig starts over. A red crosshair means that you need a better tool, your pack is full, a specter is near, the drill has overheated, or the block can't be dug.
 
 You start with a drill that digs only soft rock. The machine sells a better drill and a best drill for harder rock. Agate needs the same tool as the rock around it, and its rim shows which rock that is.
 
-Sell your agate at the machine. It also sells bigger packs, a lantern, lamps, ladders, beacons, and a stake in itself. Each percent of stake raises the price it pays. Own all of it and the machine is yours.
+Sell your agate at the machine. It also sells bigger packs, a lantern, lamps, ladders, beacons, the Severance Blade, and a stake in itself. Each percent of stake raises the price it pays. Own all of it and the machine is yours.
 
 ### Light
 
 - **Lamp.** You start with one in hand. It lights your way and burns no fuel, but you can't dig rock while you hold it. Place it, dig in its light, then dig the lamp to pick it up again. If you have no lamp and can't afford one, the machine gives you one.
-- **Lantern.** You wear it, so it shines whatever you hold. It holds five minutes of fuel. It burns none near the machine or a placed lamp, and using the machine refills it.
-- **Darkness.** Away from the machine and placed lamps, the DARK meter drains when you have neither a lamp in hand nor a burning lantern. It lasts 30 seconds. Only the light of the machine or a placed lamp refills it.
+- **Lantern.** You wear it, so it shines whatever you hold. It holds five minutes of fuel. It burns none in the machine room, or near a placed lamp, and using the machine refills it.
+- **Darkness.** Away from the machine room and placed lamps, the DARK meter drains when you have neither a lamp in hand nor a burning lantern. It lasts 30 seconds. Only the machine room, or the light of the machine or a placed lamp, refills it.
 
 When the meter is empty, you wake up at the machine, which keeps a quarter of your credits. You keep your stake, gear, lamps, ladders, and beacons, those in stock and those placed. What you carried stays in a cache where you fell. Dig the cache to get it back.
+
+### Specters
+
+Sixty specters drift through the dark tunnels. They are blind and hunt by sound: walking is heard nearby, jumping farther, and the drill farthest. Crouched steps and jumps aren't heard, unless you come down more than 3 blocks, but one right beside you notices you anyway. A hit takes a quarter of the DARK meter, which then doesn't refill for 3 seconds. No block can be dug close to one. Light burns them, and the machine room destroys them, but they come back. More of them gather around a cache that you left behind.
+
+- **Drill.** Hold left click for a second and a half on a specter within 3 blocks. The drill slows it, but it keeps coming. The motor is loud, and each kill calls the others nearby. A specter killed this way comes back.
+- **Overheating.** Kills less than 20 seconds apart are a streak. The drill overheats after one, the better drill after two, and the best drill after three. For 20 seconds it neither digs nor kills, while its bit glows and cools. A newly bought drill comes cool.
+- **Severance Blade.** The machine sells it once, for 3000CR. Right click a specter within 3 blocks to kill it for good. It calls no others and never overheats, and each kill puts agate in your pack, more with a bigger stake. What doesn't fit is lost. After the last specter, the cave is clear.
 
 ### Ladders
 
@@ -82,4 +91,4 @@ Run the tests after a build:
 ctest --test-dir build --output-on-failure
 ```
 
-Set `CAVEDIVE_DEBUG=1` to fly with F (Space goes up, Left Ctrl goes down) and to place stone with middle click. `CAVEDIVE_MUTE=1` starts without sound. `CAVEDIVE_SHOT=out.ppm` renders a repeatable screenshot and exits. The comment at the top of [`src/capture.c`](src/capture.c) lists the other variables for screenshots, and [CLAUDE.md](CLAUDE.md) has the rules for changing the code.
+Set `CAVEDIVE_DEBUG=1` to fly with F (Space goes up, Left Ctrl goes down) and to place stone with middle click. With it, K also puts a calm specter 12 steps away (not one of those the machine counts, and not saved), B gives the Severance Blade, C gives 5000CR, and T sets your stake to 100%, or back to 0; what B, C and T give is saved, so use a scratch save. `CAVEDIVE_MUTE=1` starts without sound. `CAVEDIVE_SHOT=out.ppm` renders a repeatable screenshot and exits. The comment at the top of [`src/capture.c`](src/capture.c) lists the other variables for screenshots, and [CLAUDE.md](CLAUDE.md) has the rules for changing the code.

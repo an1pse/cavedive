@@ -31,6 +31,13 @@ static const struct { const char *name; int first, count; bool loops; } files[SN
     [SND_FLAME] = { .name = "flame", .first = 0, .count = 1, .loops = true },
     [SND_BREATH] = { .name = "breath", .first = 0, .count = 1, .loops = true },
     [SND_LOSE] = { .name = "lose", .first = 0, .count = 1 },
+    [SND_SPECTER_WHISPER] = { .name = "specter_whisper", .first = 0, .count = 1, .loops = true },
+    [SND_SPECTER_HUNT] = { .name = "specter_hunt", .first = 0, .count = 1, .loops = true },
+    [SND_SPECTER_HIT] = { .name = "specter_hit", .first = 0, .count = 1 },
+    [SND_SPECTER_DIE] = { .name = "specter_die", .first = 0, .count = 1 },
+    [SND_OVERHEAT] = { .name = "overheat", .first = 0, .count = 1 },
+    [SND_BLADE_SWING] = { .name = "blade_swing", .first = 0, .count = 1 },
+    [SND_BLADE_KILL] = { .name = "blade_kill", .first = 0, .count = 1 },
 };
 
 extern int sound_variants(sound_id id) {

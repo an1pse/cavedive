@@ -2,7 +2,7 @@
 # Renders the captures that a refactoring must not change. With a third argument, compares them with that folder's.
 set -euo pipefail
 game=$1/Contents/MacOS/cavedive out=$2 original=${3:-}
-away="256,46.12,259,-90,0" # outside claimed light, with the machine in view
+away="253,45.12,274,90,0" # a dark tunnel south of the room, open for 24 blocks ahead
 mkdir -p "$out"
 shot() { # name, then the variables to set
     local name=$1; shift
@@ -10,7 +10,7 @@ shot() { # name, then the variables to set
 }
 shot start
 shot away CAVEDIVE_CAMERA="$away"
-shot dark CAVEDIVE_CAMERA="$away" CAVEDIVE_DARK=0.5
+shot dark CAVEDIVE_CAMERA="256,46.12,270,-90,0" CAVEDIVE_DARK=0.5 # looks back at the lit room: the effect needs something to work on
 shot drill CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0
 shot better_drill CAVEDIVE_HELD=tool CAVEDIVE_TOOL=1
 shot best_drill CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2
@@ -27,6 +27,7 @@ shot objects_demo CAVEDIVE_OBJECT_DEMO=1 CAVEDIVE_CAMERA="256,46.1,259.5,-90,-25
 shot machine_close CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_CAMERA="256,46.6,255.6,-90,0"
 # Close captures, one per model. The held ones look down a tunnel with the lantern lit, past the model.
 tunnel="256,46.12,259,90,0"
+shot room_light_close CAVEDIVE_CAMERA="260,46.12,262,-90,55" # a ceiling fixture, from below
 shot drill_close CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
 shot better_drill_close CAVEDIVE_HELD=tool CAVEDIVE_TOOL=1 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
 shot best_drill_close CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
@@ -38,6 +39,24 @@ shot lamp_close CAVEDIVE_OBJECT_DEMO=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDI
 shot cache_close CAVEDIVE_OBJECT_DEMO=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_CAMERA="256.7,45.5,258.6,-90,-22"
 shot beacon_close CAVEDIVE_OBJECT_DEMO=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_DARK=0.9 CAVEDIVE_CAMERA="258.7,45.3,258.5,-90,-12"
 shot machine_keys CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_CAMERA="256,46.6,257.6,-90,-20"
+# A specter in the dark tunnel, held still: 3 blocks ahead by the lantern, and 10 blocks ahead in the dark, where only its
+# mood must show. The tool is in hand, so that no lamp lights the tunnel.
+look="253,45.12,274,90,-14"
+shot specter_calm CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,277,-90,calm"
+shot specter_hunting CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,277,-90,hunting"
+shot specter_burning CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,277,-90,burning"
+shot specter_dying CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,277,-90,dying"
+shot specter_far CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,284,-90,calm"
+shot specter_far_hunting CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,284,-90,hunting"
+# The overheated drill: its bit glows, the more the hotter. The body looks as in best_drill_close.
+shot drill_hot CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2 CAVEDIVE_HOT=1 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
+shot drill_hot_half CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2 CAVEDIVE_HOT=0.5 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
+# The Severance Blade in the left hand: at rest, close by the lantern, halfway through a swing, and beside a held item.
+shot blade CAVEDIVE_BLADE=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0
+shot blade_close CAVEDIVE_BLADE=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
+shot blade_swing CAVEDIVE_BLADE=swing CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
+shot blade_with_ladder CAVEDIVE_BLADE=1 CAVEDIVE_LADDERS=5 CAVEDIVE_HELD=ladder
+shot blade_full_hud CAVEDIVE_BLADE=1 CAVEDIVE_LANTERN=1 CAVEDIVE_LADDERS=12 CAVEDIVE_BEACONS=12
 [ -n "$original" ] || exit 0
 for f in "$original"/*.ppm; do cmp "$f" "$out/$(basename "$f")"; done
 echo "all captures identical"
