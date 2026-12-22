@@ -130,7 +130,8 @@ static const char *held_fragment_source =
 "uniform vec3 tint;\n"
 "uniform float heat;\n" // 0-1: an overheated drill's bit; 0 changes nothing
 
-"const vec3 HOT = vec3(255.0f, 120.0f, 40.0f) / 255.0f;\n" // glows by itself, whatever the light
+"const vec3 HOT = vec3(255.0f, 120.0f, 40.0f) / 255.0f;\n"
+"const vec3 EMBER = vec3(0.8f, 0.14f, 0.03f);\n" // the colour it cools through
 "const float FACE_UP = 1.0f, FACE_DOWN = 0.45f, FACE_RIGHT = 0.8f, FACE_LEFT = 0.7f, FACE_END = 0.6f;\n"
 
 "void main() {\n"
@@ -138,13 +139,17 @@ static const char *held_fragment_source =
 "   if (texel.a == 0.0f) discard;\n"
 // Emissive texels have alpha 200 in the atlas, all others 255.
 "   if (texel.a < 0.9f) {\n"
-"       frag_color = vec4(mix(texel.rgb, HOT, heat), 1.0f);\n"
+"       frag_color = vec4(mix(texel.rgb, mix(EMBER, HOT, heat), sqrt(heat)), 1.0f);\n"
 "       return;\n"
 "   }\n"
 // The squares of the normal's parts weigh the factors of the axes: exact on a face that looks along one, smooth on a turning one.
 "   vec3 w = normal * normal;\n"
 "   float face = w.x * (normal.x > 0.0f ? FACE_RIGHT : FACE_LEFT) + w.y * (normal.y > 0.0f ? FACE_UP : FACE_DOWN) + w.z * FACE_END;\n"
-"   frag_color = vec4(mix(texel.rgb * face * tint, HOT, heat), 1.0f);\n"
+// Hot metal glows by itself, whatever the light, but keeps its texture and shading. It takes over early, or half
+// heat would only look tanned.
+"   float shade = (0.35f + dot(texel.rgb, vec3(0.3f, 0.6f, 0.1f))) * (0.45f + 0.55f * face);\n"
+"   vec3 glow = mix(EMBER, HOT, heat) * shade;\n"
+"   frag_color = vec4(mix(texel.rgb * face * tint, glow, sqrt(heat)), 1.0f);\n"
 "}\n";
 
 // The specters (specter_gl.c): cubes without vertex data, one for each instance. Mode 0 is the shroud, whose instances are its

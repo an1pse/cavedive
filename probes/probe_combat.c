@@ -85,7 +85,9 @@ static void test_drill(void) {
         tunnel();
         spawn(102.5f);
         fight(0, 1.0f);
-        fight(-1, longer ? 0.4f : 0.2f);
+        CHECK_INT(fight(-1, 0.2f), FIGHT_DRILLING); // a slip within the grace: the fight goes on, its progress standing still
+        CHECK_NEAR(combat.progress, 1.0f / 1.5f, 1e-3);
+        if (longer) CHECK_INT(fight(-1, 0.2f), FIGHT_NONE);
         fight(0, 0.55f);
         CHECK_INT(specters.items[0].mood == SPECTER_DYING, !longer);
         if (longer) CHECK_INT(fight(0, 1.0f), FIGHT_OVERHEATED);
@@ -98,6 +100,9 @@ static void test_drill(void) {
     CHECK_INT(fight(1, 1.0f), FIGHT_DRILLING);
     drill_fight(&game, 1, false, DT);
     CHECK_INT(fight(1, 1.0f), FIGHT_DRILLING);
+    combat_cancel_fight(); // a menu, or another item in hand: not even the grace is left
+    CHECK_INT(combat.progress == 0, 1);
+    CHECK_INT(frame(-1), FIGHT_NONE);
     game.held = HELD_LAMP;
     CHECK_INT(fight(1, 1.0f), FIGHT_NONE);
 

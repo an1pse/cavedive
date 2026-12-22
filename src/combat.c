@@ -49,17 +49,20 @@ extern void combat_step(const game_state *g, float dt) {
     }
 }
 
+extern void combat_cancel_fight(void) {
+    combat.target = 0;
+    combat.progress = 0;
+}
+
 extern fight_result drill_fight(const game_state *g, int aimed, bool held, float dt) {
     if (g->held != HELD_TOOL || !held || combat.hot > 0) {
-        combat.target = 0;
-        combat.progress = 0;
+        combat_cancel_fight();
         return FIGHT_NONE;
     }
     if (aimed < 0) {
-        if (combat.target && (combat.off_target += dt) > OFF_TARGET_TIME) {
-            combat.target = 0;
-            combat.progress = 0;
-        }
+        if (!combat.target) return FIGHT_NONE;
+        if ((combat.off_target += dt) <= OFF_TARGET_TIME) return FIGHT_DRILLING; // a slip: the motor runs on
+        combat_cancel_fight();
         return FIGHT_NONE;
     }
     if (combat.target != (int)specters.items[aimed].seed) {

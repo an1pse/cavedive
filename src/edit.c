@@ -31,6 +31,7 @@ static ladder_plan plan_ladder(void) {
 }
 
 extern void edit_cancel_dig(void) {
+    combat_cancel_fight();
     digging = (dig_state){0};
     crosshair = CROSSHAIR_IDLE;
     report = (dig_report){0};
@@ -59,7 +60,7 @@ extern void edit_update(float dt) {
     const bool drill = game.held == HELD_TOOL;
     const bool hot = drill && held && combat.hot > 0; // as of before this frame's kill, which isn't refused
     const int aimed = drill ? specter_aimed(camera.position, camera.front, COMBAT_REACH) : -1;
-    vec3s fought = {0};
+    vec3s fought = report.fought; // kept through a slip, when nothing is aimed at
     if (aimed >= 0) fought = glms_vec3_add(specters.items[aimed].position, (vec3s){ 0, SPECTER_HEIGHT / 2, 0 });
     const fight_result fight = drill_fight(&game, aimed, held, dt);
     const bool digs = held && !hot && !fight;

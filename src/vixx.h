@@ -478,6 +478,8 @@ extern combat_state combat;
 typedef enum { FIGHT_NONE, FIGHT_DRILLING, FIGHT_KILLED, FIGHT_OVERHEATED } fight_result; // overheating kills too
 extern void combat_reset(void);
 extern void combat_step(const game_state *g, float dt); // time passing: heat, streak, swing; a new tool tier cools it
+extern void combat_cancel_fight(void); // a part-done fight starts over
+// FIGHT_DRILLING also while the aim is off the target within its grace.
 extern fight_result drill_fight(const game_state *g, int aimed, bool held, float dt); // `aimed` as from specter_aimed
 extern int blade_strike(game_state *g, int aimed); // agate paid, or -1 if nothing was struck; starts the swing unless one is under way
 
@@ -596,9 +598,10 @@ typedef struct {
     int tier;      // the rock tier of the target before it was dug, -1 if it isn't rock
     bool button;   // the dig button is down
     bool in_reach; // the crosshair is on a block within REACH
-    bool refused;  // the drill in hand can't dig what the crosshair is on: too hard, or agate with a full pack
+    bool refused;  // red crosshair on a press: a specter guards the block, whatever is in hand; or the drill in hand is hot,
+                   // or can't dig it: too hard, or agate with a full pack
     fight_result fight; // what the drill did to a specter in this frame
-    vec3s fought;       // that specter's body centre, unless FIGHT_NONE
+    vec3s fought;       // that specter's body centre, where it was last aimed at, unless FIGHT_NONE
 } dig_report;
 extern dig_report edit_dig_report(void); // as of the last edit_update; meaningless while a menu is open
 extern bool edit_aims_at_machine(void); // a machine block is under the crosshair, within reach

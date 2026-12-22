@@ -47,7 +47,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 ## Structure
 
 - Headers include in one direction: `winrend.h` ← `vixx.h` ← `gfx.h` ← `app.h`. GL-free sources include only `vixx.h`, `mem.h` or `sound.h`. Only `app.c`, `session.c`, `input.c`, `capture.c` and `main.c` include `app.h`.
-- The rules of play are GL-free (`game.c`, `dig.c`, `ladder.c`, `beacon.c`, `menu.c`): they change state, blocks and light. `edit.c` and `session.c` call them, then re-mesh.
+- The rules of play are GL-free (`game.c`, `dig.c`, `ladder.c`, `beacon.c`, `menu.c`, `flood.c`, `specter.c`, `combat.c`): they change state, blocks and light. `edit.c` and `session.c` call them, then re-mesh.
 - The order of `app_run` (`app.c`), the frame loop, matters. Edits and losing come before `light_texture_sync`, so that their light shows in the same frame. The HUD, the held item and the menus come after `post_end`, so that the darkness effect doesn't touch them.
 - Time is the frame's `dt` and `game.game_time`, never the wall clock, or captures stop being repeatable.
 - While a menu is open, the world takes no input, and survival and game time stand still. Each input function checks `menu.open` itself.

@@ -84,7 +84,7 @@ typedef struct {
     int dig_target[3];
     int target_tier;       // the rock tier of the block being dug; -1 for lamps, ladders, beacons and caches
     fight_result fight;    // the drill on a specter
-    bool refused;          // the crosshair is red with the drill in hand
+    bool refused;          // red with the drill in hand (hot included), or on a guarded block with anything in hand
     int tool_tier;
     float dark;            // the dark meter, 1 full .. 0 lost
     vec3s listener;
