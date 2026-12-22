@@ -484,8 +484,9 @@ extern bool specters_guard(int x, int y, int z); // a living one is within 4 blo
 // Killing them (combat.c): the drill and its heat, and the blade.
 #define OVERHEAT_TIME 20.0f // seconds an overheated drill neither digs nor kills
 #define SWING_TIME 0.35f    // seconds of one swing of the blade
-// The index of the nearest living one whose body the look (a unit vector) meets within reach, nothing solid nearer; -1.
-extern int specter_aimed(vec3s eye, vec3s front, float reach);
+// The index of the nearest living one whose body the look (a unit vector) meets within reach, nothing solid nearer; -1. The
+// one with the seed `keep` comes before a nearer one, so that the drill holds its target; 0 for none.
+extern int specter_aimed(vec3s eye, vec3s front, float reach, int keep);
 // target: the seed of the one being drilled, 0 for none, since indices change. hot: seconds of overheating left; swing: seconds
 // of the blade's swing left; tier: the drill that the heat is in.
 // swing_held: the swing stands still, for captures.

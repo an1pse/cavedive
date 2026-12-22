@@ -59,7 +59,7 @@ extern void edit_update(float dt) {
     bool held = SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK;
     const bool drill = game.held == HELD_TOOL;
     const bool hot = drill && held && combat.hot > 0; // as of before this frame's kill, which isn't refused
-    const int aimed = drill ? specter_aimed(camera.position, camera.front, REACH) : -1;
+    const int aimed = drill ? specter_aimed(camera.position, camera.front, REACH, combat.target) : -1;
     vec3s fought = report.fought; // kept through a slip, when nothing is aimed at
     if (aimed >= 0) fought = glms_vec3_add(specters.items[aimed].position, (vec3s){ 0, SPECTER_HEIGHT / 2, 0 });
     const fight_result fight = drill_fight(&game, aimed, held, dt);
@@ -103,7 +103,7 @@ static void place_ladder_in_hand(void) {
 extern void on_mouse_button(Uint8 button) {
     if (menu.open != MENU_NONE) return;
     if (button == SDL_BUTTON_RIGHT && game.has_blade) {
-        const int aimed = specter_aimed(camera.position, camera.front, REACH);
+        const int aimed = specter_aimed(camera.position, camera.front, REACH, 0);
         if (aimed >= 0 || game.held == HELD_TOOL) {
             const bool swings = combat.swing <= 0; // none starts while one is under way
             const int paid = blade_strike(&game, aimed);

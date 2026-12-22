@@ -307,8 +307,16 @@ static bool push(specter *s, vec3s player_centre, float dt) {
     vec3s from = s->position;
     for (int a = 0; a < 3; a += 2) {
         vec3s to = s->position;
-        to.raw[a] += d.raw[a] / level * step;
-        if (clear(s->position, to) && !crowded(s, to)) s->position = to;
+        const float way = d.raw[a] / level * step;
+        to.raw[a] += way;
+        if (!clear(s->position, to)) { // up to the face it would cross: a gap left would free it in a shorter frame
+            const float side = way < 0 ? -1.0f : 1.0f;
+            const float face = block_coord(to.raw[a] + side * SPECTER_HALF_WIDTH) - side * 0.5f;
+            const float at = face - side * (SPECTER_HALF_WIDTH + 1e-4f);
+            to.raw[a] = side * (at - s->position.raw[a]) > 0 ? at : s->position.raw[a];
+            if (!clear(s->position, to)) continue;
+        }
+        if (!crowded(s, to)) s->position = to;
     }
     settle(s);
     return apart(from, s->position) < step / 2;

@@ -8,13 +8,13 @@
 
 combat_state combat;
 
-extern int specter_aimed(vec3s eye, vec3s front, float reach) {
+extern int specter_aimed(vec3s eye, vec3s front, float reach, int keep) {
     int found = -1;
     float best = reach;
     for (size_t i = 0; i < specters.count; ++i) {
         const specter *s = &specters.items[i];
         if (s->mood == SPECTER_DYING) continue;
-        float in = 0, out = best; // the stretch of the look inside the body's box
+        float in = 0, out = reach; // the stretch of the look inside the body's box
         for (int a = 0; a < 3; ++a) {
             float lo = s->position.raw[a] - (a == 1 ? 0.0f : SPECTER_HALF_WIDTH) - eye.raw[a];
             float hi = s->position.raw[a] + (a == 1 ? SPECTER_HEIGHT : SPECTER_HALF_WIDTH) - eye.raw[a];
@@ -27,6 +27,8 @@ extern int specter_aimed(vec3s eye, vec3s front, float reach) {
             out = fminf(out, fmaxf(t0, t1));
         }
         if (in > out || (in > 0 && world_raycast_solid(eye, front, in).hit)) continue;
+        if ((int)s->seed == keep) return (int)i;
+        if (in > best) continue;
         best = in;
         found = (int)i;
     }
