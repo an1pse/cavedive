@@ -8,7 +8,7 @@ typedef struct { GLuint vao, vbo; GLsizei vertices; } gpu_mesh;
 static gpu_mesh machine, room_light;
 static gpu_mesh held_body[MODEL_COUNT], held_bit[MODEL_COUNT]; // the bit is empty for all but the drills
 static GLuint held_shader, atlas;
-static GLint mvp_uniform, rotation_uniform, tint_uniform;
+static GLint mvp_uniform, rotation_uniform, tint_uniform, heat_uniform;
 
 static gpu_mesh upload(vx_mesh *mesh) {
     gpu_mesh g = { .vertices = (GLsizei)(mesh->count / VERTEX_FLOATS) };
@@ -49,6 +49,7 @@ extern void models_gl_init(GLuint atlas_texture) {
     mvp_uniform = glGetUniformLocation(held_shader, "mvp");
     rotation_uniform = glGetUniformLocation(held_shader, "model_rotation");
     tint_uniform = glGetUniformLocation(held_shader, "tint");
+    heat_uniform = glGetUniformLocation(held_shader, "heat");
 }
 
 // The machine's cells are solid, so light never reaches them: with the light box on, the shader samples light as
@@ -79,7 +80,7 @@ extern void room_lights_draw(shader_interface *s) {
 }
 
 // Draws what is in hand over the finished frame. The depth buffer is cleared first, so that no wall cuts into the model.
-extern void held_model_draw(held_pose p, vec3s tint, int px_w, int px_h) {
+extern void held_model_draw(held_pose p, vec3s tint, float heat, int px_w, int px_h) {
     if (px_w < 1 || px_h < 1) return;
     const model_id m = (model_id)(MODEL_DRILL0 + p.sprite);
 
@@ -95,6 +96,7 @@ extern void held_model_draw(held_pose p, vec3s tint, int px_w, int px_h) {
     glBindTexture(GL_TEXTURE_2D, atlas);
     glUniform3f(tint_uniform, fminf(tint.x, 1.0f), fminf(tint.y, 1.0f), fminf(tint.z, 1.0f));
 
+    glUniform1f(heat_uniform, 0);
     const mat3s still = glms_mat3_identity();
     glUniformMatrix4fv(mvp_uniform, 1, GL_FALSE, mvp.raw[0]);
     glUniformMatrix3fv(rotation_uniform, 1, GL_FALSE, still.raw[0]);
@@ -107,6 +109,7 @@ extern void held_model_draw(held_pose p, vec3s tint, int px_w, int px_h) {
         const mat3s normals = glms_mat4_pick3(spin);
         glUniformMatrix4fv(mvp_uniform, 1, GL_FALSE, spun.raw[0]);
         glUniformMatrix3fv(rotation_uniform, 1, GL_FALSE, normals.raw[0]);
+        glUniform1f(heat_uniform, heat);
         glBindVertexArray(held_bit[m].vao);
         glDrawArrays(GL_TRIANGLES, 0, held_bit[m].vertices);
     }

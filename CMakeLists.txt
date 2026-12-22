@@ -28,6 +28,7 @@ set(CAVEDIVE_CORE
     src/flood.c
     src/specter.c
     src/specter_shape.c
+    src/combat.c
     src/model.c
     src/compass.c
     src/menu.c
@@ -104,6 +105,7 @@ cavedive_probe(beacon)
 cavedive_probe(flood)
 cavedive_probe(specter)
 cavedive_probe(specter_shape)
+cavedive_probe(combat)
 cavedive_probe(player)
 cavedive_probe(compass)
 cavedive_probe(menu)

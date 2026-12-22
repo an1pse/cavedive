@@ -21,8 +21,10 @@
 //   CAVEDIVE_MENU=machine|pause        with CAVEDIVE_SHOT: start with that screen open
 //   CAVEDIVE_SPECTER="x,y,z,yaw,calm|hunting|burning|dying"  with CAVEDIVE_SHOT: one specter with its foot there, held still
 //                                      in that state. A capture holds no other.
+//   CAVEDIVE_HOT=<0..1>                with CAVEDIVE_SHOT: the drill overheated, with this much of its cooling left
+//   CAVEDIVE_BLADE=1                   with CAVEDIVE_SHOT: the Severance Blade is owned
 //   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone
-// CAVEDIVE_DARK applies first, then LADDERS and BEACONS, HELD, TOOL and LANTERN change what they name, so they combine.
+// CAVEDIVE_DARK applies first, then LADDERS and BEACONS, HELD, TOOL, HOT, BLADE and LANTERN change what they name, so they combine.
 // Runs with CAVEDIVE_SHOT or CAVEDIVE_CAMERA never load or write a save.
 extern bool capture_active(void) {
     return getenv("CAVEDIVE_SHOT") != NULL;
@@ -150,6 +152,7 @@ static bool capture_aids_apply(void) {
     const char *ladders = getenv("CAVEDIVE_LADDERS"), *demo = getenv("CAVEDIVE_LADDER_DEMO");
     const char *beacons = getenv("CAVEDIVE_BEACONS"), *beacon_demo = getenv("CAVEDIVE_BEACON_DEMO");
     const char *object_demo = getenv("CAVEDIVE_OBJECT_DEMO");
+    const char *hot = getenv("CAVEDIVE_HOT"), *blade = getenv("CAVEDIVE_BLADE");
     if (dark) {
         char *end;
         float value = strtof(dark, &end);
@@ -188,6 +191,23 @@ static bool capture_aids_apply(void) {
             return false;
         }
         game.tool_tier = tool[0] - '0';
+    }
+    if (hot) {
+        char *end;
+        float value = strtof(hot, &end);
+        if (end == hot || *end || !(value >= 0 && value <= 1)) {
+            fprintf(stderr, "CAVEDIVE_HOT must be a number from 0 to 1\n");
+            return false;
+        }
+        combat.tier = game.tool_tier; // or the first frame would take it for a new drill, and cool it
+        combat.hot = value * OVERHEAT_TIME;
+    }
+    if (blade) {
+        if (strcmp(blade, "1") != 0) {
+            fprintf(stderr, "CAVEDIVE_BLADE must be 1\n");
+            return false;
+        }
+        game.has_blade = true;
     }
     if (lantern) {
         if (strcmp(lantern, "1") != 0) {

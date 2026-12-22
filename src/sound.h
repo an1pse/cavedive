@@ -83,6 +83,7 @@ typedef struct {
     dig_result dig;        // this frame's dig_step result
     int dig_target[3];
     int target_tier;       // the rock tier of the block being dug; -1 for lamps, ladders, beacons and caches
+    fight_result fight;    // the drill on a specter
     bool refused;          // the crosshair is red with the drill in hand
     int tool_tier;
     float dark;            // the dark meter, 1 full .. 0 lost
@@ -94,7 +95,7 @@ typedef struct {
 extern void sound_events_reset(uint32_t seed); // a new session: silences everything, restarts the loops and the distant sounds
 extern void sound_events_update(const sound_frame *f);
 // Whether the drill's motor runs, outside a menu: it is heard by the player and by specters.
-extern bool drill_running(bool drill_in_hand, bool dig_held, bool in_reach, bool refused);
+extern bool drill_running(bool drill_in_hand, bool dig_held, bool in_reach, bool refused, fight_result fight);
 // One-shots, called where the thing happens.
 extern void sound_broke(const int at[3], block_type what); // `what` is the block that was there
 extern void sound_placed(const int at[3], block_type what, int beacon_colour);

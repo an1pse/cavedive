@@ -27,7 +27,7 @@ The game is developed and tested on an Apple M2. Other platforms are untested.
 | Space | Jump, or jump off a ladder |
 | Hold left Shift | Crouch: slower and quieter |
 | Hold left click | Dig the block under the crosshair |
-| Right click | Place the lamp, ladder or beacon in your hand |
+| Right click | Place the lamp, ladder or beacon in your hand, or swing the blade |
 | 1, 2, 3, 4 | Take the tool, a lamp, a ladder, or a beacon in hand |
 | Mouse wheel | Switch to the next item |
 | E | Use the machine |
@@ -39,11 +39,11 @@ In menus, W and S or the arrow keys move, and Enter or Space selects. The game a
 
 ### Digging and selling
 
-A ring around the crosshair fills as you dig. If you let go or look away, the dig starts over. A red crosshair means that you need a better tool, your pack is full, a specter is near, or the block can't be dug.
+A ring around the crosshair fills as you dig. If you let go or look away, the dig starts over. A red crosshair means that you need a better tool, your pack is full, a specter is near, the drill has overheated, or the block can't be dug.
 
 You start with a drill that digs only soft rock. The machine sells a better drill and a best drill for harder rock. Agate needs the same tool as the rock around it, and its rim shows which rock that is.
 
-Sell your agate at the machine. It also sells bigger packs, a lantern, lamps, ladders, beacons, and a stake in itself. Each percent of stake raises the price it pays. Own all of it and the machine is yours.
+Sell your agate at the machine. It also sells bigger packs, a lantern, lamps, ladders, beacons, the Severance Blade, and a stake in itself. Each percent of stake raises the price it pays. Own all of it and the machine is yours.
 
 ### Light
 
@@ -56,6 +56,10 @@ When the meter is empty, you wake up at the machine, which keeps a quarter of yo
 ### Specters
 
 Sixty specters drift through the dark tunnels. They are blind and hunt by sound: walking is heard nearby, jumping farther, and the drill farthest. Crouched steps aren't heard, but one right beside you notices you anyway. A hit takes a quarter of the DARK meter, which then doesn't refill for 3 seconds. No block can be dug close to one. Light burns them, and the machine room destroys them, but they come back. More of them gather around a cache that you left behind.
+
+- **Drill.** Hold left click on a specter within 3 blocks for a second and a half. The motor is loud, and each kill calls the others nearby. A specter killed this way comes back.
+- **Overheating.** Kills less than 20 seconds apart are a streak. The drill overheats after one, the better drill after two, and the best drill after three. For 20 seconds it neither digs nor kills, while its bit glows and cools. A newly bought drill comes cool.
+- **Severance Blade.** The machine sells it once, for 3000CR. Right click a specter within 3 blocks to kill it for good. It calls no others and never overheats, and each kill puts agate in your pack, more with a bigger stake. What doesn't fit is lost. After the last specter, the cave is clear.
 
 ### Ladders
 

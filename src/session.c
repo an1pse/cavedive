@@ -94,6 +94,7 @@ extern float session_flinch(void) {
 // What every session starts with, once its world is in place.
 static void begin(void) {
     hurt = 0;
+    combat_reset();
     specters_reset((uint32_t)SDL_GetTicksNS(), player.position);
     sound_events_reset((uint32_t)SDL_GetTicksNS());
 }

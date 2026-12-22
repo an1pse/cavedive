@@ -41,7 +41,7 @@ extern dig_report edit_dig_report(void) {
 }
 
 extern crosshair_state edit_crosshair(void) {
-    return (crosshair_state){ .kind = crosshair, .progress = digging.progress };
+    return (crosshair_state){ .kind = crosshair, .progress = report.fight ? combat.progress : digging.progress };
 }
 
 extern bool edit_aims_at_machine(void) {
@@ -49,24 +49,37 @@ extern bool edit_aims_at_machine(void) {
     return hit.hit && block_is_machine(world_get_block(hit.block[0], hit.block[1], hit.block[2]));
 }
 
-// Holding the left button digs the block under the crosshair. With a ladder or a beacon in hand, the crosshair says instead
-// whether a click would place it, and leaves the digging to be seen in the world.
+// Holding the left button digs the block under the crosshair, or with the drill in hand fights the specter there, which comes
+// before the block behind it. With a ladder or a beacon in hand, the crosshair says instead whether a click would place it,
+// and leaves the digging to be seen in the world.
 extern void edit_update(float dt) {
     if (menu.open != MENU_NONE) return;
+    combat_step(&game, dt);
     bool held = SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK;
+    const bool drill = game.held == HELD_TOOL;
+    const bool hot = drill && held && combat.hot > 0; // as of before this frame's kill, which isn't refused
+    const int aimed = drill ? specter_aimed(camera.position, camera.front, COMBAT_REACH) : -1;
+    vec3s fought = {0};
+    if (aimed >= 0) fought = glms_vec3_add(specters.items[aimed].position, (vec3s){ 0, SPECTER_HEIGHT / 2, 0 });
+    const fight_result fight = drill_fight(&game, aimed, held, dt);
+    const bool digs = held && !hot && !fight;
+
     voxel_hit hit = aim();
     if (game.held == HELD_LADDER) crosshair = plan_ladder().form == LADDER_NONE ? CROSSHAIR_BLOCKED : CROSSHAIR_IDLE;
     else if (game.held == HELD_BEACON) crosshair = beacon_can_place(&game, &hit) ? CROSSHAIR_IDLE : CROSSHAIR_BLOCKED;
     else crosshair = dig_crosshair(&game, &hit, held);
-    const bool guarded = held && hit.hit && specters_guard(hit.block[0], hit.block[1], hit.block[2]);
+    const bool guarded = digs && hit.hit && specters_guard(hit.block[0], hit.block[1], hit.block[2]);
     if (guarded) crosshair = CROSSHAIR_BLOCKED; // a ladder or beacon in hand included
+    if (fight) crosshair = CROSSHAIR_DIGGING;
+    if (hot) crosshair = CROSSHAIR_BLOCKED;
 
     // Digging one cell of a ladder removes all of it, and its record.
     const ladder_record *found = hit.hit ? ladder_at(hit.block[0], hit.block[1], hit.block[2]) : NULL;
     const ladder_record ladder = found ? *found : (ladder_record){0};
     const block_type before = hit.hit ? world_get_block(hit.block[0], hit.block[1], hit.block[2]) : AIR;
-    report = (dig_report){ .result = dig_step(&digging, &game, &hit, held, dt), .tier = block_rock_tier(before), .button = held, .in_reach = hit.hit,
-                           .refused = guarded || (game.held == HELD_TOOL && crosshair == CROSSHAIR_BLOCKED),
+    report = (dig_report){ .result = dig_step(&digging, &game, &hit, digs, dt), .tier = block_rock_tier(before), .button = held, .in_reach = hit.hit,
+                           .refused = guarded || (drill && crosshair == CROSSHAIR_BLOCKED),
+                           .fight = fight, .fought = fought,
                            .target = { hit.block[0], hit.block[1], hit.block[2] } };
     if (report.result != DIG_BROKE) return;
     sound_broke(hit.block, before);
@@ -83,10 +96,17 @@ static void place_ladder_in_hand(void) {
 }
 
 // Right click places what is in hand, a lamp against the face under the crosshair, a ladder or a beacon, and does nothing
-// with the tool.
+// with the tool. Once owned, the blade strikes instead at a specter, and swings at nothing with the tool in hand.
 // With the debug switch, middle click places stone.
 extern void on_mouse_button(Uint8 button) {
     if (menu.open != MENU_NONE) return;
+    if (button == SDL_BUTTON_RIGHT && game.has_blade) {
+        const int aimed = specter_aimed(camera.position, camera.front, COMBAT_REACH);
+        if (aimed >= 0 || game.held == HELD_TOOL) {
+            blade_strike(&game, aimed);
+            return;
+        }
+    }
     if (button == SDL_BUTTON_RIGHT && game.held == HELD_LADDER) {
         place_ladder_in_hand();
         return;

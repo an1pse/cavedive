@@ -466,6 +466,21 @@ extern void specter_kill(size_t i, specter_end by);
 extern void specters_calm(void); // after a loss
 extern bool specters_guard(int x, int y, int z); // a living one is within 4 blocks of this block
 
+// Killing them (combat.c): the drill and its heat, and the blade.
+#define COMBAT_REACH 3.0f
+#define OVERHEAT_TIME 20.0f // seconds an overheated drill neither digs nor kills
+// The index of the nearest living one whose body the look (a unit vector) meets within reach, nothing solid nearer; -1.
+extern int specter_aimed(vec3s eye, vec3s front, float reach);
+// target: the seed of the one being drilled, 0 for none, since indices change. hot: seconds of overheating left; swing: seconds
+// of the blade's swing left; tier: the drill that the heat is in.
+typedef struct { int target; float progress, off_target, hot, since_kill, swing; int streak, tier; } combat_state;
+extern combat_state combat;
+typedef enum { FIGHT_NONE, FIGHT_DRILLING, FIGHT_KILLED, FIGHT_OVERHEATED } fight_result; // overheating kills too
+extern void combat_reset(void);
+extern void combat_step(const game_state *g, float dt); // time passing: heat, streak, swing; a new tool tier cools it
+extern fight_result drill_fight(const game_state *g, int aimed, bool held, float dt); // `aimed` as from specter_aimed
+extern int blade_strike(game_state *g, int aimed); // agate paid, or -1 if nothing was struck; starts the swing unless one is under way
+
 // The ringed shroud (specter_shape.c): its cubes and orbs, about the foot of the body, y up and the front towards +z.
 typedef enum { SHROUD_BODY, SHROUD_LEFT_ARM, SHROUD_RIGHT_ARM, SHROUD_HEM, SHROUD_STRAND } shroud_part;
 // edge: 0 inside .. 1 loose; h, k: random. along: down an arm, the hem or a strand. On a strand, h is shared by the whole
@@ -582,6 +597,8 @@ typedef struct {
     bool button;   // the dig button is down
     bool in_reach; // the crosshair is on a block within REACH
     bool refused;  // the drill in hand can't dig what the crosshair is on: too hard, or agate with a full pack
+    fight_result fight; // what the drill did to a specter in this frame
+    vec3s fought;       // that specter's body centre, unless FIGHT_NONE
 } dig_report;
 extern dig_report edit_dig_report(void); // as of the last edit_update; meaningless while a menu is open
 extern bool edit_aims_at_machine(void); // a machine block is under the crosshair, within reach
