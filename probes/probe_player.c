@@ -4,13 +4,16 @@
 #define FLOOR_Y 20 // the floor's blocks; its top is at FLOOR_Y + 0.5
 
 // What player_noise heard during the last drive, frame by frame as app.c will ask.
-static struct { int jumps, lands; float jump_noise, land_noise, fell; } heard;
+static struct { int jumps, lands; float jump_noise, land_noise, fell, loudest; } heard;
 
 static void drive_frames(player_input in, int frames) {
     heard = (typeof(heard)){ 0 };
     for (int i = 0; i < frames; ++i) {
+        const vec3s from = player.position;
         player_drive(in, FRAME);
-        float noise = player_noise(&player, 0, 0, FRAME, false);
+        float walked = hypotf(player.position.x - from.x, player.position.z - from.z);
+        float noise = player_noise(&player, walked, 0, FRAME, false);
+        heard.loudest = fmaxf(heard.loudest, noise);
         if (player.jumped) { ++heard.jumps; heard.jump_noise = noise; }
         if (player.landed) { ++heard.lands; heard.land_noise = noise; heard.fell = player.fell; }
     }
@@ -51,20 +54,45 @@ static void test_walking(void) {
     CHECK_NEAR(player_noise(&player, 4.5f / 60, 0, FRAME, true), 0, 0);
 }
 
+// Whether a specter 2 blocks off, with nothing between, hears a noise of this strength.
+static specter_mood listener(float noise) {
+    specters_clear();
+    specter_add((vec3s){ player.position.x + 2, FLOOR_Y + 0.55f, player.position.z }, SPECTER_CALM);
+    specters_update(&(specter_frame){ .dt = FRAME, .feet = player.position, .noise = noise });
+    return specters.items[0].mood;
+}
+
 static void test_jumping(void) {
+    for (int crouch = 0; crouch < 2; ++crouch)
+        for (int forward = 0; forward < 2; ++forward) {
+            reset();
+            light_init();
+            light_rebuild_all();
+            reach_fill((int[3]){ 0, 0, 0 });
+            player_input in = { .crouch = crouch };
+            drive_frames(in, 30);
+            in.forward = (float)forward;
+            in.jump = true;
+            drive_frames(in, 1);
+            CHECK_INT(heard.jumps, 1);
+            CHECK_NEAR(heard.jump_noise, crouch ? 0 : 14, 0);
+            CHECK_INT(listener(heard.jump_noise), crouch ? SPECTER_CALM : SPECTER_HUNTING);
+            in.jump = false;
+            drive_frames(in, 60);
+            CHECK_INT(heard.lands, 1);
+            CHECK_NEAR(heard.fell, 1.45f, 0.05f);
+            CHECK_NEAR(heard.land_noise, crouch ? 0 : 14, 0); // back where it started, under 3 blocks
+            if (crouch) CHECK_NEAR(heard.loudest, 0, 0);
+        }
+    // Shift let go or pressed in mid-air: the jump goes by the take-off, the landing by the landing.
     for (int crouch = 0; crouch < 2; ++crouch) {
         reset();
-        player_input in = { .crouch = crouch };
-        drive_frames(in, 30);
-        in.jump = true;
-        drive_frames(in, 1);
-        CHECK_INT(heard.jumps, 1);
-        CHECK_NEAR(heard.jump_noise, 14, 0);
-        in.jump = false;
-        drive_frames(in, 60);
+        drive_frames((player_input){ .crouch = crouch }, 30);
+        drive_frames((player_input){ .crouch = crouch, .jump = true }, 1);
+        CHECK_NEAR(heard.jump_noise, crouch ? 0 : 14, 0);
+        drive_frames((player_input){ .crouch = !crouch }, 60);
         CHECK_INT(heard.lands, 1);
-        CHECK_NEAR(heard.fell, 1.45f, 0.05f);
-        CHECK_NEAR(heard.land_noise, crouch ? 0 : 14, 0); // back where it started, under 3 blocks
+        CHECK_NEAR(heard.land_noise, crouch ? 14 : 0, 0);
     }
 }
 
