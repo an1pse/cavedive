@@ -204,6 +204,88 @@ static void check_hooks(void) {
     sound_broke(at, SOFT); CHECK_INT(trace_count(SND_BREAK), 1);
 }
 
+static void check_specter_voices(void) {
+    sound_frame f = { .dt = 1 / 60.0f, .dark = 1, .n_specters = 1, .near = { { { 10, 0, 0 }, 0, 1 } } };
+    sound_events_reset(10); trace_clear();
+    sound_events_update(&f); sound_events_update(&f);
+    CHECK_INT(trace_count(SND_SPECTER_WHISPER), 1);
+    CHECK_INT(trace_count(SND_SPECTER_HUNT), 1);
+    CHECK_NEAR(trace_last_gain(SND_SPECTER_WHISPER), 1, 1e-5);
+    CHECK_NEAR(trace_last_gain(SND_SPECTER_HUNT), 0, 1e-5);
+    f.near[0].anger = 1; sound_events_update(&f);
+    CHECK_NEAR(trace_last_gain(SND_SPECTER_WHISPER), 0, 1e-5);
+    CHECK_NEAR(trace_last_gain(SND_SPECTER_HUNT), 1, 1e-5);
+    f.near[0].anger = 0.5f; sound_events_update(&f);
+    float w = trace_last_gain(SND_SPECTER_WHISPER), h = trace_last_gain(SND_SPECTER_HUNT);
+    CHECK_NEAR(w * w + h * h, 1, 1e-5);
+
+    // five near: the nearest three, however the list is ordered
+    specters_clear();
+    const float x[5] = { 12, 4, 20, 8, 16 };
+    for (int i = 0; i < 5; ++i) specter_add((vec3s){ x[i], -SPECTER_HEIGHT / 2, 0 }, SPECTER_CALM);
+    sound_events_reset(11); trace_clear();
+    f = (sound_frame){ .dt = 1 / 60.0f, .dark = 1 };
+    sound_hear_specters(&f);
+    CHECK_INT(f.n_specters, 3);
+    CHECK_NEAR(f.near[0].at.x, 4, 1e-5); CHECK_NEAR(f.near[1].at.x, 8, 1e-5); CHECK_NEAR(f.near[2].at.x, 12, 1e-5);
+    sound_events_update(&f);
+    CHECK_INT(trace_count(SND_SPECTER_WHISPER), 3);
+    typeof(f.near[0]) first = f.near[0];
+    f.near[0] = f.near[1]; f.near[1] = first;
+    trace_clear(); sound_events_update(&f);
+    CHECK_INT(trace_count(SND_SPECTER_WHISPER) + trace_count(SND_SPECTER_HUNT), 0);
+    // one leaves the three for another: its loops stop and the newcomer's start
+    specters.items[1].position.x = 100;
+    sound_hear_specters(&f);
+    trace_clear(); sound_events_update(&f);
+    CHECK_INT(trace_count(SND_SPECTER_WHISPER), 1);
+    CHECK_INT(trace_count(SND_SPECTER_HUNT), 1);
+    f.n_specters = 0; trace_clear(); sound_events_update(&f);
+    CHECK_NEAR(trace_last_gain(SND_SPECTER_WHISPER), -1, 1e-5); // stopped: nothing set on them
+
+    // after losing, silent for as long as everything else
+    f.n_specters = 1; sound_events_update(&f);
+    sound_lost(); trace_clear();
+    for (int i = 0; i < 100; ++i) sound_events_update(&f); // under LOST_HOLD
+    for (int i = 0; i < log_count; ++i)
+        if (log_[i].id == SND_SPECTER_WHISPER || log_[i].id == SND_SPECTER_HUNT) CHECK_NEAR(log_[i].gain, 0, 1e-6);
+    for (int i = 0; i < 60; ++i) sound_events_update(&f);
+    CHECK(trace_last_gain(SND_SPECTER_WHISPER) > 0.5f);
+
+    // deaths: once each, only the nearest three of many, and none out of earshot
+    sound_events_reset(12); trace_clear();
+    for (size_t i = 0; i < specters.count; ++i) specter_kill(i, BY_LIGHT);
+    sound_hear_specters(&f);
+    sound_hear_specters(&f);
+    CHECK_INT(f.n_specters, 0);
+    CHECK_INT(trace_count(SND_SPECTER_DIE), 3);
+    for (int i = 0; i < log_count; ++i) CHECK(log_[i].placed && log_[i].at.x < 17);
+    specters_clear();
+    specter_add((vec3s){ 30, 0, 0 }, SPECTER_CALM);
+    specter_kill(0, BY_LIGHT);
+    trace_clear(); sound_hear_specters(&f);
+    CHECK_INT(trace_count(SND_SPECTER_DIE), 0);
+}
+
+static void check_fight_sounds(void) {
+    sound_frame f = { .dt = 1 / 60.0f, .dark = 1, .drill_in_hand = true, .dig_held = true, .fight = FIGHT_DRILLING };
+    sound_events_reset(13); trace_clear();
+    for (int i = 0; i < 90; ++i) sound_events_update(&f);
+    CHECK_INT(trace_count(SND_DRILL_MOTOR), 1);
+    sound_overheated(); f.fight = FIGHT_OVERHEATED; sound_events_update(&f);
+    CHECK_INT(trace_count(SND_OVERHEAT), 1);
+    CHECK(trace_last_gain(SND_DRILL_MOTOR) < 1); // fading out already
+    f.fight = FIGHT_NONE; f.in_reach = true; f.refused = true;
+    for (int i = 0; i < 30; ++i) sound_events_update(&f);
+    CHECK_INT(trace_count(SND_REFUSED), 0);
+    trace_clear(); sound_events_update(&f);
+    CHECK_NEAR(trace_last_gain(SND_DRILL_MOTOR), -1, 1e-5);
+    sound_blade(false); sound_blade(true); sound_specter_hit();
+    CHECK_INT(trace_count(SND_BLADE_SWING), 1);
+    CHECK_INT(trace_count(SND_BLADE_KILL), 1);
+    CHECK_INT(trace_count(SND_SPECTER_HIT), 1);
+}
+
 int main(void) {
     sound_events_trace = tracer;
     check_walking_and_drill();
@@ -213,5 +295,7 @@ int main(void) {
     check_refused_is_only_a_clunk();
     check_distant_and_flames();
     check_hooks();
+    check_specter_voices();
+    check_fight_sounds();
     PROBE_END();
 }

@@ -67,6 +67,7 @@ static void sound_step(float walked, float dt) {
         .tool_tier = game.tool_tier, .dark = game.dark, .listener = camera.position,
     };
     f.has_lamp_near = lamp_near(camera.position, &f.nearest_lamp);
+    sound_hear_specters(&f);
     sound_events_update(&f);
 }
 

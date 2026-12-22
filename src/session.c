@@ -83,6 +83,7 @@ extern void survival_update(float dt) {
 }
 
 extern void session_hurt(void) {
+    sound_specter_hit();
     survival_hit(&game);
     hurt = HURT_TIME;
 }

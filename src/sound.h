@@ -49,6 +49,7 @@ typedef enum {
     SND_DRILL_SPINUP, SND_DRILL_MOTOR, SND_GRIND_SOFT, SND_GRIND_STONE, SND_GRIND_HARD, SND_BREAK, SND_REFUSED,
     SND_PICKUP_AGATE, SND_PICKUP_ITEM, SND_PLACE_LAMP, SND_PLACE_LADDER, SND_PLACE_BEACON,
     SND_MACHINE_HUM, SND_CRT_WHINE, SND_KEY_CLICK, SND_SELL, SND_BUY, SND_FLAME, SND_BREATH, SND_LOSE,
+    SND_SPECTER_WHISPER, SND_SPECTER_HUNT, SND_SPECTER_HIT, SND_SPECTER_DIE, SND_OVERHEAT, SND_BLADE_SWING, SND_BLADE_KILL,
     SND_COUNT
 } sound_id;
 
@@ -71,6 +72,8 @@ extern void audio_stop(void);
 
 typedef enum { MENU_SOUND_KEY, MENU_SOUND_SELL, MENU_SOUND_BUY } menu_sound;
 
+#define SPECTER_VOICES 3 // specters that have a voice at once
+
 typedef struct {
     float dt;
     bool on_ground, on_ladder, in_menu;
@@ -90,6 +93,8 @@ typedef struct {
     vec3s listener;
     bool has_lamp_near;
     vec3s nearest_lamp;    // within 6 blocks
+    int n_specters;        // the living ones with a voice, nearest first
+    struct { vec3s at; float anger; uint32_t seed; } near[SPECTER_VOICES];
 } sound_frame;
 
 extern void sound_events_reset(uint32_t seed); // a new session: silences everything, restarts the loops and the distant sounds
@@ -101,6 +106,13 @@ extern void sound_broke(const int at[3], block_type what); // `what` is the bloc
 extern void sound_placed(const int at[3], block_type what, int beacon_colour);
 extern void sound_menu(menu_sound kind);
 extern void sound_lost(void); // the thud, then about a second with all else silent
+extern void sound_specter_hit(void);
+extern void sound_specter_died(vec3s at);
+extern void sound_overheated(void);
+extern void sound_blade(bool killed); // one swing
+// Once a frame, before sound_events_update: from `specters` and f->listener, fills in the near ones, and plays the deaths since
+// the last call, only the nearest SPECTER_VOICES of them.
+extern void sound_hear_specters(sound_frame *f);
 
 // For probes: told of every sound the rules start (started) and every volume they set on a loop. gain is the rule's own, before
 // the volumes table.

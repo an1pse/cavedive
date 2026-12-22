@@ -452,6 +452,7 @@ typedef struct {
     int home[3];         // its cache's cell, when not wild
     uint32_t seed;       // its own look, and no other's
     bool held;           // a capture's: stays just as it was put
+    bool death_heard;    // sound_events.c's: its death has been played, or passed over
     // private to specter.c after this
     int to[3], from[3];  // the cell it is making for, and the one it drifted out of
     int goal[3];         // where it last heard something, or was called to

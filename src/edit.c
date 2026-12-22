@@ -63,6 +63,7 @@ extern void edit_update(float dt) {
     vec3s fought = report.fought; // kept through a slip, when nothing is aimed at
     if (aimed >= 0) fought = glms_vec3_add(specters.items[aimed].position, (vec3s){ 0, SPECTER_HEIGHT / 2, 0 });
     const fight_result fight = drill_fight(&game, aimed, held, dt);
+    if (fight == FIGHT_OVERHEATED) sound_overheated();
     const bool digs = held && !hot && !fight;
 
     voxel_hit hit = aim();
@@ -104,7 +105,9 @@ extern void on_mouse_button(Uint8 button) {
     if (button == SDL_BUTTON_RIGHT && game.has_blade) {
         const int aimed = specter_aimed(camera.position, camera.front, COMBAT_REACH);
         if (aimed >= 0 || game.held == HELD_TOOL) {
-            blade_strike(&game, aimed);
+            const bool swings = combat.swing <= 0; // none starts while one is under way
+            const int paid = blade_strike(&game, aimed);
+            if (swings) sound_blade(paid >= 0);
             return;
         }
     }
