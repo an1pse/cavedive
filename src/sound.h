@@ -93,6 +93,8 @@ typedef struct {
 
 extern void sound_events_reset(uint32_t seed); // a new session: silences everything, restarts the loops and the distant sounds
 extern void sound_events_update(const sound_frame *f);
+// Whether the drill's motor runs, outside a menu: it is heard by the player and by specters.
+extern bool drill_running(bool drill_in_hand, bool dig_held, bool in_reach, bool refused);
 // One-shots, called where the thing happens.
 extern void sound_broke(const int at[3], block_type what); // `what` is the block that was there
 extern void sound_placed(const int at[3], block_type what, int beacon_colour);

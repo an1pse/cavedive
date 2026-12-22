@@ -4,7 +4,12 @@
 #include <SDL3/SDL_filesystem.h>
 #include "app.h"
 
+#define HURT_TIME 3.0f   // seconds after a hit in which the dark meter doesn't refill
+#define FLINCH_DARK 0.25f // what a hit adds to the darkness effect, fading over FLINCH_TIME
+#define FLINCH_TIME 0.3f
+
 static char *save_path; // NULL in a run that doesn't save
+static float hurt;      // seconds left of HURT_TIME
 
 // Captures and placed cameras never read or write a save, so they don't even look for the folder.
 static void find_save_path(void) {
@@ -61,6 +66,8 @@ static void lose(void) {
     ivec3s fell = block_containing(player.position);
     int cache[3], units = game_apply_loss(&game);
     edit_cancel_dig();
+    specters_calm();
+    hurt = 0;
     respawn(); // before the drop, so that a cache can't take the place of the missing floor
     if (cache_drop(fell.x, fell.y, fell.z, units, cache)) chunk_rebuild_around(cache[0], cache[2]);
     else game.carried = units; // no room for a cache: the player keeps the mineral
@@ -70,8 +77,25 @@ static void lose(void) {
 // the player's own the meter drains.
 extern void survival_update(float dt) {
     ivec3s eye = block_containing(camera.position);
-    survival_step(&game, territory_claimed(eye.x, eye.y, eye.z), dt);
+    survival_step(&game, territory_claimed(eye.x, eye.y, eye.z), hurt > 0, dt);
+    hurt = fmaxf(hurt - dt, 0.0f);
     if (survival_lost(&game)) lose();
+}
+
+extern void session_hurt(void) {
+    survival_hit(&game);
+    hurt = HURT_TIME;
+}
+
+extern float session_flinch(void) {
+    return FLINCH_DARK * fmaxf(hurt - (HURT_TIME - FLINCH_TIME), 0.0f) / FLINCH_TIME;
+}
+
+// What every session starts with, once its world is in place.
+static void begin(void) {
+    hurt = 0;
+    specters_reset((uint32_t)SDL_GetTicksNS(), player.position);
+    sound_events_reset((uint32_t)SDL_GetTicksNS());
 }
 
 static void new_game(void) {
@@ -104,7 +128,7 @@ static bool load_game(void) {
 extern void session_start(void) {
     find_save_path();
     if (!load_game()) new_game();
-    sound_events_reset((uint32_t)SDL_GetTicksNS());
+    begin();
 }
 
 extern void session_restart(void) {
@@ -112,7 +136,7 @@ extern void session_restart(void) {
     if (save_path && !SDL_RemovePath(save_path)) // no save to delete is fine
         SDL_Log("Couldn't delete the old save: %s", SDL_GetError());
     new_game();
-    sound_events_reset((uint32_t)SDL_GetTicksNS());
+    begin();
 }
 
 // Sends the whole world to the GPU, after it was replaced.

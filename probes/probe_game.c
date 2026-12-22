@@ -1,7 +1,7 @@
 #include "probe.h"
 
 static void survive(game_state *g, bool claimed, int steps) {
-    for (int i = 0; i < steps; ++i) survival_step(g, claimed, 0.1f);
+    for (int i = 0; i < steps; ++i) survival_step(g, claimed, false, 0.1f);
 }
 
 static void test_start_and_holding(void) {
@@ -104,12 +104,12 @@ static void test_survival(void) {
 
     // A long hitch counts as 0.1 s; zero and negative dt change nothing.
     game_new(&g); g.has_lantern = true; g.fuel = 300; game_select(&g, HELD_TOOL);
-    survival_step(&g, false, 5.0f); CHECK_NEAR(g.fuel, 299.9f, 1e-3);
-    g.fuel = 0; g.dark = 0.01f; survival_step(&g, false, 2.0f); CHECK(!survival_lost(&g));
+    survival_step(&g, false, false, 5.0f); CHECK_NEAR(g.fuel, 299.9f, 1e-3);
+    g.fuel = 0; g.dark = 0.01f; survival_step(&g, false, false, 2.0f); CHECK(!survival_lost(&g));
     g.fuel = 50; g.dark = 0.5f;
-    survival_step(&g, false, 0); survival_step(&g, false, -1); survival_step(&g, true, -1);
+    survival_step(&g, false, false, 0); survival_step(&g, false, false, -1); survival_step(&g, true, false, -1);
     CHECK_NEAR(g.fuel, 50, 1e-6); CHECK_NEAR(g.dark, 0.5f, 1e-6);
-    g.fuel = 0; survival_step(&g, false, -1); survival_step(&g, true, 0); CHECK_NEAR(g.dark, 0.5f, 1e-6);
+    g.fuel = 0; survival_step(&g, false, false, -1); survival_step(&g, true, false, 0); CHECK_NEAR(g.dark, 0.5f, 1e-6);
 }
 
 static void test_lifeline(void) {

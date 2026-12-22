@@ -12,6 +12,8 @@ extern void session_start(void);   // finds the save's path, then loads the save
 extern void session_restart(void); // deletes the save and starts a new game; upload_world must follow
 extern void save_game(void);
 extern void survival_update(float dt); // fuel and the dark meter, and losing
+extern void session_hurt(void);        // a specter's hit
+extern float session_flinch(void);     // what a hit a moment ago adds to the darkness effect
 extern void upload_world(void);        // sends the whole world to the GPU, after it was replaced
 
 extern void open_menu(menu_kind kind);

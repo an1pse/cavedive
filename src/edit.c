@@ -58,13 +58,15 @@ extern void edit_update(float dt) {
     if (game.held == HELD_LADDER) crosshair = plan_ladder().form == LADDER_NONE ? CROSSHAIR_BLOCKED : CROSSHAIR_IDLE;
     else if (game.held == HELD_BEACON) crosshair = beacon_can_place(&game, &hit) ? CROSSHAIR_IDLE : CROSSHAIR_BLOCKED;
     else crosshair = dig_crosshair(&game, &hit, held);
+    const bool guarded = held && hit.hit && specters_guard(hit.block[0], hit.block[1], hit.block[2]);
+    if (guarded) crosshair = CROSSHAIR_BLOCKED; // a ladder or beacon in hand included
 
     // Digging one cell of a ladder removes all of it, and its record.
     const ladder_record *found = hit.hit ? ladder_at(hit.block[0], hit.block[1], hit.block[2]) : NULL;
     const ladder_record ladder = found ? *found : (ladder_record){0};
     const block_type before = hit.hit ? world_get_block(hit.block[0], hit.block[1], hit.block[2]) : AIR;
     report = (dig_report){ .result = dig_step(&digging, &game, &hit, held, dt), .tier = block_rock_tier(before), .button = held, .in_reach = hit.hit,
-                           .refused = game.held == HELD_TOOL && crosshair == CROSSHAIR_BLOCKED,
+                           .refused = guarded || (game.held == HELD_TOOL && crosshair == CROSSHAIR_BLOCKED),
                            .target = { hit.block[0], hit.block[1], hit.block[2] } };
     if (report.result != DIG_BROKE) return;
     sound_broke(hit.block, before);

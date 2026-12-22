@@ -443,7 +443,7 @@ static void test_play_stays_valid(void) {
         case 12: case 13:
             for (int s = n % 400; s > 0 && !survival_lost(&g); --s) {
                 bool lit = g.fuel > 0;
-                survival_step(&g, n % 5 == 0, 0.1f);
+                survival_step(&g, n % 5 == 0, false, 0.1f);
                 out_of_fuel += lit && g.fuel <= 0;
                 CHECK(game_valid(&g));
             }

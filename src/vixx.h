@@ -417,8 +417,51 @@ extern int flood_dist(const flood *f, int x, int y, int z); // steps to the goal
 extern bool flood_next(const flood *f, const int at[3], int out[3]); // a neighbour one step nearer; false at the goal or off the flood
 // Which bodies are joined to `from`, over the whole world. Also empties the flood pool: generating and loading write blocks
 // without logging edits, so call it after either. Digging only joins more cells.
+// It takes some 56 ms, so only specters_reset calls it, and flood pointers from before it are no longer valid.
 extern void reach_fill(const int from[3]);
 extern bool reach_has(int x, int y, int z); // as of the last reach_fill
+extern bool reach_pick(uint32_t r, int out[3]); // the r'th of the reached cells, counting around; false if there are none
+
+// Specters (specter.c): blind, hunting by sound. A specter's cell is the lower of the two its body is in.
+typedef enum { SPECTER_CALM, SPECTER_HUNTING, SPECTER_SEARCHING, SPECTER_CALLED, SPECTER_DYING } specter_mood;
+typedef enum { BY_DRILL, BY_BLADE, BY_LIGHT, BY_ROOM } specter_end;
+#define SPECTER_HALF_WIDTH 0.3f
+#define SPECTER_HEIGHT 1.9f
+typedef struct {
+    vec3s position;      // centre of the body's foot, like the player's
+    float yaw;           // degrees, as the camera's
+    specter_mood mood;
+    float anger;         // eased over 0.33 s toward 0 when calm and 1 when hunting, called or searching: only for its look and sound
+    float burn;          // seconds of light taken, 0..4
+    float lunge;         // 0 at rest .. 1 at the moment of the hit
+    float dying;         // seconds since it died
+    bool wild;           // counts toward game.specters_left
+    int home[3];         // its cache's cell, when not wild
+    uint32_t seed;       // its own look, and no other's
+    bool held;           // a capture's: stays just as it was put
+    // private to specter.c after this
+    int to[3], from[3];  // the cell it is making for, and the one it drifted out of
+    int goal[3];         // where it last heard something, or was called to
+    int stop[3];         // with no way through to the goal, the nearest point it can reach, as of stop_edits
+    size_t stop_edits;
+    bool stopped;
+    int post[3];         // where it gathered; it stays near while `posted`
+    bool posted, lunging;
+    float silent, waited, pause, retry, rest, swing;
+} specter;
+typedef struct { specter *items; size_t count, capacity; } specter_list;
+extern specter_list specters;
+typedef struct { float dt; vec3s feet; float noise; } specter_frame; // the player's feet, and player_noise
+
+// Places game.specters_left wild ones afresh, none near `player`. Calls reach_fill, so the light must be in place.
+extern void specters_reset(uint32_t seed, vec3s player);
+extern void specters_clear(void); // none, and none come: captures
+extern specter *specter_add(vec3s at, specter_mood mood); // a wild one, for probes and captures; valid until another is made
+extern int specters_update(const specter_frame *f);       // hits landed on the player in this step: 0 or 1
+// Counts, returns and calls; the entry goes on dying for a while. Indices change only in specters_update.
+extern void specter_kill(size_t i, specter_end by);
+extern void specters_calm(void); // after a loss
+extern bool specters_guard(int x, int y, int z); // a living one is within 4 blocks of this block
 
 extern void chunk_mesh(vx_chunk *chunk);
 extern void chunk_mesh_release(vx_chunk *chunk); // empties chunk->mesh and keeps its buffer for the next chunk_mesh
@@ -446,7 +489,9 @@ extern bool game_select(game_state *g, held_item h); // false if there is no lam
 extern void game_toggle_held(game_state *g);
 extern bool game_lifeline(game_state *g); // a free lamp for a player with none and too poor to buy one
 extern float game_tool_speed(const game_state *g);
-extern void survival_step(game_state *g, bool claimed, float dt);
+extern void survival_hit(game_state *g); // a specter's: a quarter of the dark meter
+// `hurt`: hit a moment ago, so claimed ground doesn't refill.
+extern void survival_step(game_state *g, bool claimed, bool hurt, float dt);
 extern bool survival_lost(const game_state *g);
 extern int game_apply_loss(game_state *g); // returns the carried units dropped
 

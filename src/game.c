@@ -22,6 +22,7 @@ static const int CAPACITY[PACK_TIERS] = { 10, 20, 35, 60 };
 #define FUEL_DRAIN 1.0f // per second, unclaimed, while the lantern burns
 #define DARK_DRAIN (1.0f / 30.0f) // per second, unclaimed with no light of your own
 #define DARK_REFILL 0.25f // per second, claimed
+#define HIT_DARK 0.25f // of the dark meter, a specter's hit
 #define MAX_STEP 0.1f // longest dt survival_step believes
 #define MAX_GAME_TIME 1e9f // far beyond any play time, and still safe for the flicker's sines
 
@@ -169,10 +170,16 @@ bool game_lifeline(game_state *g) {
     return true;
 }
 
-void survival_step(game_state *g, bool claimed, float dt) {
+void survival_hit(game_state *g) {
+    g->dark -= HIT_DARK;
+    if (g->dark < 0) g->dark = 0;
+}
+
+void survival_step(game_state *g, bool claimed, bool hurt, float dt) {
     if (!(dt > 0)) return;
     if (dt > MAX_STEP) dt = MAX_STEP;
     if (claimed) {
+        if (hurt) return;
         g->dark += DARK_REFILL * dt;
         if (g->dark > 1.0f) g->dark = 1.0f;
     } else if (lantern_lit(g)) {

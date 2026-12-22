@@ -62,6 +62,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - Some blocks exist together with a list entry. Change them only through their functions: `cache_drop` and `cache_take` for `caches`, `ladder_place` and `ladder_take` for `placed_ladders`, `beacon_place` and `beacon_take` for `placed_beacons`. `world_generate` clears none of these lists.
 - A ladder spans up to 8 cells. Copy its record before `dig_step`, which makes the pointer invalid, and re-mesh what `ladder_affected_chunks` returns.
 - "Solid" has three meanings. `block_solid` is for meshing and light. `world_blocks_player` adds bridges. `world_raycast` also hits lamps, caches, ladders and beacons, where they are drawn.
+- Specters (`specter.c`) know of the player only what the frame loop passes in, the noise among it, and only give back hits. `can_dig` asks `specters_guard`. They never change blocks. Captures hold none but that of `CAVEDIVE_SPECTER`.
 - "Claimed" in the rules of play means `territory_claimed` (the whole machine room, or claimed light), never `light_claimed` alone. The room's nine ceiling lights are sources in `wrld`, not blocks.
 - Change `game.held` through `game_select` or `game_toggle_held`, because a lamp, ladder or beacon can be in hand only while one is in stock.
 - Probes and captures rely on the coordinates of the machine room and the spawn point (`gen.c`).

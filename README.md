@@ -39,7 +39,7 @@ In menus, W and S or the arrow keys move, and Enter or Space selects. The game a
 
 ### Digging and selling
 
-A ring around the crosshair fills as you dig. If you let go or look away, the dig starts over. A red crosshair means that you need a better tool, your pack is full, or the block can't be dug.
+A ring around the crosshair fills as you dig. If you let go or look away, the dig starts over. A red crosshair means that you need a better tool, your pack is full, a specter is near, or the block can't be dug.
 
 You start with a drill that digs only soft rock. The machine sells a better drill and a best drill for harder rock. Agate needs the same tool as the rock around it, and its rim shows which rock that is.
 
@@ -52,6 +52,10 @@ Sell your agate at the machine. It also sells bigger packs, a lantern, lamps, la
 - **Darkness.** Away from the machine room and placed lamps, the DARK meter drains when you have neither a lamp in hand nor a burning lantern. It lasts 30 seconds. Only the machine room, or the light of the machine or a placed lamp, refills it.
 
 When the meter is empty, you wake up at the machine, which keeps a quarter of your credits. You keep your stake, gear, lamps, ladders, and beacons, those in stock and those placed. What you carried stays in a cache where you fell. Dig the cache to get it back.
+
+### Specters
+
+Sixty specters drift through the dark tunnels. They are blind and hunt by sound: walking is heard nearby, jumping farther, and the drill farthest. Crouched steps aren't heard, but one right beside you notices you anyway. A hit takes a quarter of the DARK meter, which then doesn't refill for 3 seconds. No block can be dug close to one. Light burns them, and the machine room destroys them, but they come back. More of them gather around a cache that you left behind.
 
 ### Ladders
 

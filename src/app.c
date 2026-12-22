@@ -65,6 +65,15 @@ static void sound_step(float walked, float dt) {
     sound_events_update(&f);
 }
 
+// The specters hear what the player did in this frame, and their hits land.
+static void specter_step(float walked, float dt) {
+    dig_report r = edit_dig_report();
+    bool drilling = drill_running(game.held == HELD_TOOL, r.button, r.in_reach, r.refused);
+    specter_frame f = { .dt = dt, .feet = player.position,
+                        .noise = player_noise(&player, walked, climbed, dt, drilling) };
+    if (specters_update(&f)) session_hurt();
+}
+
 // The player's own light shines from the block the eye is in.
 static void carry_lamp(void) {
     ivec3s eye = block_containing(camera.position);
@@ -106,6 +115,7 @@ extern int app_run(void) {
         edit_update(dt);
         if (menu.open == MENU_NONE) {
             game.game_time += dt;
+            specter_step(walked, dt);
             survival_update(dt);
         }
         carry_lamp(); // after a loss may have moved the player
@@ -113,7 +123,7 @@ extern int app_run(void) {
 
         post_begin();
         draw(&shader_interface, game.game_time);
-        post_end(1.0f - game.dark);
+        post_end(fminf(1.0f - game.dark + session_flinch(), 1.0f));
         window_pixel_size(&px_w, &px_h);
         if (menu.open == MENU_NONE) {
             in_hand_draw(walked, dt, px_w, px_h);

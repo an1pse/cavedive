@@ -19,6 +19,8 @@
 //   CAVEDIVE_BEACON_DEMO=1             with CAVEDIVE_SHOT: three beacons, colours 0 to 2, on the floor of the machine's room
 //   CAVEDIVE_OBJECT_DEMO=1             with CAVEDIVE_SHOT: a lamp, a cache of 3 units and a beacon on the floor of the machine's room
 //   CAVEDIVE_MENU=machine|pause        with CAVEDIVE_SHOT: start with that screen open
+//   CAVEDIVE_SPECTER="x,y,z,yaw,calm|hunting|burning|dying"  with CAVEDIVE_SHOT: one specter with its foot there, held still
+//                                      in that state. A capture holds no other.
 //   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone
 // CAVEDIVE_DARK applies first, then LADDERS and BEACONS, HELD, TOOL and LANTERN change what they name, so they combine.
 // Runs with CAVEDIVE_SHOT or CAVEDIVE_CAMERA never load or write a save.
@@ -117,6 +119,30 @@ static bool stock_parse(const char *name, const char *text, int *out) {
     return true;
 }
 
+// The specter of CAVEDIVE_SPECTER. False if the text makes no sense.
+static bool specter_parse(const char *text) {
+    static const struct { const char *name; specter_mood mood; float anger, burn, dying; } states[] = {
+        { "calm", SPECTER_CALM, 0, 0, 0 }, { "hunting", SPECTER_HUNTING, 1, 0, 0 },
+        { "burning", SPECTER_HUNTING, 1, 2, 0 }, { "dying", SPECTER_DYING, 1, 0, 0.3f },
+    };
+    vec3s at;
+    float yaw;
+    char word[8];
+    int end = 0;
+    if (sscanf(text, "%f,%f,%f,%f,%7[a-z]%n", &at.x, &at.y, &at.z, &yaw, word, &end) != 5 || text[end]) return false;
+    for (size_t i = 0; i < sizeof states / sizeof *states; ++i) {
+        if (strcmp(word, states[i].name) != 0) continue;
+        specter *s = specter_add(at, states[i].mood);
+        s->yaw = yaw;
+        s->anger = states[i].anger;
+        s->burn = states[i].burn;
+        s->dying = states[i].dying;
+        s->held = true;
+        return true;
+    }
+    return false;
+}
+
 // Sets up the state that a capture asks for. A value that makes no sense is reported, and returns false.
 static bool capture_aids_apply(void) {
     const char *dark = getenv("CAVEDIVE_DARK"), *held = getenv("CAVEDIVE_HELD"), *tool = getenv("CAVEDIVE_TOOL");
@@ -201,6 +227,11 @@ static bool capture_aids_apply(void) {
             return false;
         }
     }
+    const char *specter_at = getenv("CAVEDIVE_SPECTER");
+    if (specter_at && !specter_parse(specter_at)) {
+        fprintf(stderr, "CAVEDIVE_SPECTER must be \"x,y,z,yaw,calm|hunting|burning|dying\"\n");
+        return false;
+    }
     if (screen) {
         if (strcmp(screen, "machine") == 0) open_menu(MENU_MACHINE);
         else if (strcmp(screen, "pause") == 0) open_menu(MENU_PAUSE);
@@ -225,7 +256,10 @@ static bool camera_override_apply(void) {
 }
 
 extern bool capture_setup(void) {
-    if (capture_active() && !capture_aids_apply()) return false;
+    if (capture_active()) {
+        specters_clear(); // only the one a capture asks for
+        if (!capture_aids_apply()) return false;
+    }
     return camera_override_apply();
 }
 

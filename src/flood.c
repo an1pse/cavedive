@@ -125,16 +125,23 @@ extern void reach_fill(const int from[3]) {
     for (int i = 0; i < FLOOD_POOL; ++i) pool[i].used = 0;
     if (!reached) reached = arena_alloc(&permanent, CELLS, 1);
     memset(reached, 0, CELLS);
+    open_cells.count = 0;
     int start[3];
     if (!nearest_fit(from, start)) return;
     reach(start[0], start[1], start[2]);
-    while (open_cells.count) { // depth first: only what is joined matters
+    for (size_t head = 0; head < open_cells.count; ++head) { // every reached cell stays listed, for reach_pick
         int c[3];
-        cell_from_index(open_cells.items[--open_cells.count], c);
+        cell_from_index(open_cells.items[head], c);
         for (int s = 0; s < 6; ++s) reach(c[0] + steps[s][0], c[1] + steps[s][1], c[2] + steps[s][2]);
     }
 }
 
 extern bool reach_has(int x, int y, int z) {
     return reached && body_fits(x, y, z) && reached[LIGHT_INDEX(x, y, z)];
+}
+
+extern bool reach_pick(uint32_t r, int out[3]) {
+    if (!open_cells.count) return false;
+    cell_from_index(open_cells.items[r % open_cells.count], out);
+    return true;
 }
