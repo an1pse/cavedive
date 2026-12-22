@@ -34,6 +34,7 @@ void mixer_set_gain(mix_voice_id v, float gain);
 // When a one-shot reaches its end, goes straight on with `then` from its frame `start`, at `gain`, with no fade between: for a sound
 // whose file ends where the next one's begins. The voice keeps its id, so stopping and gain changes carry on through it.
 void mixer_chain(mix_voice_id v, const mix_sound *then, int start, float gain);
+void mixer_offset(mix_voice_id v, float part); // a loop not yet mixed starts this far into its file, 0 .. 1
 void mixer_stop(mix_voice_id v); // fades out, then frees
 bool mixer_playing(mix_voice_id v);
 // Adds the next `frames` of every voice into out (interleaved stereo, overwritten). `master` multiplies everything.

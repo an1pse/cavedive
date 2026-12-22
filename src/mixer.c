@@ -105,6 +105,11 @@ void mixer_chain(mix_voice_id id, const mix_sound *then, int start, float gain) 
     }
 }
 
+void mixer_offset(mix_voice_id id, float part) {
+    voice *v = find(id);
+    if (v) v->pos = (int)(part * v->sound->frames) % v->sound->frames;
+}
+
 void mixer_stop(mix_voice_id id) {
     voice *v = find(id);
     if (v) v->stopping = true;

@@ -45,6 +45,7 @@ sound_trace_fn sound_events_trace;
 typedef struct {
     mix_voice_id id;
     bool on; // wanted: kept on while the sound exists, restarted if the mixer gave it up
+    float from; // where in its file it starts, 0 .. 1
 } loop;
 
 static struct {
@@ -101,6 +102,7 @@ static void loop_run(loop *l, sound_id id, int variant, float gain, bool placed,
     bool given_up = l->on && sound_get(id, variant) && !mixer_playing(l->id); // stolen by a louder sound
     if (!l->on || given_up) {
         l->id = start(id, variant, gain, placed, at);
+        mixer_offset(l->id, l->from);
         l->on = true;
         return;
     }
@@ -147,7 +149,7 @@ extern bool drill_running(bool drill_in_hand, bool dig_held, bool in_reach, bool
 }
 
 static void drill(const sound_frame *f, float q) {
-    bool overheated = f->fight == FIGHT_OVERHEATED; // the motor stops at once, and the hiss says why, so no clunk follows it
+    bool overheated = f->fight == FIGHT_OVERHEATED; // the motor lets go and fades over MOTOR_RELEASE, the hiss says why, so no clunk follows it
     if (overheated) S.refused_latch = true;
     bool on = drill_running(f->drill_in_hand, f->dig_held, f->in_reach, f->refused, f->fight) && !f->in_menu && !overheated;
     int tier = f->tool_tier < 0 ? 0 : f->tool_tier > 2 ? 2 : f->tool_tier;
@@ -231,6 +233,8 @@ static void specter_voices(const sound_frame *f, float q) {
         int k = voice_of(f->near[i].seed);
         if (k < 0) k = voice_of(0); // there is one: at most SPECTER_VOICES are near, and the others have theirs
         S.voices[k].seed = f->near[i].seed;
+        // Each from a place of its own in the file: from the same one, voices add up into one louder voice that clips.
+        S.voices[k].whisper.from = S.voices[k].hunt.from = fmodf(f->near[i].seed * 0.618034f, 1.0f);
         float turn = f->near[i].anger * PI / 2;
         loop_run(&S.voices[k].whisper, SND_SPECTER_WHISPER, 0, cosf(turn) * q, true, f->near[i].at);
         loop_run(&S.voices[k].hunt, SND_SPECTER_HUNT, 0, sinf(turn) * q, true, f->near[i].at);

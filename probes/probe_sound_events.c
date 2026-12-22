@@ -267,6 +267,26 @@ static void check_specter_voices(void) {
     CHECK_INT(trace_count(SND_SPECTER_DIE), 0);
 }
 
+extern const mix_sound *stub_whisper;
+
+// Three that are first heard on the same frame must not read their file in step: a loop of one click sounds three times a turn.
+static void check_voices_start_apart(void) {
+    static float click[4410] = { [0] = 1 }, out[2 * 4410];
+    static const mix_sound loop = { click, 4410, true };
+    stub_whisper = &loop;
+    sound_frame f = { .dt = 1 / 60.0f, .dark = 1, .n_specters = 3,
+                      .near = { { { 1, 0, 0 }, 0, 1 }, { { 1, 0, 0 }, 0, 2 }, { { 1, 0, 0 }, 0, 3 } } };
+    sound_events_reset(14);
+    sound_events_update(&f);
+    mix_listener L = { { 0, 0, 0 }, { 1, 0, 0 } };
+    mixer_mix(&L, 1, out, 4410); // past the fade-in
+    mixer_mix(&L, 1, out, 4410);
+    int clicks = 0;
+    for (int i = 0; i < 4410; ++i) clicks += fabsf(out[2 * i]) + fabsf(out[2 * i + 1]) > 1e-3f;
+    CHECK_INT(clicks, 3);
+    stub_whisper = NULL;
+}
+
 static void check_fight_sounds(void) {
     sound_frame f = { .dt = 1 / 60.0f, .dark = 1, .drill_in_hand = true, .dig_held = true, .fight = FIGHT_DRILLING };
     sound_events_reset(13); trace_clear();
@@ -296,6 +316,7 @@ int main(void) {
     check_distant_and_flames();
     check_hooks();
     check_specter_voices();
+    check_voices_start_apart();
     check_fight_sounds();
     PROBE_END();
 }
