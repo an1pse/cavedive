@@ -349,6 +349,11 @@ typedef struct {
     size_t capacity;
 } beacon_list;
 
+// Distance and the way through open cells, for bodies 1 wide and 2 high (flood.c). A cell (x, y, z) is the body's lower one.
+#define FLOOD_RADIUS 24
+#define FLOOD_NONE 255
+typedef struct flood flood; // distances from one cell, up to FLOOD_RADIUS steps to the 6 neighbours
+
 #define MENU_COLS 48      // a line's characters, terminator included
 #define MENU_MAX_LINES 20 // at least as many as any screen has
 
@@ -402,6 +407,18 @@ extern bool territory_claimed(int x, int y, int z); // safe ground: the whole ma
 extern bool light_take_dirty(int lo[3], int hi[3]); // inclusive box of changes since the last call
 extern float light_flicker(float game_time); // what warm light's brightness is multiplied by, around 1
 extern vec3s light_tint_at(int x, int y, int z, float flicker); // what the voxel shader multiplies a texel by; can exceed 1
+
+extern bool body_fits(int x, int y, int z); // neither this cell nor the one above stops the player (world_blocks_player)
+// A goal where a body doesn't fit moves to the nearest cell within 2 where it does, below first; with none, every distance is
+// FLOOD_NONE. From a pool of 8: valid until 8 other goals have been asked for. Asking again refills it after a player's edit.
+extern const flood *flood_to(const int goal[3]);
+extern bool flood_ready(const int goal[3]); // flood_to would answer from the pool, without filling
+extern int flood_dist(const flood *f, int x, int y, int z); // steps to the goal; FLOOD_NONE if further or cut off
+extern bool flood_next(const flood *f, const int at[3], int out[3]); // a neighbour one step nearer; false at the goal or off the flood
+// Which bodies are joined to `from`, over the whole world. Also empties the flood pool: generating and loading write blocks
+// without logging edits, so call it after either. Digging only joins more cells.
+extern void reach_fill(const int from[3]);
+extern bool reach_has(int x, int y, int z); // as of the last reach_fill
 
 extern void chunk_mesh(vx_chunk *chunk);
 extern void chunk_mesh_release(vx_chunk *chunk); // empties chunk->mesh and keeps its buffer for the next chunk_mesh

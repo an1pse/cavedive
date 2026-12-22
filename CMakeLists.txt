@@ -25,6 +25,7 @@ set(CAVEDIVE_CORE
     src/dig.c
     src/ladder.c
     src/beacon.c
+    src/flood.c
     src/model.c
     src/compass.c
     src/menu.c
@@ -97,6 +98,7 @@ cavedive_probe(game)
 cavedive_probe(dig)
 cavedive_probe(ladder)
 cavedive_probe(beacon)
+cavedive_probe(flood)
 cavedive_probe(player)
 cavedive_probe(compass)
 cavedive_probe(menu)
