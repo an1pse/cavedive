@@ -64,6 +64,36 @@ int model_emit_bit(vx_mesh *mesh, model_id m, bool bit) {
     return emit_boxes(mesh, m, 0, 0, 0, 0, bit ? 1 : 0);
 }
 
+int sprite_extrude(vx_mesh *mesh, const uint8_t *rgba, int w, int h) {
+    const float px = 1.0f / h;
+    int added = 0;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            if (rgba[(y * w + x) * 4 + 3] < 128) continue;
+            const float lo[3] = { (x - w * 0.5f) * px, (h - 1 - y) * px, -0.5f * px };
+            const float u = (x + 0.5f) / w, v = (y + 0.5f) / h; // every corner samples the pixel's centre
+            for (int face = 0; face < 6; ++face) {
+                const int *n = cube_faces[face].normal, *r = cube_faces[face].right, *up = cube_faces[face].up;
+                const int nx = x + n[0], ny = y - n[1]; // the picture's rows go down
+                if (!n[2] && nx >= 0 && nx < w && ny >= 0 && ny < h && rgba[(ny * w + nx) * 4 + 3] >= 128) continue;
+                da_reserve(mesh, mesh->count + 6 * VERTEX_FLOATS);
+                float *out = mesh->items + mesh->count;
+                for (int k = 0; k < 6; ++k, out += VERTEX_FLOATS) {
+                    const int s = face_corners[k][0], t = face_corners[k][1];
+                    for (int a = 0; a < 3; ++a) {
+                        out[a] = lo[a] + (n[a] + s * r[a] + t * up[a] > 0 ? px : 0);
+                        out[3 + a] = (float)n[a];
+                    }
+                    out[6] = u;
+                    out[7] = v;
+                }
+                mesh->count += 6 * VERTEX_FLOATS;
+                added += 6;
+            }
+        }
+    return added;
+}
+
 vec3s light_sample_point(vec3s p, vec3s n, bool use_box, vec3s box_lo, vec3s box_hi) {
     if (!use_box) return p;
     const float eps = 1e-4f;
@@ -106,19 +136,52 @@ static bool is_drill(model_id m) { return m >= MODEL_DRILL0 && m <= MODEL_DRILL2
 
 float held_aim_dist(model_id m) { return is_drill(m) ? HELD_DRILL_AIM * -MODELS[m].lo[2] : HELD_ITEM_AIM; }
 
-mat4s held_mvp(model_id m, float aspect, float dx, float dy) {
-    vec3s anchor = is_drill(m) ? HELD_DRILL_AT : HELD_ITEM_AT;
+// An anchor of the reference aspect, moved for this one, on whichever side it is.
+static vec3s held_anchor(vec3s anchor, float aspect) {
     const float half_height = -anchor.z * tanf(to_radian(HELD_FOV) / 2); // of the view, at the anchor's depth
     if (aspect < HELD_REF_ASPECT) anchor.x *= aspect / HELD_REF_ASPECT;
-    else anchor.x += (fminf(aspect, HELD_MAX_ASPECT) - HELD_REF_ASPECT) * half_height;
-    // The point on the crosshair's ray (the view's -z axis) at the aim distance from the anchor, and the turn that points -z at it.
-    const float dist = held_aim_dist(m), side2 = anchor.x * anchor.x + anchor.y * anchor.y;
-    const float yaw = asinf(anchor.x / dist), pitch = atan2f(-anchor.y, sqrtf(dist * dist - side2)); // about y, then about x
+    else anchor.x += copysignf((fminf(aspect, HELD_MAX_ASPECT) - HELD_REF_ASPECT) * half_height, anchor.x);
+    return anchor;
+}
+
+static mat4s held_project(mat4s model, float aspect, float dx, float dy) {
     const mat4s projection = glms_perspective(to_radian(HELD_FOV), aspect, HELD_NEAR, HELD_FAR);
-    mat4s model = glms_translate(glms_mat4_identity(), anchor);
-    model = glms_rotate(model, pitch, (vec3s){ 1, 0, 0 });
-    model = glms_rotate(model, yaw, (vec3s){ 0, 1, 0 });
     // Translations act on clip coordinates, where they add t * w: a constant shift on the screen.
     const mat4s move = glms_translate(glms_mat4_identity(), (vec3s){ dx * HELD_OFFSET_NDC / aspect, -dy * HELD_OFFSET_NDC, 0 });
     return glms_mat4_mul(move, glms_mat4_mul(projection, model));
+}
+
+mat4s held_mvp(model_id m, float aspect, float dx, float dy) {
+    const vec3s anchor = held_anchor(is_drill(m) ? HELD_DRILL_AT : HELD_ITEM_AT, aspect);
+    // The point on the crosshair's ray (the view's -z axis) at the aim distance from the anchor, and the turn that points -z at it.
+    const float dist = held_aim_dist(m), side2 = anchor.x * anchor.x + anchor.y * anchor.y;
+    const float yaw = asinf(anchor.x / dist), pitch = atan2f(-anchor.y, sqrtf(dist * dist - side2)); // about y, then about x
+    mat4s model = glms_translate(glms_mat4_identity(), anchor);
+    model = glms_rotate(model, pitch, (vec3s){ 1, 0, 0 });
+    model = glms_rotate(model, yaw, (vec3s){ 0, 1, 0 });
+    return held_project(model, aspect, dx, dy);
+}
+
+// The blade stands upright in the lower left, mirrored from the items, its grip cut off by the screen's bottom edge. It is
+// anchored at its grip's end and turns about that: the hand. A swing carries the tip across towards the crosshair and away.
+#define BLADE_SIZE 0.5f     // blocks: a side of the picture, so some 1.4 times that from grip to tip
+#define BLADE_TURN (-45.0f) // degrees in the screen's plane, anticlockwise: stands the picture's diagonal up
+#define BLADE_YAW (-20.0f)  // shows the thickness of the pixels
+static const vec3s BLADE_AT = { .x = -0.62f, .y = -0.68f, .z = -1.0f };
+// At the middle of a swing, on top of the rest pose.
+#define SWING_ROLL (-60.0f)
+#define SWING_PITCH (-35.0f)
+static const vec3s SWING_MOVE = { .x = 0.2f, .y = 0.12f };
+
+mat4s blade_mvp(float aspect, float dx, float dy, float swing) {
+    const float s = sinf(PI * swing); // out and back
+    const vec3s at = glms_vec3_add(held_anchor(BLADE_AT, aspect), glms_vec3_scale(SWING_MOVE, s));
+    mat4s model = glms_translate(glms_mat4_identity(), at);
+    model = glms_rotate(model, to_radian(SWING_ROLL) * s, (vec3s){ 0, 0, 1 });
+    model = glms_rotate(model, to_radian(SWING_PITCH) * s, (vec3s){ 1, 0, 0 });
+    model = glms_rotate(model, to_radian(BLADE_YAW), (vec3s){ 0, 1, 0 });
+    model = glms_scale(model, (vec3s){ BLADE_SIZE, BLADE_SIZE, BLADE_SIZE });
+    model = glms_rotate(model, to_radian(BLADE_TURN), (vec3s){ 0, 0, 1 });
+    model = glms_translate(model, glms_vec3_scale(BLADE_END, -1));
+    return held_project(model, aspect, dx, dy);
 }

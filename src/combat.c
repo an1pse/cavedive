@@ -5,7 +5,6 @@
 #define DRILL_KILL_TIME 1.5f // on target, at every tier
 #define OFF_TARGET_TIME 0.3f // looking away this long keeps the progress
 #define STREAK_TIME 20.0f    // kills this close together are in a row
-#define SWING_TIME 0.35f
 
 combat_state combat;
 
@@ -38,7 +37,7 @@ extern void combat_reset(void) { combat = (combat_state){ 0 }; }
 
 extern void combat_step(const game_state *g, float dt) {
     combat.since_kill += dt;
-    combat.swing = fmaxf(combat.swing - dt, 0.0f);
+    if (!combat.swing_held) combat.swing = fmaxf(combat.swing - dt, 0.0f);
     if (combat.tier != g->tool_tier) { // a new drill comes cool
         combat.tier = g->tool_tier;
         combat.hot = 0;

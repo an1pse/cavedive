@@ -77,6 +77,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - `draw` expects blending to be off, and `ui_end` turns it off again.
 - Every step of the darkness effect must change nothing at 0.
 - Held models: `held_pose.dy` is never negative, because the screen's bottom edge hides the cut-off grip and battery. The owner wants the drills close, low and to the right, with the corner of the screen cutting off their backs.
+- `assets/sev_blade.png`, the Severance Blade, is the owner's art: not generated and not in the atlas. `blade_gl.c` extrudes it pixel by pixel, and `blade_mvp` stands it up, so its tip stays at the picture's top left and its grip at the bottom right.
 - Keep the HUD small. The owner rejected an Infiniminer-style HUD.
 
 ## Atlas and models

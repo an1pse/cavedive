@@ -22,7 +22,7 @@
 //   CAVEDIVE_SPECTER="x,y,z,yaw,calm|hunting|burning|dying"  with CAVEDIVE_SHOT: one specter with its foot there, held still
 //                                      in that state. A capture holds no other.
 //   CAVEDIVE_HOT=<0..1>                with CAVEDIVE_SHOT: the drill overheated, with this much of its cooling left
-//   CAVEDIVE_BLADE=1                   with CAVEDIVE_SHOT: the Severance Blade is owned
+//   CAVEDIVE_BLADE=1|swing             with CAVEDIVE_SHOT: the Severance Blade is owned; swing: held halfway through a swing
 //   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone
 // CAVEDIVE_DARK applies first, then LADDERS and BEACONS, HELD, TOOL, HOT, BLADE and LANTERN change what they name, so they combine.
 // Runs with CAVEDIVE_SHOT or CAVEDIVE_CAMERA never load or write a save.
@@ -203,8 +203,11 @@ static bool capture_aids_apply(void) {
         combat.hot = value * OVERHEAT_TIME;
     }
     if (blade) {
-        if (strcmp(blade, "1") != 0) {
-            fprintf(stderr, "CAVEDIVE_BLADE must be 1\n");
+        if (strcmp(blade, "swing") == 0) {
+            combat.swing = SWING_TIME / 2;
+            combat.swing_held = true;
+        } else if (strcmp(blade, "1") != 0) {
+            fprintf(stderr, "CAVEDIVE_BLADE must be 1 or swing\n");
             return false;
         }
         game.has_blade = true;

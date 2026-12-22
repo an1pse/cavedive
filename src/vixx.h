@@ -160,6 +160,16 @@ extern vec3s light_sample_point(vec3s p, vec3s n, bool use_box, vec3s box_lo, ve
 extern float held_aim_dist(model_id m); // longer than the model, so its tip stops short of the crosshair
 extern mat4s held_mvp(model_id m, float aspect, float dx, float dy);
 
+// The Severance Blade, the owner's pixel art held in the left hand (blade_gl.c draws it).
+// A mesh from a picture: one cube per pixel with alpha >= 128, one pixel thick, faces between two filled pixels left out.
+// The picture is one unit tall, centred across, with its bottom row at y = 0. Returns the vertices added.
+extern int sprite_extrude(vx_mesh *mesh, const uint8_t *rgba, int w, int h);
+// Corners of the blade's picture, which lies across it: the tip at the top left, the grip's end at the bottom right.
+#define BLADE_TIP ((vec3s){ -0.5f, 1.0f, 0.0f })
+#define BLADE_END ((vec3s){ 0.5f, 0.0f, 0.0f })
+// As held_mvp, for that mesh. swing: 0 at rest .. 1 at the end of the arc, both the rest pose.
+extern mat4s blade_mvp(float aspect, float dx, float dy, float swing);
+
 typedef struct {
     block_type blocks[CHUNK_VOLUME];
     vx_mesh mesh; // CPU-side vertices; released once uploaded
@@ -469,11 +479,13 @@ extern bool specters_guard(int x, int y, int z); // a living one is within 4 blo
 // Killing them (combat.c): the drill and its heat, and the blade.
 #define COMBAT_REACH 3.0f
 #define OVERHEAT_TIME 20.0f // seconds an overheated drill neither digs nor kills
+#define SWING_TIME 0.35f    // seconds of one swing of the blade
 // The index of the nearest living one whose body the look (a unit vector) meets within reach, nothing solid nearer; -1.
 extern int specter_aimed(vec3s eye, vec3s front, float reach);
 // target: the seed of the one being drilled, 0 for none, since indices change. hot: seconds of overheating left; swing: seconds
 // of the blade's swing left; tier: the drill that the heat is in.
-typedef struct { int target; float progress, off_target, hot, since_kill, swing; int streak, tier; } combat_state;
+// swing_held: the swing stands still, for captures.
+typedef struct { int target; float progress, off_target, hot, since_kill, swing; int streak, tier; bool swing_held; } combat_state;
 extern combat_state combat;
 typedef enum { FIGHT_NONE, FIGHT_DRILLING, FIGHT_KILLED, FIGHT_OVERHEATED } fight_result; // overheating kills too
 extern void combat_reset(void);
@@ -527,6 +539,7 @@ extern bool survival_lost(const game_state *g);
 extern int game_apply_loss(game_state *g); // returns the carried units dropped
 
 extern int held_sprite(const game_state *g); // what is in hand, as in held_pose
+extern float held_bob(const held_anim *a); // the walking part of a pose's dy, as of the last held_step
 // Moves the model of what is in hand one frame on. `walked` is the metres covered on the ground in this frame.
 extern held_pose held_step(held_anim *a, const game_state *g, float walked, bool digging, float dt);
 

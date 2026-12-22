@@ -51,6 +51,11 @@ shot specter_far_hunting CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="$look" CAVEDIVE_SPE
 # The overheated drill: its bit glows, the more the hotter. The body looks as in best_drill_close.
 shot drill_hot CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2 CAVEDIVE_HOT=1 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
 shot drill_hot_half CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2 CAVEDIVE_HOT=0.5 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
+# The Severance Blade in the left hand: at rest, close by the lantern, halfway through a swing, and beside a held item.
+shot blade CAVEDIVE_BLADE=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0
+shot blade_close CAVEDIVE_BLADE=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
+shot blade_swing CAVEDIVE_BLADE=swing CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
+shot blade_with_ladder CAVEDIVE_BLADE=1 CAVEDIVE_LADDERS=5 CAVEDIVE_HELD=ladder
 [ -n "$original" ] || exit 0
 for f in "$original"/*.ppm; do cmp "$f" "$out/$(basename "$f")"; done
 echo "all captures identical"

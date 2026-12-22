@@ -11,12 +11,16 @@ extern void in_hand_reset(void) {
     in_hand = (held_anim){ .shown = held_sprite(&game) };
 }
 
-// Draws what is in hand, in the light at the eye.
+// Draws what is in hand, and the blade once owned, in the light at the eye.
 static void in_hand_draw(float walked, float dt, int px_w, int px_h) {
     ivec3s eye = block_containing(camera.position);
     held_pose pose = held_step(&in_hand, &game, walked, edit_crosshair().kind == CROSSHAIR_DIGGING, dt);
     float heat = pose.sprite < TOOL_TIERS ? combat.hot / OVERHEAT_TIME : 0; // only a drill glows
-    held_model_draw(pose, light_tint_at(eye.x, eye.y, eye.z, light_flicker(game.game_time)), heat, px_w, px_h);
+    vec3s tint = light_tint_at(eye.x, eye.y, eye.z, light_flicker(game.game_time));
+    held_model_draw(pose, tint, heat, px_w, px_h);
+    float swing = combat.swing > 0 ? 1.0f - combat.swing / SWING_TIME : 0;
+    // It walks with the right hand, but has no part in that hand's switches and shakes.
+    if (game.has_blade) blade_draw(0, held_bob(&in_hand), swing, tint, px_w, px_h);
 }
 
 static float climbed; // blocks the last walk moved the player up or down a ladder
@@ -90,6 +94,7 @@ extern int app_run(void) {
     shader_interface.atlas = atlas_load();
     models_gl_init(shader_interface.atlas);
     specters_gl_init();
+    blade_gl_init();
     ui_init(shader_interface.atlas);
     int px_w, px_h;
     window_pixel_size(&px_w, &px_h);

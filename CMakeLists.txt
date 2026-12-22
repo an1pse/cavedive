@@ -59,21 +59,24 @@ add_executable(cavedive WIN32 MACOSX_BUNDLE
     src/light_gl.c
     src/model_gl.c
     src/specter_gl.c
+    src/blade_gl.c
     src/post.c
     src/ui.c
     src/hud.c
     src/screen.c
     assets/atlas.png
+    assets/sev_blade.png
     ${CAVEDIVE_SOUNDS})
-set_source_files_properties(assets/atlas.png PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+set_source_files_properties(assets/atlas.png assets/sev_blade.png PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 set_source_files_properties(${CAVEDIVE_SOUNDS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/sounds)
 target_include_directories(cavedive SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/")
 target_compile_options(cavedive PRIVATE -Wall -Wextra -Wno-missing-braces)
 target_link_libraries(cavedive PRIVATE glad SDL3::SDL3)
 if(NOT APPLE)
-    # No bundle: the atlas sits beside the program.
+    # No bundle: the pictures sit beside the program.
     add_custom_command(TARGET cavedive POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets/atlas.png" "$<TARGET_FILE_DIR:cavedive>")
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/atlas.png" "${CMAKE_CURRENT_SOURCE_DIR}/assets/sev_blade.png"
+        "$<TARGET_FILE_DIR:cavedive>")
     add_custom_command(TARGET cavedive POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/sounds" "$<TARGET_FILE_DIR:cavedive>/sounds")
 endif()

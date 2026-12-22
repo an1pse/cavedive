@@ -4,7 +4,18 @@
 // GL-side declarations, kept out of vixx.h so that probes never need them.
 #include "vixx.h"
 
+// A PNG from the app bundle's Resources folder (elsewhere, from beside the program) as RGBA; a failure exits. Free it with
+// stbi_image_free.
+extern unsigned char *picture_load(const char *name, int *w, int *h);
+extern GLuint texture_create(const unsigned char *rgba, int w, int h); // nearest filtering
 extern GLuint atlas_load(void);
+
+// The held pass (model_gl.c): what is in hand, drawn over the finished frame.
+typedef struct { GLuint vao, vbo; GLsizei vertices; } gpu_mesh;
+extern gpu_mesh gpu_mesh_upload(vx_mesh *mesh); // of VERTEX_FLOATS vertices, which are freed
+extern void held_pass_begin(GLuint texture, vec3s tint); // clears the depth buffer, so that no wall cuts into what follows
+extern void held_part_draw(gpu_mesh part, mat4s mvp, mat3s normals, float heat);
+extern void held_pass_end(void);
 
 // Centre of the atlas's opaque white texel, for drawing untextured shapes.
 #define ATLAS_WHITE_UV ((vec2s){ 127.5f / ATLAS_W, 63.5f / ATLAS_H })
@@ -44,6 +55,9 @@ extern float ui_text_width(const char *s, float scale);
 // Part of the atlas. The tint multiplies its colours, except emissive texels, and tint.a fades all of it.
 extern void ui_sprite(float x, float y, float w, float h, vec4s uv, vec4s tint);
 extern void ui_end(int crt); // draws the batch; non-zero darkens every third pixel row
+
+extern void blade_gl_init(void); // loads sev_blade.png; a failure exits
+extern void blade_draw(float dx, float dy, float swing, vec3s tint, int px_w, int px_h); // the arguments of blade_mvp
 
 // What is in hand, after the darkness pass; go on with hud_draw, which belongs in front. heat, 0 to 1, makes a drill's bit glow.
 extern void held_model_draw(held_pose p, vec3s tint, float heat, int px_w, int px_h);

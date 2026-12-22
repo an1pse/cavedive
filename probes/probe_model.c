@@ -120,6 +120,40 @@ static void check_held_placement(void) {
         }
 }
 
+static void check_sprite(void) {
+    vx_mesh m = {0};
+    const uint8_t two[2 * 1 * 4] = { 255,0,0,255,  0,255,0,255 };
+    CHECK_INT(sprite_extrude(&m, two, 2, 1), 10 * 6); // two cubes, less the two faces between them
+    CHECK_INT((long long)(m.count / VERTEX_FLOATS), 10 * 6);
+    for (int i = 0; i < 10 * 6; ++i) { // centred across, one unit tall, one pixel thick, and each cube has its pixel's colour
+        const float *v = m.items + i * VERTEX_FLOATS;
+        CHECK(v[0] >= -1 && v[0] <= 1 && v[1] >= 0 && v[1] <= 1 && fabsf(fabsf(v[2]) - 0.5f) < 1e-6f);
+        CHECK(fabsf(v[6] - 0.25f) < 1e-6f || fabsf(v[6] - 0.75f) < 1e-6f);
+        CHECK_NEAR(v[7], 0.5f, 1e-6);
+    }
+    const uint8_t hole[2 * 1 * 4] = { 255,0,0,255,  0,255,0,127 };
+    m.count = 0;
+    CHECK_INT(sprite_extrude(&m, hole, 2, 1), 6 * 6);
+}
+
+// Whatever the window's shape, the blade at rest stands in the lower left with its grip cut off; its swing goes towards the
+// middle and comes back.
+static void check_blade(void) {
+    const float aspects[] = { 4.0f / 3, 16.0f / 9, 21.0f / 9 };
+    for (size_t i = 0; i < sizeof aspects / sizeof *aspects; ++i) {
+        const mat4s rest = blade_mvp(aspects[i], 0, 0, 0);
+        const vec4s tip = held_point(rest, BLADE_TIP.x, BLADE_TIP.y, 0), end = held_point(rest, BLADE_END.x, BLADE_END.y, 0);
+        CHECK(tip.w > 0.05f && end.w > 0.05f);
+        CHECK(tip.x > -1 && tip.x < -0.3f && tip.y > -0.3f && tip.y < 0.4f);
+        CHECK(end.x < -0.3f && end.y < -1.05f); // still cut off at the top of the bob
+        CHECK(fabsf(tip.x - end.x) * aspects[i] < 0.15f); // upright; x in half heights, like y
+        const vec4s mid = held_point(blade_mvp(aspects[i], 0, 0, 0.5f), BLADE_TIP.x, BLADE_TIP.y, 0);
+        CHECK(mid.w > 0.05f && fabsf(mid.x) < fabsf(tip.x) - 0.2f);
+        const mat4s done = blade_mvp(aspects[i], 0, 0, 1);
+        for (int c = 0; c < 16; ++c) CHECK_NEAR(((const float *)done.raw)[c], ((const float *)rest.raw)[c], 1e-5);
+    }
+}
+
 static void check_sample_point(void) {
     vec3s lo = { 254.5f, 44.5f, 249.5f }, hi = { 257.5f, 47.5f, 252.5f };
     vec3s q = light_sample_point((vec3s){ 256, 46, 251.9f }, (vec3s){ 0, 0, 1 }, true, lo, hi);
@@ -149,5 +183,7 @@ int main(void) {
     check_held();
     check_held_placement();
     check_sample_point();
+    check_sprite();
+    check_blade();
     PROBE_END();
 }
