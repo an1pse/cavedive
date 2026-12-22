@@ -8,6 +8,7 @@
 #include "vixx.h"
 
 // The file, little-endian: magic, u32 version, u32 seed, the fields of game_state in order (i32, enums too; f32; u8 for bool),
+// except that has_blade is written before specters_left,
 // feet (3 f32), yaw, pitch, u32 count and the edits (i32 index, u8 type), u32 count and the caches (i32 x, y, z, units,
 // u8 specters),
 // u32 count and the placed ladders (i32 x, y, z of the first cell, u8 type, u8 length),

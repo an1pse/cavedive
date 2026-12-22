@@ -93,7 +93,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 | x 0 to 127, y 96 to 191 | Held art |
 | (0, 192) to (95, 195) | The beacon's gems, one 16 px column per colour |
 | x 0 to 127, y 196 to 255 | Held art |
-| x 128 to 255, y 0 to 255 | World model art from the top, then held art in the free rows below it |
+| x 128 to 255, y 0 to 255 | World model art from the top, then held art in the free rows below it, then the art of `LATE_MODELS` (the ceiling light) |
 
 - Alpha 255 is lit, 200 is emissive, and 0 is cut out. Only ladder tiles may have cut-outs: in a solid block the player would see through the rock. Model art has none.
 - The tiles share one random stream. Give new tile art a generator of its own, or every later tile changes. Model patches are already seeded one by one.

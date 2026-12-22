@@ -210,13 +210,15 @@ static void test_drilled(void) {
         CHECK_NEAR(specters.items[0].position.x, 101.8f, 0.01); // 1.5 blocks a second
     }
 
-    tunnel(); // let go, or slipped off, it goes at full speed again
-    spawn(103);
-    drill_for(0.2f, DT);
-    float x = specters.items[0].position.x;
-    drill_fight(&game, -1, true, DT);
-    specters_update(&(specter_frame){ .dt = DT, .feet = stand, .noise = 18, .drilled = combat_drilled() });
-    CHECK_NEAR(x - specters.items[0].position.x, 4.9f * DT, 1e-4);
+    for (int held = 0; held < 2; ++held) { // let go, or slipped off, it goes at full speed again
+        tunnel();
+        spawn(103);
+        drill_for(0.2f, DT);
+        float x = specters.items[0].position.x;
+        drill_fight(&game, -1, held, DT);
+        specters_update(&(specter_frame){ .dt = DT, .feet = stand, .noise = 18, .drilled = combat_drilled() });
+        CHECK_NEAR(x - specters.items[0].position.x, 4.9f * DT, 1e-4);
+    }
 
     tunnel(); // in a lamp's light, where it goes at 2.94, the drill's 1.5 still counts
     world_write_block(104, 30, 100, LAMP);

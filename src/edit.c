@@ -60,8 +60,6 @@ extern void edit_update(float dt) {
     const bool drill = game.held == HELD_TOOL;
     const bool hot = drill && held && combat.hot > 0; // as of before this frame's kill, which isn't refused
     const int aimed = drill ? specter_aimed(camera.position, camera.front, COMBAT_REACH, combat.target) : -1;
-    vec3s fought = report.fought; // kept through a slip, when nothing is aimed at
-    if (aimed >= 0) fought = glms_vec3_add(specters.items[aimed].position, (vec3s){ 0, SPECTER_HEIGHT / 2, 0 });
     const fight_result fight = drill_fight(&game, aimed, held, dt);
     if (fight == FIGHT_OVERHEATED) sound_overheated();
     const bool digs = held && !hot && !fight;
@@ -81,7 +79,7 @@ extern void edit_update(float dt) {
     const block_type before = hit.hit ? world_get_block(hit.block[0], hit.block[1], hit.block[2]) : AIR;
     report = (dig_report){ .result = dig_step(&digging, &game, &hit, digs, dt), .tier = block_rock_tier(before), .button = held, .in_reach = hit.hit,
                            .refused = guarded || (drill && crosshair == CROSSHAIR_BLOCKED),
-                           .fight = fight, .fought = fought,
+                           .fight = fight,
                            .target = { hit.block[0], hit.block[1], hit.block[2] } };
     if (report.result != DIG_BROKE) return;
     sound_broke(hit.block, before);

@@ -621,7 +621,6 @@ typedef struct {
     bool refused;  // red crosshair on a press: a specter guards the block, whatever is in hand; or the drill in hand is hot,
                    // or can't dig it: too hard, or agate with a full pack
     fight_result fight; // what the drill did to a specter in this frame
-    vec3s fought;       // that specter's body centre, where it was last aimed at, unless FIGHT_NONE
 } dig_report;
 extern dig_report edit_dig_report(void); // as of the last edit_update; meaningless while a menu is open
 extern bool edit_aims_at_machine(void); // a machine block is under the crosshair, within reach
