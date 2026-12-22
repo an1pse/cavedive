@@ -50,7 +50,7 @@ static struct { float *items; size_t count, capacity; } returns; // game_time at
 static uint32_t rng = 1, next_seed;
 static float gather_wait;
 static bool quiet; // none come: captures
-static int fills;  // floods filled in this frame
+static int fills;  // floods filled since the last update, a drill kill's before this one included
 
 static const int sides[6][3] = { { -1, 0, 0 }, { 1, 0, 0 }, { 0, -1, 0 }, { 0, 1, 0 }, { 0, 0, -1 }, { 0, 0, 1 } };
 
@@ -305,7 +305,8 @@ static bool hears(const specter *s, const specter_frame *f, const int player_cel
 
 // One living specter's step. True if it hit the player.
 static bool live(specter *s, size_t i, const specter_frame *f, float dt, const int player_cell[3]) {
-    if (hears(s, f, player_cell)) {
+    bool heard = hears(s, f, player_cell);
+    if (heard) {
         s->mood = SPECTER_HUNTING;
         set_goal(s, player_cell);
         s->silent = 0;
@@ -330,7 +331,7 @@ static bool live(specter *s, size_t i, const specter_frame *f, float dt, const i
             }
         }
     }
-    if (s->mood == SPECTER_HUNTING)
+    if (heard) // unheard, it faces where it goes
         s->yaw = atan2f(f->feet.z - s->position.z, f->feet.x - s->position.x) * 180.0f / PI;
 
     if (by_room(s)) { specter_kill(i, BY_ROOM); return false; }
@@ -457,7 +458,6 @@ static void sweep(vec3s player_feet) {
 extern int specters_update(const specter_frame *f) {
     float dt = fminf(f->dt, MAX_STEP);
     if (!(dt > 0)) return 0;
-    fills = 0;
     sweep(f->feet);
     int player_cell[3];
     ivec3s pc = block_containing((vec3s){ f->feet.x, f->feet.y + 0.5f, f->feet.z });
@@ -474,7 +474,7 @@ extern int specters_update(const specter_frame *f) {
         hits |= live(s, i, f, dt, player_cell);
     }
 
-    if (quiet) return hits;
+    if (quiet) { fills = 0; return hits; }
     for (size_t i = returns.count; i-- > 0;) {
         if (game.game_time < returns.items[i]) continue;
         if (place_wild(f->feet, RETURN_PLAYER_GAP)) returns.items[i] = returns.items[--returns.count];
@@ -484,12 +484,14 @@ extern int specters_update(const specter_frame *f) {
         gather_wait = GATHER_EVERY;
         gather(f->feet);
     }
+    fills = 0;
     return hits;
 }
 
 extern void specters_clear(void) {
     specters.count = 0;
     returns.count = 0;
+    fills = 0;
     quiet = true;
 }
 
@@ -532,6 +534,7 @@ extern void specter_kill(size_t i, specter_end by) {
     if (by != BY_DRILL) return;
     int spot[3];
     cell_of(s->position, spot);
+    if (!flood_ready(spot)) ++fills; // never waits, so that the call is made here and now; the next update fills one fewer
     const flood *f = flood_to(spot);
     for (size_t k = 0; k < specters.count; ++k) {
         specter *o = &specters.items[k];

@@ -146,8 +146,12 @@ static void test_silence(void) {
     spawn(114, 30, 100, SPECTER_CALM);
     step(feet(100, 30, 100), 18, DT);
     CHECK_INT(specters.items[0].mood, SPECTER_HUNTING);
-    // The player moves off without a sound (into the rock below): it goes to where it heard them.
-    run(feet(100, 20, 100), 0, 2.9f);
+    // The player moves off without a sound (into the rock below, behind it): it goes to where it heard them, and faces
+    // that way.
+    run(feet(125, 20, 100), 0, 1);
+    CHECK_INT(specters.items[0].mood, SPECTER_HUNTING);
+    CHECK_NEAR(fabsf(specters.items[0].yaw), 180, 0.1);
+    run(feet(100, 20, 100), 0, 1.9f);
     CHECK_INT(specters.items[0].mood, SPECTER_HUNTING);
     run(feet(100, 20, 100), 0, 0.2f);
     CHECK_INT(specters.items[0].mood, SPECTER_SEARCHING);
@@ -227,15 +231,14 @@ static void test_hits(void) {
     CHECK(specters.items[0].lunge > 0.3f);
     CHECK_INT(run(feet(103, 30, 100), 0, 0.3f), 0);
 
-    rock(); // a wall between
+    rock(); // rock between: two cells that meet at an edge only, so the centres are 1.42 apart
     air_box(100, 30, 100, 100, 31, 100);
-    air_box(102, 30, 100, 102, 31, 100);
+    air_box(101, 30, 101, 101, 31, 101);
     ready();
-    spawn(102, 30, 100, SPECTER_CALM);
-    specters.items[0].position.x = 101.8f; // so that the centres are within 1.5 across it
-    CHECK_INT(run(feet(101, 30, 100), 0, 0), 0);
-    CHECK_INT(run((vec3s){ 100.3f, 29.501f, 100 }, 10, 3), 0);
+    spawn(101, 30, 101, SPECTER_CALM);
+    CHECK_INT(run(feet(100, 30, 100), 10, 3), 0);
     CHECK_INT(specters.items[0].mood, SPECTER_HUNTING);
+    CHECK_NEAR(flat(specters.items[0].position, foot(101, 30, 101)), 0, 0.01);
 }
 
 static void test_hurt(void) {
@@ -338,6 +341,25 @@ static void test_return_and_call(void) {
     run(feet(100, 20, 100), 0, 5.5f);
     CHECK_INT(specters.items[1].mood, SPECTER_SEARCHING); // the dead one is gone, and the last took its place
     CHECK_NEAR(specters.items[1].position.x, 100, 0.01);
+}
+
+// The call of a drill kill is one of the frame's 4 floods, though it comes before the update.
+static void test_call_counts(void) {
+    tunnel(200);
+    spawn(100, 30, 100, SPECTER_CALM);
+    for (int i = 0; i < 4; ++i) {
+        specter *s = spawn(132 + 8 * i, 30, 100, SPECTER_CALM); // awake, and too far to be called
+        s->mood = SPECTER_SEARCHING;
+        s->goal[0] -= 5; // a goal of its own, so each needs a flood
+    }
+    specter_kill(0, BY_DRILL);
+    step(feet(100, 20, 100), 0, DT);
+    int filled = flood_ready((int[3]){ 100, 30, 100 });
+    for (int i = 0; i < 4; ++i) filled += flood_ready((int[3]){ 127 + 8 * i, 30, 100 });
+    CHECK_INT(filled, 4);
+    // The next frame has 4 again.
+    step(feet(100, 20, 100), 0, DT);
+    CHECK(flood_ready((int[3]){ 151, 30, 100 }));
 }
 
 static void test_room(void) {
@@ -495,6 +517,7 @@ int main(void) {
     test_long_frames_and_pauses();
     test_light();
     test_return_and_call();
+    test_call_counts();
     test_room();
     test_guard();
     test_lamp_beside();
