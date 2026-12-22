@@ -5,6 +5,7 @@
 
 #define DRIFT_SPEED 1.0f // blocks/s
 #define HUNT_SPEED 4.9f
+#define DRILLED_SPEED 1.5f // with the drill on it, in place of HUNT_SPEED
 #define LIGHT_SLOWING 0.6f // of HUNT_SPEED, in claimed light
 #define SILENCE_TIME 3.0f // without hearing anything, before a hunter searches
 #define SEARCH_TIME 8.0f  // waiting at the spot
@@ -16,8 +17,6 @@
 #define HIT_RANGE 1.5f    // between the bodies' centres
 #define LUNGE_TIME 0.4f
 #define LUNGE_EASE 0.2f   // the lunge falls back over this
-#define PUSH_SPEED 2.5f   // away from the drill
-#define PUSH_END 5.0f     // between the centres; short of REACH from the eye, so it stays in the drill's reach
 #define REST_TIME 1.1f
 #define GUARD_RANGE 4.0f
 #define SLEEP_RANGE 64.0f
@@ -298,30 +297,6 @@ static bool in_reach(const specter *s, vec3s player_centre) {
     return far <= HIT_RANGE && (far < 1e-3f || !world_raycast_solid(from, glms_vec3_scale(d, 1.0f / far), far).hit);
 }
 
-// The drill's push: level, away from the player, sliding along what stops it. True if it could hardly move: cornered.
-static bool push(specter *s, vec3s player_centre, float dt) {
-    vec3s d = glms_vec3_sub(centre(s), player_centre);
-    float level = hypotf(d.x, d.z), step = fminf(PUSH_SPEED * dt, sqrtf(fmaxf(PUSH_END * PUSH_END - d.y * d.y, 0.0f)) - level);
-    if (step <= 0) return false;
-    if (level < 1e-3f) return true; // straight above or below: no way is away
-    vec3s from = s->position;
-    for (int a = 0; a < 3; a += 2) {
-        vec3s to = s->position;
-        const float way = d.raw[a] / level * step;
-        to.raw[a] += way;
-        if (!clear(s->position, to)) { // up to the face it would cross: a gap left would free it in a shorter frame
-            const float side = way < 0 ? -1.0f : 1.0f;
-            const float face = block_coord(to.raw[a] + side * SPECTER_HALF_WIDTH) - side * 0.5f;
-            const float at = face - side * (SPECTER_HALF_WIDTH + 1e-4f);
-            to.raw[a] = side * (at - s->position.raw[a]) > 0 ? at : s->position.raw[a];
-            if (!clear(s->position, to)) continue;
-        }
-        if (!crowded(s, to)) s->position = to;
-    }
-    settle(s);
-    return apart(from, s->position) < step / 2;
-}
-
 // Sound, and only sound.
 static bool hears(const specter *s, const specter_frame *f, const int player_cell[3]) {
     vec3s ear = { f->feet.x, f->feet.y + PLAYER_CENTRE, f->feet.z };
@@ -347,17 +322,14 @@ static bool live(specter *s, size_t i, const specter_frame *f, float dt, const i
         s->waited = 0;
     }
 
-    vec3s ear = { f->feet.x, f->feet.y + PLAYER_CENTRE, f->feet.z };
-    const bool pushed = s->seed == f->drilled;
-    bool cornered = false;
     int at[3];
     cell_of(s->position, at);
     if (!unstick(s, dt)) {
-        if (pushed) {
-            cornered = push(s, ear, dt);
-        } else if (s->mood == SPECTER_CALM) {
+        float speed = HUNT_SPEED * (lit(at) ? LIGHT_SLOWING : 1.0f);
+        if (s->seed == f->drilled) speed = fminf(speed, DRILLED_SPEED);
+        if (s->mood == SPECTER_CALM) {
             drift(s, dt);
-        } else if (chase(s, HUNT_SPEED * (lit(at) ? LIGHT_SLOWING : 1.0f) * dt)) {
+        } else if (chase(s, speed * dt)) {
             if (s->mood == SPECTER_CALLED) {
                 s->mood = SPECTER_SEARCHING;
                 s->waited = 0;
@@ -379,11 +351,7 @@ static bool live(specter *s, size_t i, const specter_frame *f, float dt, const i
         return false;
     }
 
-    const bool held_off = pushed && !cornered; // no lunge starts or goes on
-    if (s->lunging && held_off) {
-        s->lunging = false;
-        s->rest = LUNGE_EASE;
-    }
+    vec3s ear = { f->feet.x, f->feet.y + PLAYER_CENTRE, f->feet.z };
     if (s->rest > 0) {
         s->rest -= dt;
         s->lunge = fmaxf(s->lunge - dt / LUNGE_EASE, 0.0f);
@@ -396,7 +364,7 @@ static bool live(specter *s, size_t i, const specter_frame *f, float dt, const i
         s->rest = REST_TIME - 1e-3f;
         return in_reach(s, ear);
     }
-    if (s->mood == SPECTER_HUNTING && s->rest <= 0 && !held_off && in_reach(s, ear)) {
+    if (s->mood == SPECTER_HUNTING && s->rest <= 0 && in_reach(s, ear)) {
         s->lunging = true;
         s->swing = 0;
     }

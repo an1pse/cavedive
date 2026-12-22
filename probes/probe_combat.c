@@ -171,7 +171,7 @@ static void test_blade(void) {
     CHECK_INT(blade_strike(&game, 1), 0); // a full pack
 }
 
-// The player of the push tests stands at x 100 in the tunnel.
+// The player of these tests stands at x 100 in the tunnel.
 static const vec3s stand = { 100, 29.501f, 100 };
 
 // One frame as the game has it: the drill held on the first specter, the aim following it, and then the specters.
@@ -190,93 +190,50 @@ static void drill_for(float seconds, float dt) {
     for (int i = 0; i < (int)lroundf(seconds / dt); ++i) drill_frame(true, 18, dt);
 }
 
-static void test_push(void) {
-    float at[2];
+// When the drill kills and when the specter first hits, 0 for never, from this far between centres.
+static void race(float away, float *killed, float *hit) {
+    tunnel();
+    spawn(100 + away);
+    hits = 0;
+    *killed = *hit = 0;
+    for (int i = 1; i <= 3 * 60 && !*killed; ++i) {
+        if (drill_frame(true, 18, DT) == FIGHT_OVERHEATED) *killed = i * DT;
+        if (hits && !*hit) *hit = i * DT;
+    }
+}
+
+static void test_drilled(void) {
     for (int fast = 0; fast < 2; ++fast) {
         tunnel();
-        spawn(101.5f);
-        drill_for(1.0f, fast ? 1.0f / 120 : 1.0f / 30);
-        at[fast] = specters.items[0].position.x;
-        CHECK_NEAR(at[fast], 104.0f, 0.02); // 2.5 blocks a second, and none of its own
-        CHECK_NEAR(specters.items[0].position.z, 100, 1e-5);
-    }
-    CHECK_NEAR(at[0], at[1], 0.01);
-    drill_for(0.45f, DT); // to 5 blocks, and no further
-    CHECK_NEAR(specters.items[0].position.x, 105.0f, 0.01);
-    CHECK_INT(specters.items[0].mood, SPECTER_HUNTING);
-
-    for (int far = 0; far < 2; ++far) { // killed in 1.5 s all the same
-        tunnel();
-        spawn(far ? 104.5f : 101.5f);
-        fight_result r = FIGHT_NONE;
-        int frames = 0;
-        while (frames < 100 && (r = drill_frame(true, 18, DT)) != FIGHT_OVERHEATED) ++frames;
-        CHECK_INT(r, FIGHT_OVERHEATED);
-        CHECK_INT(frames, 89);
+        spawn(103);
+        drill_for(0.8f, fast ? 1.0f / 120 : 1.0f / 30);
+        CHECK_NEAR(specters.items[0].position.x, 101.8f, 0.01); // 1.5 blocks a second
     }
 
-    tunnel(); // let go, it comes back from where it is
-    spawn(101.5f);
-    drill_for(1.0f, DT);
-    float x = specters.items[0].position.x;
-    drill_frame(false, 18, DT);
-    CHECK_NEAR(x - specters.items[0].position.x, 4.9f * DT, 1e-4);
-    for (int i = 0; i < 20; ++i) {
-        float was = specters.items[0].position.x;
-        drill_frame(false, 18, DT);
-        CHECK(specters.items[0].position.x <= was);
-    }
-
-    tunnel(); // a slip doesn't push
-    spawn(102.5f);
+    tunnel(); // let go, or slipped off, it goes at full speed again
+    spawn(103);
     drill_for(0.2f, DT);
+    float x = specters.items[0].position.x;
     drill_fight(&game, -1, true, DT);
-    CHECK_INT(combat_drilled(), 0);
+    specters_update(&(specter_frame){ .dt = DT, .feet = stand, .noise = 18, .drilled = combat_drilled() });
+    CHECK_NEAR(x - specters.items[0].position.x, 4.9f * DT, 1e-4);
 
-    tunnel(); // a wall 2 blocks behind: it stops against it, still outside the rock
-    world_write_block(104, 30, 100, STONE);
-    world_write_block(104, 31, 100, STONE);
-    spawn(101.5f);
-    for (int i = 0; i < 80; ++i) {
-        drill_frame(true, 18, DT);
-        CHECK(specters.items[0].position.x + SPECTER_HALF_WIDTH <= 103.5f);
-    }
-    CHECK(specters.items[0].position.x > 103.1f);
-
-    tunnel(); // off the tunnel's middle: the side wall takes that part of the push, and the rest goes on
-    spawn(101.5f);
-    specters.items[0].position.z = 100.15f;
-    drill_for(1.45f, DT);
-    CHECK_NEAR(specters.items[0].position.x, 105.0f, 0.05);
-    CHECK(specters.items[0].position.z + SPECTER_HALF_WIDTH <= 100.5f);
-
-    tunnel(); // over a drop it stays level, and in a lamp's light it burns
-    air_box(102, 20, 100, 110, 29, 100);
-    world_write_block(106, 30, 100, LAMP);
+    tunnel(); // in a lamp's light, where it goes at 2.94, the drill's 1.5 still counts
+    world_write_block(104, 30, 100, LAMP);
     light_rebuild_all();
-    spawn(101.5f);
-    drill_for(1.0f, DT);
-    CHECK_NEAR(specters.items[0].position.y, 29.55f, 1e-5);
-    CHECK(specters.items[0].burn > 0.5f);
+    spawn(103);
+    drill_for(0.5f, DT);
+    CHECK_NEAR(specters.items[0].position.x, 102.25f, 0.01);
 
-    // A lunge under way breaks off.
-    tunnel();
-    spawn(101);
-    hits = 0;
-    for (int i = 0; i < 12; ++i) drill_frame(false, 18, DT);
-    CHECK(specters.items[0].lunge > 0.3f);
-    drill_for(1.0f, DT);
-    CHECK_INT(hits, 0);
-    CHECK_NEAR(specters.items[0].lunge, 0, 0);
-
-    // With a wall at its back it strikes all the same.
-    tunnel();
-    world_write_block(102, 30, 100, STONE);
-    world_write_block(102, 31, 100, STONE);
-    spawn(101);
-    hits = 0;
-    drill_for(0.6f, DT);
-    CHECK_INT(hits, 1);
+    // From the edge of the reach it dies just before it would hit; any nearer and it hits first.
+    const float away[] = { 3.25f, 3.0f, 2.5f, 2.0f, 1.5f };
+    for (int i = 0; i < 5; ++i) {
+        float killed, hit;
+        race(away[i], &killed, &hit);
+        printf("from %.2f: killed at %.3f s, hit at %.3f s\n", away[i], killed, hit);
+        CHECK_NEAR(killed, 1.5f, 1e-4);
+        CHECK_INT(hit == 0, i == 0);
+    }
 }
 
 // The drill held, the look level down the tunnel.
@@ -303,7 +260,7 @@ static void test_two(void) {
             CHECK_INT(kills, 2);
         }
 
-    // The one not drilled is not held off, though it comes nearer than the target.
+    // The one not drilled comes at full speed, and hits while the other is the target.
     tunnel();
     spawn(104);
     hits = 0;
@@ -324,23 +281,6 @@ static void test_two(void) {
     for (int i = 0; i < 30; ++i) frame(specter_aimed(from, aside, REACH, combat.target));
     CHECK_INT(combat.target, (int)specters.items[1].seed);
     CHECK_NEAR(combat.progress, 0.5f / 1.5f, 1e-3);
-}
-
-// A cornered one strikes on time however uneven the frames are.
-static void test_uneven(void) {
-    tunnel();
-    world_write_block(102, 30, 100, STONE);
-    world_write_block(102, 31, 100, STONE);
-    spawn(101);
-    hits = 0;
-    float t = 0;
-    for (uint32_t r = 1; !hits && t < 2; ) {
-        r = r * 1103515245u + 12345u;
-        const float dt = DT * (0.2f + 1.6f * ((r >> 16) % 1000) / 999.0f);
-        drill_frame(true, 18, dt);
-        t += dt;
-    }
-    CHECK(t < 0.6f);
 }
 
 // Review focus 5.
@@ -390,9 +330,8 @@ int main(void) {
     test_heat();
     test_call();
     test_blade();
-    test_push();
+    test_drilled();
     test_two();
-    test_uneven();
     test_last_one();
     PROBE_END();
 }
