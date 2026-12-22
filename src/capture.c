@@ -23,7 +23,11 @@
 //                                      in that state. A capture holds no other.
 //   CAVEDIVE_HOT=<0..1>                with CAVEDIVE_SHOT: the drill overheated, with this much of its cooling left
 //   CAVEDIVE_BLADE=1|swing             with CAVEDIVE_SHOT: the Severance Blade is owned; swing: held halfway through a swing
-//   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone
+//   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone, and with no menu open:
+//                                        K  a calm specter 12 steps away, one that the count of those left doesn't include
+//                                        B  the Severance Blade is owned
+//                                        C  5,000 CR more
+//                                        T  the stake at 100%, or again: back to 0
 // CAVEDIVE_DARK applies first, then LADDERS and BEACONS, HELD, TOOL, HOT, BLADE and LANTERN change what they name, so they combine.
 // Runs with CAVEDIVE_SHOT or CAVEDIVE_CAMERA never load or write a save.
 extern bool capture_active(void) {

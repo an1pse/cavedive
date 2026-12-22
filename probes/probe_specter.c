@@ -514,7 +514,23 @@ static void test_blade(void) {
     CHECK_INT(caches.items[0].specters, 0);
 }
 
+// The debug aid's K: 12 steps along the tunnel, outside the count, also when none are left.
+static void test_debug_place(void) {
+    tunnel(160);
+    game.specters_left = 0;
+    CHECK(specter_debug_place(feet(100, 30, 100), (vec3s){ 1, 0, 0 }));
+    CHECK_INT((int)specters.count, 1);
+    CHECK(!specters.items[0].wild && specters.items[0].mood == SPECTER_CALM);
+    CHECK_NEAR(specters.items[0].position.x, 112, 1e-5);
+    specter_kill(0, BY_BLADE);
+    CHECK_INT(game.specters_left, 0);
+    tunnel(105); // too short
+    CHECK(!specter_debug_place(feet(100, 30, 100), (vec3s){ 1, 0, 0 }));
+    CHECK_INT((int)specters.count, 0);
+}
+
 int main(void) {
+    test_debug_place();
     test_placing();
     test_hearing();
     test_silence();

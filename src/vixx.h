@@ -471,6 +471,9 @@ typedef struct { float dt; vec3s feet; float noise; } specter_frame; // the play
 extern void specters_reset(uint32_t seed, vec3s player);
 extern void specters_clear(void); // none, and none come: captures
 extern specter *specter_add(vec3s at, specter_mood mood); // a wild one, for probes and captures; valid until another is made
+// The debug aid's: a calm one 12 steps from `feet` in the dark, the most `front`ward, that specters_left doesn't count. False
+// if there is no such cell.
+extern bool specter_debug_place(vec3s feet, vec3s front);
 extern int specters_update(const specter_frame *f);       // hits landed on the player in this step: 0 or 1
 // Counts, returns and calls; the entry goes on dying for a while. Indices change only in specters_update.
 extern void specter_kill(size_t i, specter_end by);

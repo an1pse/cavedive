@@ -40,6 +40,7 @@
 #define MAX_STEP 0.1f     // longest dt believed
 #define FOOT 0.45f        // a resting body's foot is this far below its cell's centre
 #define PLAYER_CENTRE 0.9f // above the player's feet
+#define DEBUG_STEPS 12    // from the player, the debug aid's
 
 specter_list specters;
 
@@ -370,6 +371,24 @@ static specter *add(vec3s at, specter_mood mood) {
 }
 
 extern specter *specter_add(vec3s at, specter_mood mood) { return add(at, mood); }
+
+extern bool specter_debug_place(vec3s feet, vec3s front) {
+    ivec3s p = block_containing((vec3s){ feet.x, feet.y + 0.5f, feet.z });
+    const flood *f = flood_to((int[3]){ p.x, p.y, p.z });
+    vec3s best_at;
+    float best = -INFINITY;
+    for (int dz = -DEBUG_STEPS; dz <= DEBUG_STEPS; ++dz)
+        for (int dy = -DEBUG_STEPS; dy <= DEBUG_STEPS; ++dy)
+            for (int dx = -DEBUG_STEPS; dx <= DEBUG_STEPS; ++dx) {
+                const int c[3] = { p.x + dx, p.y + dy, p.z + dz };
+                if (flood_dist(f, c[0], c[1], c[2]) != DEBUG_STEPS || lit(c)) continue;
+                float ahead = glms_vec3_dot(glms_vec3_normalize(glms_vec3_sub(at_cell(c), feet)), front);
+                if (ahead > best) { best = ahead; best_at = at_cell(c); }
+            }
+    if (best == -INFINITY) return false;
+    add(best_at, SPECTER_CALM)->wild = false; // no cache is at its home, so it counts for nothing
+    return true;
+}
 
 static bool near_room(vec3s p, float gap) {
     if (!wrld.has_machine) return false;

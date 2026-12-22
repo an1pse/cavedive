@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "app.h"
 
 extern void drop_mouse_motion(void) {
@@ -43,6 +44,26 @@ extern void on_mouse_wheel(float y) {
     if (game.held != before) edit_cancel_dig();
 }
 
+#define DEBUG_CREDITS 5000
+
+// The play session's aid. Whatever it does, the state can still be saved (game_valid).
+static void debug_key(SDL_Scancode key) {
+    if (!debug_enabled()) return;
+    switch (key) {
+    case SDL_SCANCODE_K:
+        if (!specter_debug_place(player.position, camera.front))
+            fprintf(stderr, "K: no dark cell with room for a body is 12 steps away\n");
+        break;
+    case SDL_SCANCODE_B: game.has_blade = true; break;
+    case SDL_SCANCODE_C: game.credits += DEBUG_CREDITS; break;
+    case SDL_SCANCODE_T:
+        game.stake = game.stake == 100 ? 0 : 100;
+        game.machine_owned = game.stake == 100;
+        break;
+    default: break;
+    }
+}
+
 extern void on_key_down(SDL_Scancode key) {
     if (menu.open != MENU_NONE) {
         menu_act(menu_key(&menu, &game, key));
@@ -56,7 +77,7 @@ extern void on_key_down(SDL_Scancode key) {
     case SDL_SCANCODE_3: hold(HELD_LADDER); break;
     case SDL_SCANCODE_4: hold(HELD_BEACON); break;
     case SDL_SCANCODE_F: player_toggle_flying(); break;
-    default: break;
+    default: debug_key(key); break;
     }
 }
 
