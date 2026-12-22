@@ -1,4 +1,3 @@
-#include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include "vixx.h"
@@ -409,70 +408,52 @@ static GLuint shader_program_compile(const char *vertex_source, const char *frag
     return program;
 }
 
+// A name the shader doesn't have, or doesn't use, would otherwise be ignored without a word.
+extern GLint uniform_find(GLuint program, const char *name) {
+    GLint location = glGetUniformLocation(program, name);
+    if (location < 0) {
+        fprintf(stderr, "SHADER ERROR: no uniform %s\n", name);
+        exit(EXIT_FAILURE);
+    }
+    return location;
+}
+
+static void sampler_bind(GLuint program, const char *name, int unit) {
+    glUseProgram(program);
+    glUniform1i(uniform_find(program, name), unit);
+}
+
 extern void voxel_shader_create(shader_interface *shader_interface) {
-    shader_interface->shader = shader_program_compile(voxel_vertex_source, voxel_fragment_source);
-
-    glUseProgram(shader_interface->shader);
-    shader_interface->uniforms.view = glGetUniformLocation(shader_interface->shader, "view");
-    assert(shader_interface->uniforms.view > -1);
-    shader_interface->uniforms.projection = glGetUniformLocation(shader_interface->shader, "projection");
-    assert(shader_interface->uniforms.projection > -1);
-    shader_interface->uniforms.chunk_offset = glGetUniformLocation(shader_interface->shader, "chunk_offset");
-    assert(shader_interface->uniforms.chunk_offset > -1);
-    shader_interface->uniforms.flicker = glGetUniformLocation(shader_interface->shader, "flicker");
-    assert(shader_interface->uniforms.flicker > -1);
-
-    shader_interface->uniforms.light_box_on = glGetUniformLocation(shader_interface->shader, "light_box_on");
-    assert(shader_interface->uniforms.light_box_on > -1);
-    shader_interface->uniforms.light_box_min = glGetUniformLocation(shader_interface->shader, "light_box_min");
-    assert(shader_interface->uniforms.light_box_min > -1);
-    shader_interface->uniforms.light_box_max = glGetUniformLocation(shader_interface->shader, "light_box_max");
-    assert(shader_interface->uniforms.light_box_max > -1);
-
-    GLint atlas = glGetUniformLocation(shader_interface->shader, "atlas");
-    assert(atlas > -1);
-    glUniform1i(atlas, 0);
-    GLint light_tex = glGetUniformLocation(shader_interface->shader, "light_tex");
-    assert(light_tex > -1);
-    glUniform1i(light_tex, 1);
+    GLuint shader = shader_program_compile(voxel_vertex_source, voxel_fragment_source);
+    shader_interface->shader = shader;
+#define FIND(name) shader_interface->uniforms.name = uniform_find(shader, #name)
+    FIND(view); FIND(projection); FIND(chunk_offset); FIND(flicker);
+    FIND(light_box_on); FIND(light_box_min); FIND(light_box_max);
+#undef FIND
+    sampler_bind(shader, "atlas", 0);
+    sampler_bind(shader, "light_tex", 1);
 }
 
 extern GLuint held_shader_create(void) {
     GLuint shader = shader_program_compile(held_vertex_source, held_fragment_source);
-
-    glUseProgram(shader);
-    GLint atlas = glGetUniformLocation(shader, "atlas");
-    assert(atlas > -1);
-    glUniform1i(atlas, 0);
+    sampler_bind(shader, "atlas", 0);
     return shader;
 }
 
 extern GLuint ui_shader_create(void) {
     GLuint shader = shader_program_compile(ui_vertex_source, ui_fragment_source);
-
-    glUseProgram(shader);
-    GLint atlas = glGetUniformLocation(shader, "atlas");
-    assert(atlas > -1);
-    glUniform1i(atlas, 0);
+    sampler_bind(shader, "atlas", 0);
     return shader;
 }
 
 extern GLuint post_shader_create(void) {
     GLuint shader = shader_program_compile(post_vertex_source, post_fragment_source);
-
-    glUseProgram(shader);
-    GLint scene = glGetUniformLocation(shader, "scene");
-    assert(scene > -1);
-    glUniform1i(scene, 0);
+    sampler_bind(shader, "scene", 0);
     return shader;
 }
 
 extern GLuint specter_shader_create(void) {
     GLuint shader = shader_program_compile(specter_vertex_source, specter_fragment_source);
-
-    glUseProgram(shader);
-    GLint light_tex = glGetUniformLocation(shader, "light_tex");
-    assert(light_tex > -1);
-    glUniform1i(light_tex, 1);
+    sampler_bind(shader, "light_tex", 1);
     return shader;
 }

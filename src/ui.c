@@ -25,8 +25,8 @@ static int screen_w, screen_h;
 extern void ui_init(GLuint atlas_texture) {
     atlas = atlas_texture;
     shader = ui_shader_create();
-    screen_size_uniform = glGetUniformLocation(shader, "screen_size");
-    crt_uniform = glGetUniformLocation(shader, "crt");
+    screen_size_uniform = uniform_find(shader, "screen_size");
+    crt_uniform = uniform_find(shader, "crt");
 
     glGenVertexArrays(1, &vao);
     glGenBuffers(1, &vbo);

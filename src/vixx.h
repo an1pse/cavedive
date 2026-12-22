@@ -6,9 +6,6 @@
 #include "winrend.h"
 #include "mem.h"
 #include "model_bounds.h" // generated: the world models' bounds and MODEL_GEM_STRIDE
-// nob checks realloc only with assert, which the default build turns off.
-#define NOB_REALLOC mem_realloc
-#include "nob.h"
 
 #define CHUNK_SIZE 64
 #define CHUNK_VOLUME (CHUNK_SIZE*CHUNK_SIZE*CHUNK_SIZE)
@@ -145,6 +142,8 @@ typedef struct { float lo[3], hi[3]; uint16_t uv[6][4]; uint8_t part; } model_bo
 typedef struct { const model_box *boxes; int count; float lo[3], hi[3]; } model_def;
 extern const model_def MODELS[MODEL_COUNT];
 
+// Writes one face of a box as 6 vertices. (u0, v0) is the texture's top left, as seen from outside the box.
+extern void box_face(float *out, int face, const float lo[3], const float hi[3], float u0, float v0, float u1, float v1);
 // Appends every face of every box of model m, moved by (x, y, z), to the mesh. PART_GEM faces take the art of beacon colour
 // gem_colour (-1 counts as 0). Returns the vertices added.
 extern int model_emit(vx_mesh *mesh, model_id m, int gem_colour, float x, float y, float z);
@@ -560,7 +559,11 @@ extern bool place_block(const voxel_hit *hit, block_type b); // only into air in
 extern bool place_lamp(game_state *g, const voxel_hit *hit); // the last one leaves the tool in hand
 extern bool spawn_floor_mend(int out[3]); // puts rock back under the spawn point if there is only air, and returns where
 extern bool cache_drop(int x, int y, int z, int units, int out[3]); // into the nearest air cell, returned in out
+extern mineral_cache *cache_at(const int at[3]); // NULL if none; dropping and taking make it invalid
 extern int cache_take(int x, int y, int z, int max_units); // units taken; an emptied cache disappears
+// Losing: the machine takes its fee, the spawn point gets its floor back, and what was carried stays in a cache where the player
+// fell. Returns how many cells changed, for the caller to re-mesh around.
+extern int loss_settle(game_state *g, const int fell[3], int changed[2][3]);
 
 // What a right click would place, from the eye, the look (a unit vector) and the player's feet. LADDER_NONE if nothing fits.
 extern ladder_plan ladder_plan_for(vec3s eye, vec3s front, vec3s feet);

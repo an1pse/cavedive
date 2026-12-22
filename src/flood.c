@@ -118,7 +118,7 @@ _Static_assert(CELLS <= UINT_MAX, "cell indices are 32 bits");
 static void reach(int x, int y, int z) {
     if (!body_fits(x, y, z) || reached[LIGHT_INDEX(x, y, z)]) return; // body_fits first: it rejects cells outside the world
     reached[LIGHT_INDEX(x, y, z)] = 1;
-    nob_da_append(&open_cells, LIGHT_INDEX(x, y, z));
+    da_append(&open_cells, LIGHT_INDEX(x, y, z));
 }
 
 extern void reach_fill(const int from[3]) {

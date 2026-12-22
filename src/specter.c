@@ -376,7 +376,7 @@ static specter *add(vec3s at, specter_mood mood) {
     cell_of(at, s.to);
     cell_copy(s.from, s.to);
     cell_copy(s.goal, s.to);
-    nob_da_append(&specters, s);
+    da_append(&specters, s);
     return &specters.items[specters.count - 1];
 }
 
@@ -423,12 +423,6 @@ static bool place_wild(vec3s player_feet, float player_gap) {
         return true;
     }
     return false;
-}
-
-static mineral_cache *cache_at(const int at[3]) {
-    for (size_t i = 0; i < caches.count; ++i)
-        if (!memcmp(caches.items[i].pos, at, sizeof caches.items[i].pos)) return &caches.items[i];
-    return NULL;
 }
 
 // Each cache's own, in the nearest dark cells, made while the player is away.
@@ -528,7 +522,7 @@ extern void specters_reset(uint32_t seed, vec3s player_feet) {
     ivec3s from = block_containing((vec3s){ spawn.x, spawn.y + 0.5f, spawn.z });
     reach_fill((int[3]){ from.x, from.y, from.z });
     for (int i = 0; i < game.specters_left; ++i)
-        if (!place_wild(player_feet, PLAYER_GAP)) nob_da_append(&returns, game.game_time + RETURN_RETRY);
+        if (!place_wild(player_feet, PLAYER_GAP)) da_append(&returns, game.game_time + RETURN_RETRY);
 }
 
 static void die(specter *s) {
@@ -552,7 +546,7 @@ extern void specter_kill(size_t i, specter_end by) {
             returns.count = 0;
         }
     } else if (game.specters_left > 0) {
-        nob_da_append(&returns, game.game_time + RETURN_TIME);
+        da_append(&returns, game.game_time + RETURN_TIME);
     }
     if (by != BY_DRILL) return;
     int spot[3];

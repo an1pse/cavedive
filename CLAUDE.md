@@ -52,7 +52,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - Time is the frame's `dt` and `game.game_time`, never the wall clock, or captures stop being repeatable.
 - While a menu is open, the world takes no input, and survival and game time stand still. Each input function checks `menu.open` itself.
 
-**Memory.** Only `mem.c` calls `malloc`, `realloc` or `free`. Use the `permanent` arena for what lives as long as the program, and `scratch` within one function, with `scratch_end` on every way out. Growing lists use the `da_*` macros. Allocation never returns NULL. Include `vixx.h`, never `nob.h`.
+**Memory.** Only `mem.c` calls `malloc`, `realloc` or `free`. Use the `permanent` arena for what lives as long as the program, and `scratch` within one function, with `scratch_end` on every way out. Growing lists use the `da_*` macros of `mem.h`, which are from tsoding's nob.h: keep the credit there. Allocation never returns NULL.
 
 ## Rules for changing the world
 

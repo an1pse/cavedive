@@ -83,6 +83,7 @@ extern void event_poll(void);
 extern void window_swap(void);
 extern void close_window(void);
 
+extern GLint uniform_find(GLuint program, const char *name); // exits if there is none
 extern void voxel_shader_create(shader_interface *shader_interface);
 extern GLuint ui_shader_create(void);
 extern GLuint held_shader_create(void);

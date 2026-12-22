@@ -259,11 +259,11 @@ static void test_consistency(void) {
     world_set_block(300, 12, 300, BRIDGE_Z); CHECK(!ladders_consistent()); // a cell without a record
     // A cell in two records, and as many without one.
     ladder_record twice = { .start = { 10, 17, 15 }, .type = LADDER_NX, .length = 1 };
-    nob_da_append(&placed_ladders, twice); CHECK(!ladders_consistent());
+    da_append(&placed_ladders, twice); CHECK(!ladders_consistent());
     world_set_block(300, 12, 300, AIR); CHECK(!ladders_consistent());
     placed_ladders.count = 1; CHECK(ladders_consistent());
     ladder_record empty = { .start = { 30, 30, 30 }, .type = LADDER_NX, .length = 0 };
-    nob_da_append(&placed_ladders, empty); CHECK(!ladders_consistent());
+    da_append(&placed_ladders, empty); CHECK(!ladders_consistent());
     placed_ladders.count = 1;
 }
 

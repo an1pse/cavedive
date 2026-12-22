@@ -3,6 +3,7 @@
 
 // Where memory comes from. Nothing here returns NULL: when there is no memory left, the program says so and exits.
 #include <stddef.h>
+#include <stdlib.h>
 
 #define SCRATCH_KEEP ((size_t)1 << 20) // the most memory scratch holds on to while it is empty
 
@@ -22,5 +23,27 @@ extern void scratch_end(arena_mark mark); // gives back everything allocated sin
 
 extern void *mem_realloc(void *p, size_t bytes); // realloc that never returns NULL
 _Noreturn extern void mem_fail(size_t bytes);    // says how much memory couldn't be had, and exits
+
+// Growing lists: any struct with items, count and capacity, all zero at the start.
+// da_reserve, da_append and da_free are from nob.h v3.10.0 by Alexey Kutepov (tsoding), public domain:
+// https://github.com/tsoding/nob.h. Changed here: they get their memory from mem_realloc.
+#define DA_INIT_CAP 256
+
+#define da_reserve(da, expected_capacity)                                                \
+    do {                                                                                 \
+        if ((expected_capacity) > (da)->capacity) {                                      \
+            if ((da)->capacity == 0) (da)->capacity = DA_INIT_CAP;                       \
+            while ((expected_capacity) > (da)->capacity) (da)->capacity *= 2;            \
+            (da)->items = mem_realloc((da)->items, (da)->capacity * sizeof *(da)->items); \
+        }                                                                                \
+    } while (0)
+
+#define da_append(da, item)                  \
+    do {                                     \
+        da_reserve((da), (da)->count + 1);   \
+        (da)->items[(da)->count++] = (item); \
+    } while (0)
+
+#define da_free(da) free((da).items)
 
 #endif // MEM_H

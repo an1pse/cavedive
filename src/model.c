@@ -22,33 +22,37 @@ const model_def MODELS[MODEL_COUNT] = {
     [MODEL_HELD_BEACON] = MODEL_FROM(held_beacon_boxes, HELD_BEACON),
 };
 
+extern void box_face(float *out, int face, const float lo[3], const float hi[3], float u0, float v0, float u1, float v1) {
+    const int *n = cube_faces[face].normal, *r = cube_faces[face].right, *u = cube_faces[face].up;
+    for (int i = 0; i < 6; ++i, out += VERTEX_FLOATS) {
+        const int s = face_corners[i][0], t = face_corners[i][1];
+        for (int a = 0; a < 3; ++a) {
+            out[a] = n[a] + s * r[a] + t * u[a] > 0 ? hi[a] : lo[a];
+            out[3 + a] = (float)n[a];
+        }
+        out[6] = s > 0 ? u1 : u0;
+        out[7] = t > 0 ? v0 : v1;
+    }
+}
+
 // part: -1 for every box, 1 for those of the bit, 0 for the others.
 static int emit_boxes(vx_mesh *mesh, model_id m, int gem_colour, float x, float y, float z, int part) {
     const model_def *def = &MODELS[m];
     const float gem_shift = (gem_colour < 0 ? 0 : gem_colour) * (float)MODEL_GEM_STRIDE / ATLAS_W;
     da_reserve(mesh, mesh->count + (size_t)def->count * 36 * VERTEX_FLOATS);
-    const float origin[3] = { x, y, z };
     int added = 0;
 
     for (int i = 0; i < def->count; ++i) {
         const model_box *box = &def->boxes[i];
         if (part >= 0 && (box->part == PART_BIT) != (part == 1)) continue;
+        const float lo[3] = { x + box->lo[0], y + box->lo[1], z + box->lo[2] };
+        const float hi[3] = { x + box->hi[0], y + box->hi[1], z + box->hi[2] };
         for (int face = 0; face < 6; ++face) {
-            const int *n = cube_faces[face].normal, *r = cube_faces[face].right, *u = cube_faces[face].up;
             const uint16_t *uv = box->uv[face];
             const float shift = box->part == PART_GEM ? gem_shift : 0;
             const float u0 = (float)uv[0] / ATLAS_W + TEXEL_INSET / ATLAS_W + shift, u1 = (float)uv[2] / ATLAS_W - TEXEL_INSET / ATLAS_W + shift;
             const float v0 = (float)uv[1] / ATLAS_H + TEXEL_INSET / ATLAS_H, v1 = (float)uv[3] / ATLAS_H - TEXEL_INSET / ATLAS_H;
-            float *out = mesh->items + mesh->count;
-            for (int k = 0; k < 6; ++k, out += VERTEX_FLOATS) {
-                const int s = face_corners[k][0], t = face_corners[k][1];
-                for (int a = 0; a < 3; ++a) {
-                    out[a] = origin[a] + (n[a] + s * r[a] + t * u[a] > 0 ? box->hi[a] : box->lo[a]);
-                    out[3 + a] = (float)n[a];
-                }
-                out[6] = s > 0 ? u1 : u0;
-                out[7] = t > 0 ? v0 : v1;
-            }
+            box_face(mesh->items + mesh->count, face, lo, hi, u0, v0, u1, v1);
             mesh->count += 6 * VERTEX_FLOATS;
             added += 6;
         }
@@ -71,22 +75,14 @@ int sprite_extrude(vx_mesh *mesh, const uint8_t *rgba, int w, int h) {
         for (int x = 0; x < w; ++x) {
             if (rgba[(y * w + x) * 4 + 3] < 128) continue;
             const float lo[3] = { (x - w * 0.5f) * px, (h - 1 - y) * px, -0.5f * px };
+            const float hi[3] = { lo[0] + px, lo[1] + px, lo[2] + px };
             const float u = (x + 0.5f) / w, v = (y + 0.5f) / h; // every corner samples the pixel's centre
             for (int face = 0; face < 6; ++face) {
-                const int *n = cube_faces[face].normal, *r = cube_faces[face].right, *up = cube_faces[face].up;
+                const int *n = cube_faces[face].normal;
                 const int nx = x + n[0], ny = y - n[1]; // the picture's rows go down
                 if (!n[2] && nx >= 0 && nx < w && ny >= 0 && ny < h && rgba[(ny * w + nx) * 4 + 3] >= 128) continue;
                 da_reserve(mesh, mesh->count + 6 * VERTEX_FLOATS);
-                float *out = mesh->items + mesh->count;
-                for (int k = 0; k < 6; ++k, out += VERTEX_FLOATS) {
-                    const int s = face_corners[k][0], t = face_corners[k][1];
-                    for (int a = 0; a < 3; ++a) {
-                        out[a] = lo[a] + (n[a] + s * r[a] + t * up[a] > 0 ? px : 0);
-                        out[3 + a] = (float)n[a];
-                    }
-                    out[6] = u;
-                    out[7] = v;
-                }
+                box_face(mesh->items + mesh->count, face, lo, hi, u, v, u, v);
                 mesh->count += 6 * VERTEX_FLOATS;
                 added += 6;
             }

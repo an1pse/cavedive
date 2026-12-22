@@ -116,7 +116,7 @@ static void fill_cells(const ladder_record *r, block_type b) {
 extern bool ladder_place(game_state *g, const ladder_plan *p) {
     if (g->ladders <= 0 || p->form == LADDER_NONE) return false;
     ladder_record r = { .start = { p->start[0], p->start[1], p->start[2] }, .type = p->type, .length = p->length };
-    nob_da_append(&placed_ladders, r);
+    da_append(&placed_ladders, r);
     fill_cells(&r, r.type);
     if (--g->ladders == 0 && g->held == HELD_LADDER) game_select(g, HELD_TOOL);
     return true;

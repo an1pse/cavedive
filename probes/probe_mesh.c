@@ -105,13 +105,13 @@ static void beacon_mesh(int colour, vx_mesh *out) {
     placed_beacons.count = 0;
     if (colour >= 0) {
         placed_beacon entry = { .pos = { 5, 5, 5 }, .colour = colour };
-        nob_da_append(&placed_beacons, entry);
+        da_append(&placed_beacons, entry);
     }
     world_set_block(5, 5, 5, BEACON);
     vx_chunk *c = &wrld.chunks[0];
     CHECK_INT(mesh_floats(c), (size_t)MODELS[MODEL_BEACON].count * 36 * VERTEX_FLOATS);
     out->count = 0;
-    for (size_t i = 0; i < c->mesh.count; ++i) nob_da_append(out, c->mesh.items[i]);
+    for (size_t i = 0; i < c->mesh.count; ++i) da_append(out, c->mesh.items[i]);
 }
 
 // Gem faces take the art of the entry's colour, 16 pixels apart; with no entry, which a valid state never has, the first.
