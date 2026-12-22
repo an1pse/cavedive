@@ -184,6 +184,7 @@ static void test_caches(game_state *g) {
     CHECK_INT(at[0], 30); CHECK_INT(at[1], 30); CHECK_INT(at[2], 10);
     CHECK(world_get_block(30, 30, 10) == CACHE);
     check_caches_match_blocks();
+    CHECK_INT(caches.items[caches.count - 1].specters, 0); // none are left in a zeroed game
 
     // Partly taken: full at 10, and 2 units stay behind.
     g->carried = 7; voxel_hit h = hit_at(30, 30, 10, 0, 1, 0); dig_state d = {0};
@@ -229,6 +230,15 @@ static void test_caches(game_state *g) {
     world_set_block(2, 30, 10, AIR);
     CHECK(cache_drop(0, 30, 10, 3, at)); CHECK_INT(at[0], 2);
     check_caches_match_blocks();
+
+    // A cache gathers by the stake it was dropped at, as long as any specter is left.
+    game.specters_left = 1; game.stake = 50;
+    world_set_block(60, 30, 10, AIR); CHECK(cache_drop(60, 30, 10, 3, at));
+    CHECK_INT(caches.items[caches.count - 1].specters, 3);
+    game.specters_left = 0;
+    world_set_block(62, 30, 10, AIR); CHECK(cache_drop(62, 30, 10, 3, at));
+    CHECK_INT(caches.items[caches.count - 1].specters, 0);
+    game.stake = 0;
 }
 
 static void test_spawn_floor(void) {

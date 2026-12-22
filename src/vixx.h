@@ -253,6 +253,9 @@ static inline void cell_from_index(uint32_t index, int cell[3]) {
 #define TOOL_TIERS 3
 #define PACK_TIERS 4
 
+#define SPECTERS_WILD 60
+#define SPECTERS_PER_CACHE_MAX 5
+
 typedef enum { HELD_TOOL, HELD_LAMP, HELD_LADDER, HELD_BEACON } held_item;
 
 typedef struct {
@@ -269,6 +272,8 @@ typedef struct {
     float game_time;
     int ladders; // placeable ladders in stock, the one in hand included
     int beacons; // placeable beacons in stock, the one in hand included
+    int specters_left; // wild ones that the blade hasn't killed, 0..SPECTERS_WILD
+    bool has_blade;
 } game_state;
 
 typedef struct {
@@ -303,7 +308,11 @@ typedef struct {
     float spin;     // degrees the bit has turned, from 0 to 360; it keeps its angle while the drill is still
 } held_anim;
 
-typedef struct { int pos[3]; int units; } mineral_cache;
+typedef struct {
+    int pos[3];
+    int units;
+    int specters; // still to be killed at this cache, 0..SPECTERS_PER_CACHE_MAX
+} mineral_cache;
 
 typedef struct {
     mineral_cache *items;
@@ -341,7 +350,7 @@ typedef struct {
 } beacon_list;
 
 #define MENU_COLS 48      // a line's characters, terminator included
-#define MENU_MAX_LINES 16 // at least as many as any screen has
+#define MENU_MAX_LINES 20 // at least as many as any screen has
 
 typedef enum { MENU_NONE, MENU_MACHINE, MENU_PAUSE } menu_kind;
 typedef enum { ACT_NONE, ACT_CLOSE, ACT_SAVE_QUIT, ACT_NEW_GAME } menu_action;
@@ -353,7 +362,7 @@ typedef struct {
     bool spared;     // the machine gave a free lamp as its screen opened
 } menu_state;
 
-typedef enum { ECON_TOOL, ECON_LANTERN, ECON_PACK, ECON_LAMP, ECON_LADDER, ECON_BEACON, ECON_STAKE } econ_kind;
+typedef enum { ECON_TOOL, ECON_LANTERN, ECON_PACK, ECON_LAMP, ECON_LADDER, ECON_BEACON, ECON_BLADE, ECON_STAKE } econ_kind;
 
 extern vx_world wrld;
 extern world_edit_list world_edits; // every player edit since world_generate, in order
@@ -397,7 +406,7 @@ extern vec3s light_tint_at(int x, int y, int z, float flicker); // what the voxe
 extern void chunk_mesh(vx_chunk *chunk);
 extern void chunk_mesh_release(vx_chunk *chunk); // empties chunk->mesh and keeps its buffer for the next chunk_mesh
 
-extern void game_new(game_state *g); // one lamp, in hand; dark full, everything else zero
+extern void game_new(game_state *g); // one lamp, in hand; dark full, every wild specter left, everything else zero
 extern int econ_rate_hundredths(int stake); // what a carried unit sells for, in hundredths of a credit
 extern int econ_sale_total(const game_state *g); // credits for all carried units, rounded down once
 extern int econ_stake_cost(int stake); // price of the next percent
@@ -409,6 +418,8 @@ extern bool econ_buy_pack(game_state *g);
 extern bool econ_buy_lamp(game_state *g);
 extern bool econ_buy_ladder(game_state *g);
 extern bool econ_buy_beacon(game_state *g);
+extern bool econ_buy_blade(game_state *g); // once
+extern int stake_bonus(int stake); // the specters that gather at a cache, and the agate that a blade kill pays
 extern int econ_next_cost(econ_kind kind, const game_state *g); // -1 when maxed
 extern bool game_valid(const game_state *g); // a state that play can reach; loading accepts no other
 extern int game_capacity(const game_state *g);

@@ -9,6 +9,7 @@ static const int CAPACITY[PACK_TIERS] = { 10, 20, 35, 60 };
 #define PLACEABLE_LAMP_COST 40
 #define LADDER_COST 60
 #define LANTERN_COST 1000
+#define BLADE_COST 3000
 #define LANTERN_FUEL 300.0f // seconds
 // Hundredths of a credit per unit sold, so that every percent of stake raises the price.
 #define RATE_BASE 500
@@ -16,6 +17,7 @@ static const int CAPACITY[PACK_TIERS] = { 10, 20, 35, 60 };
 #define STAKE_COST_BASE 50
 #define STAKE_COST_STEP 10 // added per percent already owned
 #define LOSS_FEE_DIVISOR 4 // the machine keeps credits / 4
+#define STAKE_PER_BONUS 25 // percent owned for each step of stake_bonus
 
 #define FUEL_DRAIN 1.0f // per second, unclaimed, while the lantern burns
 #define DARK_DRAIN (1.0f / 30.0f) // per second, unclaimed with no light of your own
@@ -30,6 +32,7 @@ void game_new(game_state *g) {
     g->lamps = 1;
     g->held = HELD_LAMP;
     g->dark = 1.0f;
+    g->specters_left = SPECTERS_WILD;
 }
 
 static bool in_table(int tier, int tiers) { return tier >= 0 && tier < tiers; }
@@ -45,7 +48,8 @@ bool game_valid(const game_state *g) {
         && g->carried >= 0 && g->carried <= game_capacity(g)
         && g->fuel >= 0 && g->fuel <= game_fuel_max(g)
         && g->dark >= 0 && g->dark <= 1
-        && g->game_time >= 0 && g->game_time <= MAX_GAME_TIME;
+        && g->game_time >= 0 && g->game_time <= MAX_GAME_TIME
+        && g->specters_left >= 0 && g->specters_left <= SPECTERS_WILD;
 }
 
 int econ_rate_hundredths(int stake) { return RATE_BASE + RATE_PER_STAKE * stake; }
@@ -53,6 +57,8 @@ int econ_rate_hundredths(int stake) { return RATE_BASE + RATE_PER_STAKE * stake;
 int econ_sale_total(const game_state *g) { return g->carried * econ_rate_hundredths(g->stake) / 100; }
 
 int econ_stake_cost(int stake) { return STAKE_COST_BASE + STAKE_COST_STEP * stake; }
+
+int stake_bonus(int stake) { return 1 + stake / STAKE_PER_BONUS; }
 
 int econ_next_cost(econ_kind kind, const game_state *g) {
     switch (kind) {
@@ -62,6 +68,7 @@ int econ_next_cost(econ_kind kind, const game_state *g) {
     case ECON_LAMP: return PLACEABLE_LAMP_COST;
     case ECON_LADDER: return LADDER_COST;
     case ECON_BEACON: return BEACON_COST;
+    case ECON_BLADE: return g->has_blade ? -1 : BLADE_COST;
     case ECON_STAKE: return g->stake < 100 ? econ_stake_cost(g->stake) : -1;
     }
     return -1;
@@ -122,6 +129,12 @@ bool econ_buy_ladder(game_state *g) {
 bool econ_buy_beacon(game_state *g) {
     if (!pay(g, ECON_BEACON)) return false;
     ++g->beacons;
+    return true;
+}
+
+bool econ_buy_blade(game_state *g) {
+    if (!pay(g, ECON_BLADE)) return false;
+    g->has_blade = true;
     return true;
 }
 

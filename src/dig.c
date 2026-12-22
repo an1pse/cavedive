@@ -117,7 +117,8 @@ extern bool cache_drop(int x, int y, int z, int units, int out[3]) {
             for (int dz = -r; dz <= r; ++dz)
                 for (int dx = -r; dx <= r; ++dx) {
                     if (abs(dx) + abs(dy) + abs(dz) != dist || !world_free_at(x + dx, y + dy, z + dz)) continue;
-                    mineral_cache c = { .pos = { x + dx, y + dy, z + dz }, .units = units };
+                    mineral_cache c = { .pos = { x + dx, y + dy, z + dz }, .units = units,
+                                        .specters = game.specters_left ? stake_bonus(game.stake) : 0 };
                     nob_da_append(&caches, c);
                     change_block(c.pos[0], c.pos[1], c.pos[2], CACHE);
                     for (int i = 0; i < 3; ++i) out[i] = c.pos[i];

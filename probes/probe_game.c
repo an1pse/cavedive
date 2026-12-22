@@ -165,6 +165,20 @@ static void test_beacons(void) {
     g.credits = 100; game_apply_loss(&g); CHECK_INT(g.beacons, 2);
 }
 
+// The blade is bought once, and the count of wild specters is bounded.
+static void test_blade(void) {
+    CHECK_INT(stake_bonus(0), 1); CHECK_INT(stake_bonus(24), 1); CHECK_INT(stake_bonus(25), 2); CHECK_INT(stake_bonus(100), 5);
+    CHECK_INT(stake_bonus(100), SPECTERS_PER_CACHE_MAX);
+    game_state g; game_new(&g);
+    CHECK_INT(g.specters_left, 60); CHECK(!g.has_blade); CHECK_INT(econ_next_cost(ECON_BLADE, &g), 3000);
+    g.credits = 2999; CHECK(!econ_buy_blade(&g)); CHECK(!g.has_blade); CHECK_INT(g.credits, 2999);
+    g.credits = 3000; CHECK(econ_buy_blade(&g)); CHECK(g.has_blade); CHECK_INT(g.credits, 0);
+    g.credits = 9000; CHECK(!econ_buy_blade(&g)); CHECK_INT(econ_next_cost(ECON_BLADE, &g), -1); CHECK_INT(g.credits, 9000);
+    g.specters_left = 0; CHECK(game_valid(&g));
+    g.specters_left = 61; CHECK(!game_valid(&g));
+    g.specters_left = -1; CHECK(!game_valid(&g));
+}
+
 int main(void) {
     game_state g;
     game_new(&g);
@@ -220,6 +234,7 @@ int main(void) {
     test_start_and_holding();
     test_ladders();
     test_beacons();
+    test_blade();
     test_lantern();
     test_survival();
     test_lifeline();
