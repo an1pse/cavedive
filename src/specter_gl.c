@@ -5,6 +5,11 @@
 
 #define BOX_VERTICES 36
 #define ORB_BOXES 3 // crossed, so that an orb looks round
+// The furthest about the foot that the vertex shader can put anything: a cube bursting downward late in a death, which the
+// hem's sway then throws back. Work them out again when its motion changes.
+#define REACH_SIDE 4.2f
+#define REACH_DOWN 1.3f
+#define REACH_UP 3.9f
 
 static GLuint shader, vao, vbo;
 static GLsizei shroud_cubes;
@@ -37,8 +42,9 @@ extern void specters_gl_init(void) {
 }
 
 static bool in_view(const specter *s) {
-    vec3s p = s->position; // with room for the ring and the raised arms
-    return frustum_sees((vx_bounding_box){ { p.x - 1.2f, p.y - 0.5f, p.z - 1.2f }, { p.x + 1.2f, p.y + 2.8f, p.z + 1.2f } });
+    vec3s p = s->position;
+    return frustum_sees((vx_bounding_box){ { p.x - REACH_SIDE, p.y - REACH_DOWN, p.z - REACH_SIDE },
+                                           { p.x + REACH_SIDE, p.y + REACH_UP, p.z + REACH_SIDE } });
 }
 
 // How far through its death, 0..1.

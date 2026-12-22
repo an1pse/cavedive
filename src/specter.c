@@ -506,9 +506,8 @@ extern void specters_reset(uint32_t seed, vec3s player_feet) {
 }
 
 static void die(specter *s) {
-    s->mood = SPECTER_DYING;
+    s->mood = SPECTER_DYING; // keeps its lunge, so that it dies in the pose it had; a dying one never strikes
     s->dying = 0;
-    s->lunge = 0;
     s->lunging = false;
 }
 

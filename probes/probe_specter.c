@@ -231,6 +231,14 @@ static void test_hits(void) {
     CHECK(specters.items[0].lunge > 0.3f);
     CHECK_INT(run(feet(103, 30, 100), 0, 0.3f), 0);
 
+    tunnel(130); // killed in mid-lunge: it dies in that pose, and never hits
+    spawn(101, 30, 100, SPECTER_CALM);
+    run(feet(100, 30, 100), 10, 0.2f);
+    float lunge = specters.items[0].lunge;
+    specter_kill(0, BY_DRILL);
+    CHECK_INT(run(feet(100, 30, 100), 10, 0.5f), 0);
+    CHECK_NEAR(specters.items[0].lunge, lunge, 0);
+
     rock(); // rock between: two cells that meet at an edge only, so the centres are 1.42 apart
     air_box(100, 30, 100, 100, 31, 100);
     air_box(101, 30, 101, 101, 31, 101);
