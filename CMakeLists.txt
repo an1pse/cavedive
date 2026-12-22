@@ -114,6 +114,7 @@ cavedive_probe(compass)
 cavedive_probe(menu)
 cavedive_probe(viewmodel)
 cavedive_probe(model)
+target_compile_definitions(probe_model PRIVATE ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 cavedive_probe(mixer)
 cavedive_probe(sound_events)
 if(NOT WIN32) # they use POSIX calls to make writing and allocating fail

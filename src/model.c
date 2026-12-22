@@ -162,25 +162,26 @@ mat4s held_mvp(model_id m, float aspect, float dx, float dy) {
     return held_project(model, aspect, dx, dy);
 }
 
-// The blade stands upright in the lower left, mirrored from the items, its grip cut off by the screen's bottom edge. It is
-// anchored at its grip's end and turns about that: the hand. A swing carries the tip across towards the crosshair and away.
+// The blade stands upright in the lower left, mirrored from the picture so that its edge faces the middle, its grip cut off by
+// the screen's bottom edge. It is anchored at its grip's end and turns about that: the hand, which stays below the screen. A
+// swing carries the tip towards the crosshair and away. The anchor keeps the grip clear of the HUD's bottom row at its widest,
+// and the swing is short enough to stay off the right hand.
 #define BLADE_SIZE 0.5f     // blocks: a side of the picture, so some 1.4 times that from grip to tip
 #define BLADE_TURN (-45.0f) // degrees in the screen's plane, anticlockwise: stands the picture's diagonal up
 #define BLADE_YAW (-20.0f)  // shows the thickness of the pixels
-static const vec3s BLADE_AT = { .x = -0.62f, .y = -0.68f, .z = -1.0f };
+static const vec3s BLADE_AT = { .x = -0.27f, .y = -0.68f, .z = -1.0f };
 // At the middle of a swing, on top of the rest pose.
-#define SWING_ROLL (-60.0f)
+#define SWING_ROLL (-15.0f)
 #define SWING_PITCH (-35.0f)
-static const vec3s SWING_MOVE = { .x = 0.2f, .y = 0.12f };
 
 mat4s blade_mvp(float aspect, float dx, float dy, float swing) {
     const float s = sinf(PI * swing); // out and back
-    const vec3s at = glms_vec3_add(held_anchor(BLADE_AT, aspect), glms_vec3_scale(SWING_MOVE, s));
-    mat4s model = glms_translate(glms_mat4_identity(), at);
+    mat4s model = glms_translate(glms_mat4_identity(), held_anchor(BLADE_AT, aspect));
     model = glms_rotate(model, to_radian(SWING_ROLL) * s, (vec3s){ 0, 0, 1 });
     model = glms_rotate(model, to_radian(SWING_PITCH) * s, (vec3s){ 1, 0, 0 });
     model = glms_rotate(model, to_radian(BLADE_YAW), (vec3s){ 0, 1, 0 });
     model = glms_scale(model, (vec3s){ BLADE_SIZE, BLADE_SIZE, BLADE_SIZE });
+    model = glms_rotate(model, PI, (vec3s){ 0, 1, 0 }); // half round, which mirrors the flat picture and keeps its winding
     model = glms_rotate(model, to_radian(BLADE_TURN), (vec3s){ 0, 0, 1 });
     model = glms_translate(model, glms_vec3_scale(BLADE_END, -1));
     return held_project(model, aspect, dx, dy);

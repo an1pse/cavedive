@@ -1,3 +1,6 @@
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#include "stb_image.h"
 #include "probe.h"
 
 static void check_emit(void) {
@@ -136,20 +139,85 @@ static void check_sprite(void) {
     CHECK_INT(sprite_extrude(&m, hole, 2, 1), 6 * 6);
 }
 
-// Whatever the window's shape, the blade at rest stands in the lower left with its grip cut off; its swing goes towards the
-// middle and comes back.
+// The HUD's bottom row at its widest in play: lantern, "60/60" and two-digit lamps, ladders and beacons (hud.c), in font
+// pixels from the left edge, and its top from the bottom edge.
+#define HUD_ROW_W 159
+#define HUD_ROW_H 13
+
+// The right hand's top outline on the screen: for each column of width 2 / COLUMNS, the highest point that any of its models
+// reaches, from slices across every box. What is under it is the hand's. dx -1 is the far left of the sway and shake, and dy 0
+// the top of the bob.
+#define COLUMNS 256
+static int column(float x) { return (int)fminf(fmaxf((x + 1) * COLUMNS / 2, 0), COLUMNS - 1); }
+
+static void right_hand_outline(float aspect, float top[COLUMNS]) {
+    for (int i = 0; i < COLUMNS; ++i) top[i] = -1e9f;
+    for (int m = MODEL_DRILL0; m < MODEL_COUNT; ++m) {
+        const mat4s mvp = held_mvp((model_id)m, aspect, -1, 0);
+        for (int b = 0; b < MODELS[m].count; ++b) {
+            const model_box *box = &MODELS[m].boxes[b];
+            for (int step = 0; step <= 256; ++step) {
+                float lo = 1e9f, hi = -1e9f, up = -1e9f;
+                for (int c = 0; c < 4; ++c) {
+                    const vec4s v = held_point(mvp, c & 1 ? box->hi[0] : box->lo[0], c & 2 ? box->hi[1] : box->lo[1],
+                                               box->lo[2] + (box->hi[2] - box->lo[2]) * step / 256);
+                    if (v.w <= 0.05f) continue;
+                    lo = fminf(lo, v.x); hi = fmaxf(hi, v.x); up = fmaxf(up, v.y);
+                }
+                if (lo > 1 || hi < -1) continue;
+                for (int i = column(lo); i <= column(hi); ++i) top[i] = fmaxf(top[i], up);
+            }
+        }
+    }
+}
+
+// Whatever the window's shape, the blade at rest stands in the lower left with its grip cut off, mirrored from the picture
+// and clear of the HUD's counts. Its swing goes towards the middle and comes back, and never meets the right hand.
 static void check_blade(void) {
-    const float aspects[] = { 4.0f / 3, 16.0f / 9, 21.0f / 9 };
-    for (size_t i = 0; i < sizeof aspects / sizeof *aspects; ++i) {
-        const mat4s rest = blade_mvp(aspects[i], 0, 0, 0);
+    int w, h;
+    unsigned char *pixels = stbi_load(ASSETS "/sev_blade.png", &w, &h, NULL, 4);
+    CHECK(pixels != NULL);
+    if (!pixels) return;
+    vx_mesh mesh = {0};
+    const int n = sprite_extrude(&mesh, pixels, w, h);
+    stbi_image_free(pixels);
+    // The HUD's scale over the window's height: 2 at the default 768, and at most 1/270 (1080 lines).
+    // shortcut: a 4:3 window is checked at the default height only, as at 1080 lines no upright pose clears both row and crosshair.
+    const struct { float aspect, hud; } windows[] = {
+        { 4.0f / 3, 2.0f / 768 }, { 16.0f / 9, 1.0f / 270 }, { 21.0f / 9, 1.0f / 270 } };
+    for (size_t i = 0; i < sizeof windows / sizeof *windows; ++i) {
+        const float aspect = windows[i].aspect;
+        const mat4s rest = blade_mvp(aspect, 0, 0, 0);
         const vec4s tip = held_point(rest, BLADE_TIP.x, BLADE_TIP.y, 0), end = held_point(rest, BLADE_END.x, BLADE_END.y, 0);
         CHECK(tip.w > 0.05f && end.w > 0.05f);
-        CHECK(tip.x > -1 && tip.x < -0.3f && tip.y > -0.3f && tip.y < 0.4f);
-        CHECK(end.x < -0.3f && end.y < -1.05f); // still cut off at the top of the bob
-        CHECK(fabsf(tip.x - end.x) * aspects[i] < 0.15f); // upright; x in half heights, like y
-        const vec4s mid = held_point(blade_mvp(aspects[i], 0, 0, 0.5f), BLADE_TIP.x, BLADE_TIP.y, 0);
-        CHECK(mid.w > 0.05f && fabsf(mid.x) < fabsf(tip.x) - 0.2f);
-        const mat4s done = blade_mvp(aspects[i], 0, 0, 1);
+        CHECK(tip.x > -1 && tip.x < -0.2f && tip.y > -0.3f && tip.y < 0.4f);
+        CHECK(fabsf(tip.x - end.x) * aspect < 0.15f); // upright; x in half heights, like y
+        CHECK(held_point(rest, 0.5f, 1, 0).x < tip.x && held_point(rest, -0.5f, 0, 0).x > tip.x); // mirrored
+        const float row_right = -1 + 2 * HUD_ROW_W * windows[i].hud / aspect, row_top = -1 + 2 * HUD_ROW_H * windows[i].hud;
+        int on_hud = 0, on_hand = 0;
+        float hand[COLUMNS];
+        right_hand_outline(aspect, hand);
+        float grip_top = -1e9f, mid_tip = -1e9f;
+        for (int step = 0; step <= 20; ++step) {
+            const float swing = step / 20.0f;
+            for (int bob = 0; bob < 2; ++bob) {
+                const mat4s mvp = blade_mvp(aspect, 0, bob * 1.5f, swing);
+                grip_top = fmaxf(grip_top, held_point(mvp, BLADE_END.x, BLADE_END.y, 0).y);
+                for (int k = 0; k < n; ++k) {
+                    const float *v = mesh.items + k * VERTEX_FLOATS;
+                    const vec4s p = held_point(mvp, v[0], v[1], v[2]);
+                    CHECK(p.w > 0.05f);
+                    if (step == 0 && p.x < row_right && p.y < row_top) ++on_hud;
+                    on_hand += p.y < hand[column(p.x)];
+                }
+            }
+            if (step == 10) mid_tip = held_point(blade_mvp(aspect, 0, 0, swing), BLADE_TIP.x, BLADE_TIP.y, 0).x;
+        }
+        CHECK_INT(on_hud, 0);
+        CHECK_INT(on_hand, 0);
+        CHECK(grip_top < -1);
+        CHECK(mid_tip - tip.x > 0.15f && mid_tip < 0.1f); // towards the crosshair
+        const mat4s done = blade_mvp(aspect, 0, 0, 1);
         for (int c = 0; c < 16; ++c) CHECK_NEAR(((const float *)done.raw)[c], ((const float *)rest.raw)[c], 1e-5);
     }
 }

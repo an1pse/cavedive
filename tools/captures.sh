@@ -56,6 +56,7 @@ shot blade CAVEDIVE_BLADE=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0
 shot blade_close CAVEDIVE_BLADE=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
 shot blade_swing CAVEDIVE_BLADE=swing CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
 shot blade_with_ladder CAVEDIVE_BLADE=1 CAVEDIVE_LADDERS=5 CAVEDIVE_HELD=ladder
+shot blade_full_hud CAVEDIVE_BLADE=1 CAVEDIVE_LANTERN=1 CAVEDIVE_LADDERS=12 CAVEDIVE_BEACONS=12
 [ -n "$original" ] || exit 0
 for f in "$original"/*.ppm; do cmp "$f" "$out/$(basename "$f")"; done
 echo "all captures identical"
