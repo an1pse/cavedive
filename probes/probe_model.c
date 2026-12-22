@@ -171,8 +171,9 @@ static void right_hand_outline(float aspect, float top[COLUMNS]) {
     }
 }
 
-// Whatever the window's shape, the blade at rest stands in the lower left with its grip cut off, mirrored from the picture
-// and clear of the HUD's counts. Its swing goes towards the middle and comes back, and never meets the right hand.
+// From 4:3 to 21:9 the blade at rest stands in the lower left, mirrored from the picture, and its swing goes towards the middle
+// and comes back, the grip cut off and never meeting the right hand. It clears the HUD's counts at their widest in the
+// default 1366x768 window only: in 16:10 and 4:3 windows of that height, and at larger HUD scales, it covers the last of them.
 static void check_blade(void) {
     int w, h;
     unsigned char *pixels = stbi_load(ASSETS "/sev_blade.png", &w, &h, NULL, 4);
@@ -181,19 +182,18 @@ static void check_blade(void) {
     vx_mesh mesh = {0};
     const int n = sprite_extrude(&mesh, pixels, w, h);
     stbi_image_free(pixels);
-    // The HUD's scale over the window's height: 2 at the default 768, and at most 1/270 (1080 lines).
-    // shortcut: a 4:3 window is checked at the default height only, as at 1080 lines no upright pose clears both row and crosshair.
-    const struct { float aspect, hud; } windows[] = {
-        { 4.0f / 3, 2.0f / 768 }, { 16.0f / 9, 1.0f / 270 }, { 21.0f / 9, 1.0f / 270 } };
-    for (size_t i = 0; i < sizeof windows / sizeof *windows; ++i) {
-        const float aspect = windows[i].aspect;
+    const float aspects[] = { 4.0f / 3, 16.0f / 9, 21.0f / 9 };
+    for (size_t i = 0; i < sizeof aspects / sizeof *aspects; ++i) {
+        const float aspect = aspects[i];
         const mat4s rest = blade_mvp(aspect, 0, 0, 0);
         const vec4s tip = held_point(rest, BLADE_TIP.x, BLADE_TIP.y, 0), end = held_point(rest, BLADE_END.x, BLADE_END.y, 0);
         CHECK(tip.w > 0.05f && end.w > 0.05f);
         CHECK(tip.x > -1 && tip.x < -0.2f && tip.y > -0.3f && tip.y < 0.4f);
         CHECK(fabsf(tip.x - end.x) * aspect < 0.15f); // upright; x in half heights, like y
         CHECK(held_point(rest, 0.5f, 1, 0).x < tip.x && held_point(rest, -0.5f, 0, 0).x > tip.x); // mirrored
-        const float row_right = -1 + 2 * HUD_ROW_W * windows[i].hud / aspect, row_top = -1 + 2 * HUD_ROW_H * windows[i].hud;
+        // The row in the default window, where the HUD's scale is 2.
+        const bool hud = i == 1;
+        const float row_right = -1 + 2 * 2.0f * HUD_ROW_W / 1366, row_top = -1 + 2 * 2.0f * HUD_ROW_H / 768;
         int on_hud = 0, on_hand = 0;
         float hand[COLUMNS];
         right_hand_outline(aspect, hand);
@@ -207,7 +207,7 @@ static void check_blade(void) {
                     const float *v = mesh.items + k * VERTEX_FLOATS;
                     const vec4s p = held_point(mvp, v[0], v[1], v[2]);
                     CHECK(p.w > 0.05f);
-                    if (step == 0 && p.x < row_right && p.y < row_top) ++on_hud;
+                    if (hud && step == 0 && p.x < row_right && p.y < row_top) ++on_hud;
                     on_hand += p.y < hand[column(p.x)];
                 }
             }

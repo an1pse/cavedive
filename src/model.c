@@ -164,12 +164,13 @@ mat4s held_mvp(model_id m, float aspect, float dx, float dy) {
 
 // The blade stands upright in the lower left, mirrored from the picture so that its edge faces the middle, its grip cut off by
 // the screen's bottom edge. It is anchored at its grip's end and turns about that: the hand, which stays below the screen. A
-// swing carries the tip towards the crosshair and away. The anchor keeps the grip clear of the HUD's bottom row at its widest,
-// and the swing is short enough to stay off the right hand.
+// swing carries the tip towards the crosshair and away, and is short enough to stay off the right hand. The anchor is as far
+// left as clears the HUD's bottom row at its widest in the default 1366x768 window. In 16:10 and 4:3 windows, and at larger
+// HUD scales, it covers the last counts of a full row: the owner prefers that to a blade near the middle.
 #define BLADE_SIZE 0.5f     // blocks: a side of the picture, so some 1.4 times that from grip to tip
 #define BLADE_TURN (-45.0f) // degrees in the screen's plane, anticlockwise: stands the picture's diagonal up
 #define BLADE_YAW (-20.0f)  // shows the thickness of the pixels
-static const vec3s BLADE_AT = { .x = -0.27f, .y = -0.68f, .z = -1.0f };
+static const vec3s BLADE_AT = { .x = -0.48f, .y = -0.68f, .z = -1.0f };
 // At the middle of a swing, on top of the rest pose.
 #define SWING_ROLL (-15.0f)
 #define SWING_PITCH (-35.0f)
