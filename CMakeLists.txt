@@ -27,6 +27,7 @@ set(CAVEDIVE_CORE
     src/beacon.c
     src/flood.c
     src/specter.c
+    src/specter_shape.c
     src/model.c
     src/compass.c
     src/menu.c
@@ -56,6 +57,7 @@ add_executable(cavedive WIN32 MACOSX_BUNDLE
     src/atlas.c
     src/light_gl.c
     src/model_gl.c
+    src/specter_gl.c
     src/post.c
     src/ui.c
     src/hud.c
@@ -101,6 +103,7 @@ cavedive_probe(ladder)
 cavedive_probe(beacon)
 cavedive_probe(flood)
 cavedive_probe(specter)
+cavedive_probe(specter_shape)
 cavedive_probe(player)
 cavedive_probe(compass)
 cavedive_probe(menu)

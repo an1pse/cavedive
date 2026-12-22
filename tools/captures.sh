@@ -39,6 +39,15 @@ shot lamp_close CAVEDIVE_OBJECT_DEMO=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDI
 shot cache_close CAVEDIVE_OBJECT_DEMO=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_CAMERA="256.7,45.5,258.6,-90,-22"
 shot beacon_close CAVEDIVE_OBJECT_DEMO=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_DARK=0.9 CAVEDIVE_CAMERA="258.7,45.3,258.5,-90,-12"
 shot machine_keys CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_CAMERA="256,46.6,257.6,-90,-20"
+# A specter in the dark tunnel, held still: 3 blocks ahead by the lantern, and 10 blocks ahead in the dark, where only its
+# mood must show. The tool is in hand, so that no lamp lights the tunnel.
+look="253,45.12,274,90,-14"
+shot specter_calm CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,277,-90,calm"
+shot specter_hunting CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,277,-90,hunting"
+shot specter_burning CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,277,-90,burning"
+shot specter_dying CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,277,-90,dying"
+shot specter_far CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,284,-90,calm"
+shot specter_far_hunting CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,284,-90,hunting"
 [ -n "$original" ] || exit 0
 for f in "$original"/*.ppm; do cmp "$f" "$out/$(basename "$f")"; done
 echo "all captures identical"

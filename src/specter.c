@@ -11,7 +11,6 @@
 #define CALL_STEPS 24     // how far a drill kill is heard; no more than FLOOD_RADIUS
 #define NOTICE_RANGE 1.0f // noticed this near, whatever the noise
 #define ROCK_HEARING 3.0f // through rock a noise is heard within 1/ROCK_HEARING of it in a straight line
-#define BURN_TIME 4.0f    // seconds of light that destroy one
 #define BURN_COOLING 0.5f // per second in the dark
 #define ROOM_REACH 1.0f   // the machine room destroys a body this near its box
 #define HIT_RANGE 1.5f    // between the bodies' centres
@@ -21,8 +20,6 @@
 #define GUARD_RANGE 4.0f
 #define SLEEP_RANGE 64.0f
 #define ANGER_TIME 0.33f
-#define DYING_SHOWN 0.8f  // seconds an entry stays after it died
-#define BURNT_SHOWN 1.6f  // the same after burning away, which is slower
 #define RETURN_TIME 300.0f // of game time
 #define RETURN_RETRY 1.0f
 #define RETURN_PLAYER_GAP 32.0f
@@ -492,6 +489,7 @@ extern void specters_clear(void) {
     specters.count = 0;
     returns.count = 0;
     fills = 0;
+    next_seed = 0; // a capture's looks the same however many came before it
     quiet = true;
 }
 

@@ -71,6 +71,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 
 - Two pairs of functions repeat the same maths in C and in the voxel shader, so change both together: `light_tint_at` (`light.c`) and the shader's light formulas, and `light_sample_point` (`model.c`) and `sample_point`. The light constants in `vixx.h` must stay plain literals, because `shaders.c` pastes them into the shader.
 - `LAMP`, `CACHE` and `BEACON` cells are baked into the chunk mesh as models. `MACHINE_*` cells mesh to nothing, and `machine_draw` draws the machine once, near the end of `draw`, followed by `room_lights_draw` for the ceiling fixtures.
+- Specters are drawn last in `draw` (`specter_gl.c`), from the cubes of `specter_shape.c`; all their motion is in the vertex shader. It shares the voxel shader's light formulas through `LIGHT_GLSL` (`shaders.c`) and needs the light texture on unit 1.
 - Keep the near plane at 0.1. At 1.0 the player saw through nearby walls.
 - `chunk_mesh` must stay fast: one dig re-meshes up to 3 whole chunks in a frame. Time it with idle gaps between calls, as in play. A tight loop reads several times too fast.
 - `draw` expects blending to be off, and `ui_end` turns it off again.

@@ -427,6 +427,9 @@ typedef enum { SPECTER_CALM, SPECTER_HUNTING, SPECTER_SEARCHING, SPECTER_CALLED,
 typedef enum { BY_DRILL, BY_BLADE, BY_LIGHT, BY_ROOM } specter_end;
 #define SPECTER_HALF_WIDTH 0.3f
 #define SPECTER_HEIGHT 1.9f
+#define BURN_TIME 4.0f    // seconds of light that destroy one
+#define DYING_SHOWN 0.8f  // seconds an entry stays after it died
+#define BURNT_SHOWN 1.6f  // the same after burning away, which is slower
 typedef struct {
     vec3s position;      // centre of the body's foot, like the player's
     float yaw;           // degrees, as the camera's
@@ -462,6 +465,17 @@ extern int specters_update(const specter_frame *f);       // hits landed on the 
 extern void specter_kill(size_t i, specter_end by);
 extern void specters_calm(void); // after a loss
 extern bool specters_guard(int x, int y, int z); // a living one is within 4 blocks of this block
+
+// The ringed shroud (specter_shape.c): its cubes and orbs, about the foot of the body, y up and the front towards +z.
+typedef enum { SHROUD_BODY, SHROUD_LEFT_ARM, SHROUD_RIGHT_ARM, SHROUD_HEM, SHROUD_STRAND } shroud_part;
+// edge: 0 inside .. 1 loose; h, k: random. along: down an arm, the hem or a strand. On a strand, h is shared by the whole
+// strand and k is how far below its root the cube hangs.
+typedef struct { vec3s at; float size, edge, h, k, along; uint8_t part; } shroud_cube;
+#define SHROUD_MAX_CUBES 1200
+extern int shroud_build(shroud_cube out[], int max); // the same every time; how many there are
+typedef struct { vec3s at; float radius; } shroud_orb;
+#define SHROUD_ORBS 13 // 5 inside, 8 in the ring
+extern void shroud_orbs(float time, float anger, uint32_t seed, shroud_orb out[SHROUD_ORBS]);
 
 extern void chunk_mesh(vx_chunk *chunk);
 extern void chunk_mesh_release(vx_chunk *chunk); // empties chunk->mesh and keeps its buffer for the next chunk_mesh

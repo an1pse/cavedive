@@ -16,6 +16,9 @@ static inline vec4s atlas_tile_uv(int tile) {
 }
 
 extern void models_gl_init(GLuint atlas_texture); // builds the GPU buffers of the models that are drawn on their own: the machine, the room light and the held ones; after the atlas
+extern void specters_gl_init(void); // builds the shroud's buffer
+extern void specters_draw(float game_time); // at the end of draw(), inside the darkness pass
+extern bool frustum_sees(vx_bounding_box bb); // whether any of the box is in view, as of draw's camera
 extern void chunk_upload(vx_chunk *chunk); // sends chunk->mesh to the GPU and releases it
 extern void chunk_rebuild_around(int x, int z); // re-mesh and upload every chunk a block change there affects
 
