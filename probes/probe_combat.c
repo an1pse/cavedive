@@ -27,7 +27,7 @@ static void tunnel(void) {
 
 static void spawn(float x) { specter_add((vec3s){ x, 29.55f, 100 }, SPECTER_CALM); }
 
-static int aimed(void) { return specter_aimed(eye, ahead, REACH, 0); }
+static int aimed(void) { return specter_aimed(eye, ahead, COMBAT_REACH, 0); }
 
 // One frame of the drill held on whatever is aimed at.
 static fight_result frame(int at) {
@@ -60,9 +60,9 @@ static void test_aim(void) {
     tunnel();
     spawn(102.5f);
     CHECK_INT(aimed(), 0);
-    specters.items[0].position.x = 106.2f; // its face 5.9 from the eye, for both weapons
+    specters.items[0].position.x = 103.2f; // its face 2.9 from the eye, for both weapons
     CHECK_INT(aimed(), 0);
-    specters.items[0].position.x = 106.4f; // 6.1
+    specters.items[0].position.x = 103.4f; // 3.1
     CHECK_INT(aimed(), -1);
     specters.items[0].position.x = 102.5f;
     world_write_block(101, 31, 100, STONE);
@@ -179,7 +179,7 @@ static int hits;
 static fight_result drill_frame(bool held, float noise, float dt) {
     const vec3s from = { stand.x, stand.y + 1.62f, stand.z };
     const vec3s to = glms_vec3_add(specters.items[0].position, (vec3s){ 0, SPECTER_HEIGHT / 2, 0 });
-    const int at = specter_aimed(from, glms_vec3_normalize(glms_vec3_sub(to, from)), REACH, combat.target);
+    const int at = specter_aimed(from, glms_vec3_normalize(glms_vec3_sub(to, from)), COMBAT_REACH, combat.target);
     combat_step(&game, dt);
     fight_result r = drill_fight(&game, at, held, dt);
     hits += specters_update(&(specter_frame){ .dt = dt, .feet = stand, .noise = noise, .drilled = combat_drilled() });
@@ -226,7 +226,7 @@ static void test_drilled(void) {
     CHECK_NEAR(specters.items[0].position.x, 102.25f, 0.01);
 
     // From the edge of the reach it dies just before it would hit; any nearer and it hits first.
-    const float away[] = { 3.25f, 3.0f, 2.5f, 2.0f, 1.5f };
+    const float away[] = { 3.2f, 3.0f, 2.5f, 2.0f, 1.5f };
     for (int i = 0; i < 5; ++i) {
         float killed, hit;
         race(away[i], &killed, &hit);
@@ -240,7 +240,7 @@ static void test_drilled(void) {
 static fight_result level_frame(void) {
     const vec3s from = { stand.x, stand.y + 1.62f, stand.z };
     combat_step(&game, DT);
-    fight_result r = drill_fight(&game, specter_aimed(from, ahead, REACH, combat.target), true, DT);
+    fight_result r = drill_fight(&game, specter_aimed(from, ahead, COMBAT_REACH, combat.target), true, DT);
     hits += specters_update(&(specter_frame){ .dt = DT, .feet = stand, .noise = 18, .drilled = combat_drilled() });
     return r;
 }
@@ -262,7 +262,7 @@ static void test_two(void) {
 
     // The one not drilled comes at full speed, and hits while the other is the target.
     tunnel();
-    spawn(104);
+    spawn(103);
     hits = 0;
     for (int i = 0; i < 6; ++i) level_frame();
     const int first = combat.target;
@@ -276,9 +276,9 @@ static void test_two(void) {
     spawn(103);
     specter_add((vec3s){ 100, 29.55f, 103 }, SPECTER_CALM);
     const vec3s from = { 100, 31, 100 }, aside = { 0, 0, 1 };
-    for (int i = 0; i < 30; ++i) frame(specter_aimed(from, ahead, REACH, combat.target));
+    for (int i = 0; i < 30; ++i) frame(specter_aimed(from, ahead, COMBAT_REACH, combat.target));
     CHECK_INT(combat.target, (int)specters.items[0].seed);
-    for (int i = 0; i < 30; ++i) frame(specter_aimed(from, aside, REACH, combat.target));
+    for (int i = 0; i < 30; ++i) frame(specter_aimed(from, aside, COMBAT_REACH, combat.target));
     CHECK_INT(combat.target, (int)specters.items[1].seed);
     CHECK_NEAR(combat.progress, 0.5f / 1.5f, 1e-3);
 }

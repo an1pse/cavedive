@@ -482,6 +482,7 @@ extern void specters_calm(void); // after a loss
 extern bool specters_guard(int x, int y, int z); // a living one is within 4 blocks of this block
 
 // Killing them (combat.c): the drill and its heat, and the blade.
+#define COMBAT_REACH 3.0f
 #define OVERHEAT_TIME 20.0f // seconds an overheated drill neither digs nor kills
 #define SWING_TIME 0.35f    // seconds of one swing of the blade
 // The index of the nearest living one whose body the look (a unit vector) meets within reach, nothing solid nearer; -1. The

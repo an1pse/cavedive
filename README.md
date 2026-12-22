@@ -57,9 +57,9 @@ When the meter is empty, you wake up at the machine, which keeps a quarter of yo
 
 Sixty specters drift through the dark tunnels. They are blind and hunt by sound: walking is heard nearby, jumping farther, and the drill farthest. Crouched steps aren't heard, but one right beside you notices you anyway. A hit takes a quarter of the DARK meter, which then doesn't refill for 3 seconds. No block can be dug close to one. Light burns them, and the machine room destroys them, but they come back. More of them gather around a cache that you left behind.
 
-- **Drill.** Hold left click for a second and a half on a specter, as far off as you can dig. The drill slows it, but it keeps coming. The motor is loud, and each kill calls the others nearby. A specter killed this way comes back.
+- **Drill.** Hold left click for a second and a half on a specter within 3 blocks. The drill slows it, but it keeps coming. The motor is loud, and each kill calls the others nearby. A specter killed this way comes back.
 - **Overheating.** Kills less than 20 seconds apart are a streak. The drill overheats after one, the better drill after two, and the best drill after three. For 20 seconds it neither digs nor kills, while its bit glows and cools. A newly bought drill comes cool.
-- **Severance Blade.** The machine sells it once, for 3000CR. Right click a specter, as far off as you can dig, to kill it for good. It calls no others and never overheats, and each kill puts agate in your pack, more with a bigger stake. What doesn't fit is lost. After the last specter, the cave is clear.
+- **Severance Blade.** The machine sells it once, for 3000CR. Right click a specter within 3 blocks to kill it for good. It calls no others and never overheats, and each kill puts agate in your pack, more with a bigger stake. What doesn't fit is lost. After the last specter, the cave is clear.
 
 ### Ladders
 
