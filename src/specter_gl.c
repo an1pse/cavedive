@@ -35,7 +35,7 @@ extern void specters_gl_init(void) {
     glVertexAttribPointer(2, 1, GL_UNSIGNED_BYTE, GL_FALSE, sizeof *cubes, (void*)offsetof(shroud_cube, part));
 
     shader = specter_shader_create();
-#define FIND(name) uniforms.name = glGetUniformLocation(shader, #name)
+#define FIND(name) uniforms.name = uniform_find(shader, #name)
     FIND(view); FIND(projection); FIND(foot); FIND(yaw); FIND(anger); FIND(burn); FIND(lunge); FIND(dying);
     FIND(time); FIND(flicker); FIND(mode); FIND(orbs); FIND(orb_centre);
 #undef FIND

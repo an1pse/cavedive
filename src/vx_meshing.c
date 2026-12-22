@@ -49,7 +49,7 @@ typedef float face_vertices[6][VERTEX_FLOATS];
 
 // Block b's face in its tile, b - 1.
 static void make_face(block_type b, int face, face_vertices out) {
-    const int *n = cube_faces[face].normal, *r = cube_faces[face].right, *u = cube_faces[face].up;
+    const int *n = cube_faces[face].normal;
     float lo[3], hi[3], size[3];
     block_box(b, lo, hi);
     for (int a = 0; a < 3; ++a) size[a] = hi[a] - lo[a];
@@ -62,15 +62,7 @@ static void make_face(block_type b, int face, face_vertices out) {
     const float u0 = tile.x + (float)art.lo[0] / ATLAS_W + UV_INSET_U, u1 = tile.x + (float)art.hi[0] / ATLAS_W - UV_INSET_U;
     const float v0 = tile.y + (float)art.lo[1] / ATLAS_H + UV_INSET_V, v1 = tile.y + (float)art.hi[1] / ATLAS_H - UV_INSET_V;
 
-    for (int i = 0; i < 6; ++i) {
-        int s = face_corners[i][0], t = face_corners[i][1];
-        for (int a = 0; a < 3; ++a) {
-            out[i][a] = n[a] + s * r[a] + t * u[a] > 0 ? hi[a] : lo[a];
-            out[i][3 + a] = n[a];
-        }
-        out[i][6] = s > 0 ? u1 : u0;
-        out[i][7] = t > 0 ? v0 : v1;
-    }
+    box_face(out[0], face, lo, hi, u0, v0, u1, v1);
 }
 
 // Appends a face, moved to chunk-local (x, y, z).

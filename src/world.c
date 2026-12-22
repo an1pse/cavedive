@@ -73,7 +73,7 @@ extern bool world_write_block(int x, int y, int z, block_type block) {
 extern bool world_set_block(int x, int y, int z, block_type block) {
     if (!world_write_block(x, y, z, block)) return false;
     world_edit edit = { .index = LIGHT_INDEX(x, y, z), .type = block };
-    nob_da_append(&world_edits, edit);
+    da_append(&world_edits, edit);
     return true;
 }
 

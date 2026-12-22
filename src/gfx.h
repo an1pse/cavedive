@@ -12,6 +12,7 @@ extern GLuint atlas_load(void);
 
 // The held pass (model_gl.c): what is in hand, drawn over the finished frame.
 typedef struct { GLuint vao, vbo; GLsizei vertices; } gpu_mesh;
+extern void vertex_layout(void); // describes VERTEX_FLOATS vertices to the bound VAO, from the bound VBO
 extern gpu_mesh gpu_mesh_upload(vx_mesh *mesh); // of VERTEX_FLOATS vertices, which are freed
 extern void held_pass_begin(GLuint texture, vec3s tint); // clears the depth buffer, so that no wall cuts into what follows
 extern void held_part_draw(gpu_mesh part, mat4s mvp, mat3s normals, float heat);

@@ -272,9 +272,9 @@ static void test_round_trip(void) {
     world_generate(WORLD_SEED); game_new(&game); caches.count = 0; placed_beacons.count = 0;
     game.held = HELD_TOOL; // so that a loaded `held` can't be a leftover
     placed_beacon stale = { .pos = { 100, 30, 101 }, .colour = 4 };
-    nob_da_append(&placed_beacons, stale);
+    da_append(&placed_beacons, stale);
     ladder_record leftover = { .start = { 100, 30, 101 }, .type = LADDER_NX, .length = 2 };
-    nob_da_append(&placed_ladders, leftover);
+    da_append(&placed_ladders, leftover);
     vec3s feet; float yaw, pitch;
     CHECK(save_read(path, &feet, &yaw, &pitch));
     // The colours are back as soon as save_read returns, which is what the first meshing reads.
@@ -577,7 +577,7 @@ static void test_large_save(void) {
     for (int z = 100; z < 190; ++z) for (int y = 10; y < 50; ++y) for (int x = 40; x < 100; ++x) {
         const ladder_record r = { .start = { x, y, z }, .type = LADDER_NX, .length = 1 };
         world_set_block(x, y, z, LADDER_NX);
-        nob_da_append(&placed_ladders, r);
+        da_append(&placed_ladders, r);
     }
     saved = full_snapshot();
     CHECK(save_write(path, (vec3s){ 60, 20, 120 }, 0, 0));

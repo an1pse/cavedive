@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <string.h>
 #include "vixx.h"
 
 // Hardness is the seconds a block takes at tool speed 1.
@@ -120,7 +121,7 @@ extern bool cache_drop(int x, int y, int z, int units, int out[3]) {
                     if (abs(dx) + abs(dy) + abs(dz) != dist || !world_free_at(x + dx, y + dy, z + dz)) continue;
                     mineral_cache c = { .pos = { x + dx, y + dy, z + dz }, .units = units,
                                         .specters = game.specters_left ? stake_bonus(game.stake) : 0 };
-                    nob_da_append(&caches, c);
+                    da_append(&caches, c);
                     change_block(c.pos[0], c.pos[1], c.pos[2], CACHE);
                     for (int i = 0; i < 3; ++i) out[i] = c.pos[i];
                     return true;
@@ -128,18 +129,29 @@ extern bool cache_drop(int x, int y, int z, int units, int out[3]) {
     return false;
 }
 
+extern mineral_cache *cache_at(const int at[3]) {
+    for (size_t i = 0; i < caches.count; ++i)
+        if (!memcmp(caches.items[i].pos, at, sizeof caches.items[i].pos)) return &caches.items[i];
+    return NULL;
+}
+
 extern int cache_take(int x, int y, int z, int max_units) {
     if (max_units <= 0) return 0;
-    for (size_t i = 0; i < caches.count; ++i) {
-        mineral_cache *c = &caches.items[i];
-        if (c->pos[0] != x || c->pos[1] != y || c->pos[2] != z) continue;
-        int taken = c->units < max_units ? c->units : max_units;
-        c->units -= taken;
-        if (!c->units) {
-            *c = caches.items[--caches.count];
-            change_block(x, y, z, AIR);
-        }
-        return taken;
+    mineral_cache *c = cache_at((int[3]){ x, y, z });
+    if (!c) return 0;
+    int taken = c->units < max_units ? c->units : max_units;
+    c->units -= taken;
+    if (!c->units) {
+        *c = caches.items[--caches.count];
+        change_block(x, y, z, AIR);
     }
-    return 0;
+    return taken;
+}
+
+extern int loss_settle(game_state *g, const int fell[3], int changed[2][3]) {
+    int n = 0, units = game_apply_loss(g);
+    if (spawn_floor_mend(changed[n])) ++n; // before the drop, so that a cache can't take the place of the missing floor
+    if (cache_drop(fell[0], fell[1], fell[2], units, changed[n])) ++n;
+    else g->carried = units; // no room for a cache: the player keeps the mineral
+    return n;
 }

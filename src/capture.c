@@ -38,7 +38,7 @@ extern bool run_may_save(void) {
     return !getenv("CAVEDIVE_SHOT") && !getenv("CAVEDIVE_CAMERA");
 }
 
-static void write_screenshot(const char *path) {
+static bool write_screenshot(const char *path) {
     GLint vp[4];
     glGetIntegerv(GL_VIEWPORT, vp);
     int w = vp[2], h = vp[3];
@@ -48,12 +48,13 @@ static void write_screenshot(const char *path) {
     glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, pixels);
 
     FILE *f = fopen(path, "wb");
-    if (!f) { perror(path); scratch_end(mark); return; }
-    fprintf(f, "P6\n%d %d\n255\n", w, h);
-    for (int y = h - 1; y >= 0; --y)
-        fwrite(pixels + (size_t)y * w * 3, 1, (size_t)w * 3, f);
-    fclose(f);
+    bool ok = f && fprintf(f, "P6\n%d %d\n255\n", w, h) > 0;
+    for (int y = h - 1; ok && y >= 0; --y)
+        ok = fwrite(pixels + (size_t)y * w * 3, 1, (size_t)w * 3, f) == (size_t)w * 3;
+    if (f && fclose(f) != 0) ok = false; // the last bytes may only be written now
+    if (!ok) perror(path);
     scratch_end(mark);
+    return ok;
 }
 
 static void fill_box(int x0, int y0, int z0, int x1, int y1, int z1, block_type b) {
@@ -125,6 +126,15 @@ static bool stock_parse(const char *name, const char *text, int *out) {
     return true;
 }
 
+// Whether a variable that can only be 1 is set; reports and returns false for any other value.
+static bool flag_parse(const char *name, bool *on) {
+    const char *text = getenv(name);
+    *on = text != NULL;
+    if (!text || strcmp(text, "1") == 0) return true;
+    fprintf(stderr, "%s must be 1\n", name);
+    return false;
+}
+
 // The specter of CAVEDIVE_SPECTER. False if the text makes no sense.
 static bool specter_parse(const char *text) {
     static const struct { const char *name; specter_mood mood; float anger, burn, dying; } states[] = {
@@ -152,11 +162,9 @@ static bool specter_parse(const char *text) {
 // Sets up the state that a capture asks for. A value that makes no sense is reported, and returns false.
 static bool capture_aids_apply(void) {
     const char *dark = getenv("CAVEDIVE_DARK"), *held = getenv("CAVEDIVE_HELD"), *tool = getenv("CAVEDIVE_TOOL");
-    const char *lantern = getenv("CAVEDIVE_LANTERN"), *screen = getenv("CAVEDIVE_MENU");
-    const char *ladders = getenv("CAVEDIVE_LADDERS"), *demo = getenv("CAVEDIVE_LADDER_DEMO");
-    const char *beacons = getenv("CAVEDIVE_BEACONS"), *beacon_demo = getenv("CAVEDIVE_BEACON_DEMO");
-    const char *object_demo = getenv("CAVEDIVE_OBJECT_DEMO");
+    const char *ladders = getenv("CAVEDIVE_LADDERS"), *beacons = getenv("CAVEDIVE_BEACONS"), *screen = getenv("CAVEDIVE_MENU");
     const char *hot = getenv("CAVEDIVE_HOT"), *blade = getenv("CAVEDIVE_BLADE");
+    bool on;
     if (dark) {
         char *end;
         float value = strtof(dark, &end);
@@ -216,39 +224,27 @@ static bool capture_aids_apply(void) {
         }
         game.has_blade = true;
     }
-    if (lantern) {
-        if (strcmp(lantern, "1") != 0) {
-            fprintf(stderr, "CAVEDIVE_LANTERN must be 1\n");
-            return false;
-        }
+    if (!flag_parse("CAVEDIVE_LANTERN", &on)) return false;
+    if (on) {
         game.has_lantern = true;
         game.fuel = game_fuel_max(&game);
     }
-    if (demo) {
-        if (strcmp(demo, "1") != 0) {
-            fprintf(stderr, "CAVEDIVE_LADDER_DEMO must be 1\n");
-            return false;
-        }
+    if (!flag_parse("CAVEDIVE_LADDER_DEMO", &on)) return false;
+    if (on) {
         if (!ladder_demo_build()) {
             fprintf(stderr, "CAVEDIVE_LADDER_DEMO: a ladder doesn't fit its scene\n");
             return false;
         }
     }
-    if (beacon_demo) {
-        if (strcmp(beacon_demo, "1") != 0) {
-            fprintf(stderr, "CAVEDIVE_BEACON_DEMO must be 1\n");
-            return false;
-        }
+    if (!flag_parse("CAVEDIVE_BEACON_DEMO", &on)) return false;
+    if (on) {
         if (!beacon_demo_build()) {
             fprintf(stderr, "CAVEDIVE_BEACON_DEMO: a beacon doesn't fit its scene\n");
             return false;
         }
     }
-    if (object_demo) {
-        if (strcmp(object_demo, "1") != 0) {
-            fprintf(stderr, "CAVEDIVE_OBJECT_DEMO must be 1\n");
-            return false;
-        }
+    if (!flag_parse("CAVEDIVE_OBJECT_DEMO", &on)) return false;
+    if (on) {
         if (!object_demo_build()) {
             fprintf(stderr, "CAVEDIVE_OBJECT_DEMO: an object doesn't fit its scene\n");
             return false;
@@ -293,6 +289,6 @@ extern bool capture_setup(void) {
 extern bool capture_frame(void) {
     static int frame;
     if (!capture_active() || ++frame < SHOT_FRAMES) return false;
-    write_screenshot(getenv("CAVEDIVE_SHOT"));
+    if (!write_screenshot(getenv("CAVEDIVE_SHOT"))) exit(EXIT_FAILURE); // so that captures.sh stops
     return true;
 }

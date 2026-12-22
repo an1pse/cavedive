@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #ifndef _WIN32
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 #include "vixx.h"
@@ -84,13 +85,11 @@ static void put_edits(byte_list *out, byte_list *cache_blocks) {
         block_type b = world_get_block(c[0], c[1], c[2]);
         put_i32(out, cells[i]);
         put_u8(out, b);
-        for (size_t k = 0; b == CACHE && k < caches.count; ++k) {
-            const mineral_cache *m = &caches.items[k];
-            if (memcmp(m->pos, c, sizeof c) != 0) continue;
-            for (int a = 0; a < 3; ++a) put_i32(cache_blocks, c[a]);
-            put_i32(cache_blocks, m->units);
-            put_u8(cache_blocks, (uint8_t)m->specters);
-        }
+        const mineral_cache *m = b == CACHE ? cache_at(c) : NULL;
+        if (!m) continue;
+        for (int a = 0; a < 3; ++a) put_i32(cache_blocks, c[a]);
+        put_i32(cache_blocks, m->units);
+        put_u8(cache_blocks, (uint8_t)m->specters);
     }
     scratch_end(mark);
 }
@@ -387,26 +386,26 @@ static void apply(const save_data *s) {
         int c[3];
         cell_from_index(edit.index, c);
         world_write_block(c[0], c[1], c[2], edit.type);
-        nob_da_append(&world_edits, edit);
+        da_append(&world_edits, edit);
     }
     caches.count = 0;
     for (uint32_t i = 0; i < s->n_caches; ++i) {
         const uint8_t *c = s->caches + (size_t)i * s->cache_bytes;
         mineral_cache m = { .pos = { get_i32(c), get_i32(c + 4), get_i32(c + 8) }, .units = get_i32(c + 12),
                             .specters = s->cache_bytes == CACHE_BYTES ? c[16] : stake_bonus(s->game.stake) };
-        nob_da_append(&caches, m);
+        da_append(&caches, m);
     }
     // parse already matched these entries to the BEACON edits written above, and every colour is below BEACON_MAX.
     placed_beacons.count = 0;
     for (uint32_t i = 0; i < s->n_beacons; ++i) {
         const uint8_t *b = s->beacons + (size_t)i * BEACON_BYTES;
         placed_beacon p = { .pos = { get_i32(b), get_i32(b + 4), get_i32(b + 8) }, .colour = b[12] };
-        nob_da_append(&placed_beacons, p);
+        da_append(&placed_beacons, p);
     }
     placed_ladders.count = 0;
     for (uint32_t i = 0; i < s->n_ladders; ++i) {
         const ladder_record r = get_ladder(s->ladders + (size_t)i * LADDER_BYTES);
-        nob_da_append(&placed_ladders, r);
+        da_append(&placed_ladders, r);
     }
     game = s->game;
     light_rebuild_all();
@@ -443,6 +442,10 @@ extern bool save_read(const char *path, vec3s *feet, float *yaw, float *pitch) {
 // Until the data is on the disk, a power cut after the rename could leave an empty file.
 static bool flush_to_disk(FILE *f) {
     if (fflush(f) != 0) return false;
+#ifdef F_FULLFSYNC
+    // On macOS, fsync may leave the data in the drive's own cache. Not every file system knows this call.
+    if (fcntl(fileno(f), F_FULLFSYNC) == 0) return true;
+#endif
 #ifndef _WIN32
     if (fsync(fileno(f)) != 0) return false;
 #endif

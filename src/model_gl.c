@@ -7,6 +7,15 @@ static gpu_mesh held_body[MODEL_COUNT], held_bit[MODEL_COUNT]; // the bit is emp
 static GLuint held_shader, atlas;
 static GLint mvp_uniform, rotation_uniform, tint_uniform, heat_uniform;
 
+extern void vertex_layout(void) {
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, VERTEX_FLOATS * sizeof(float), (void*)0);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, VERTEX_FLOATS * sizeof(float), (void*)(3 * sizeof(float)));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, VERTEX_FLOATS * sizeof(float), (void*)(6 * sizeof(float)));
+}
+
 // A model on the GPU: built once around its own origin.
 extern gpu_mesh gpu_mesh_upload(vx_mesh *mesh) {
     gpu_mesh g = { .vertices = (GLsizei)(mesh->count / VERTEX_FLOATS) };
@@ -15,12 +24,7 @@ extern gpu_mesh gpu_mesh_upload(vx_mesh *mesh) {
     glBindVertexArray(g.vao);
     glBindBuffer(GL_ARRAY_BUFFER, g.vbo);
     glBufferData(GL_ARRAY_BUFFER, mesh->count * sizeof(float), mesh->items, GL_STATIC_DRAW);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, VERTEX_FLOATS * sizeof(float), (void*)0);
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, VERTEX_FLOATS * sizeof(float), (void*)(3 * sizeof(float)));
-    glEnableVertexAttribArray(2);
-    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, VERTEX_FLOATS * sizeof(float), (void*)(6 * sizeof(float)));
+    vertex_layout();
     da_free(*mesh);
     return g;
 }
@@ -44,10 +48,10 @@ extern void models_gl_init(GLuint atlas_texture) {
     }
 
     held_shader = held_shader_create();
-    mvp_uniform = glGetUniformLocation(held_shader, "mvp");
-    rotation_uniform = glGetUniformLocation(held_shader, "model_rotation");
-    tint_uniform = glGetUniformLocation(held_shader, "tint");
-    heat_uniform = glGetUniformLocation(held_shader, "heat");
+    mvp_uniform = uniform_find(held_shader, "mvp");
+    rotation_uniform = uniform_find(held_shader, "model_rotation");
+    tint_uniform = uniform_find(held_shader, "tint");
+    heat_uniform = uniform_find(held_shader, "heat");
 }
 
 // The machine's cells are solid, so light never reaches them: with the light box on, the shader samples light as

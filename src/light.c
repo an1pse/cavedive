@@ -65,7 +65,7 @@ static void raise_light(uint8_t *grid, int x, int y, int z, uint8_t level) {
     uint32_t i = LIGHT_INDEX(x, y, z);
     if (grid[i] >= level) return;
     grid[i] = level;
-    nob_da_append(&pending[level], i);
+    da_append(&pending[level], i);
 }
 
 static void spread(uint8_t *grid) {
@@ -125,7 +125,7 @@ static void queue_border(const uint8_t *grid, const light_box *b) {
             for (c[u] = b->lo[u]; c[u] <= b->hi[u]; ++c[u])
                 for (c[v] = b->lo[v]; c[v] <= b->hi[v]; ++c[v]) {
                     uint32_t i = LIGHT_INDEX(c[0], c[1], c[2]);
-                    if (grid[i]) nob_da_append(&pending[grid[i]], i);
+                    if (grid[i]) da_append(&pending[grid[i]], i);
                 }
         }
     }

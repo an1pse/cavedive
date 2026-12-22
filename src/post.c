@@ -7,7 +7,7 @@ static GLint darkness_uniform;
 
 extern void post_init(int px_w, int px_h) {
     shader = post_shader_create();
-    darkness_uniform = glGetUniformLocation(shader, "darkness");
+    darkness_uniform = uniform_find(shader, "darkness");
     glGenVertexArrays(1, &vao); // empty: the core profile draws nothing without one
 
     glGenTextures(1, &color);

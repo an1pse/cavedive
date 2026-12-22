@@ -7,18 +7,7 @@ extern void chunk_upload(vx_chunk *chunk) {
         glGenBuffers(1, &chunk->VBO);
         glBindVertexArray(chunk->VAO);
         glBindBuffer(GL_ARRAY_BUFFER, chunk->VBO);
-
-        // Voxel Vertices
-        glEnableVertexAttribArray(0);
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, VERTEX_FLOATS * sizeof(float), (void*)0);
-
-        // Voxel Normals
-        glEnableVertexAttribArray(1);
-        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, VERTEX_FLOATS * sizeof(float), (void*)(3 * sizeof(float)));
-
-        // Atlas UVs
-        glEnableVertexAttribArray(2);
-        glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, VERTEX_FLOATS * sizeof(float), (void*)(6 * sizeof(float)));
+        vertex_layout();
     }
 
     glBindBuffer(GL_ARRAY_BUFFER, chunk->VBO);

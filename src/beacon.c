@@ -23,7 +23,7 @@ extern bool beacon_place(game_state *g, const voxel_hit *hit) {
     int colour = 0;
     while (used[colour]) ++colour; // one is free, as fewer than BEACON_MAX are placed
     placed_beacon b = { .pos = { cell[0], cell[1], cell[2] }, .colour = colour };
-    nob_da_append(&placed_beacons, b);
+    da_append(&placed_beacons, b);
     world_set_block(cell[0], cell[1], cell[2], BEACON);
     light_block_changed(cell[0], cell[1], cell[2]);
     if (--g->beacons == 0 && g->held == HELD_BEACON) game_select(g, HELD_TOOL);

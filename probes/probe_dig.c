@@ -268,6 +268,36 @@ static void test_spawn_floor(void) {
     player_spawn((vec3s){ 400, 30, 400 });
 }
 
+static void test_loss(void) {
+    game_state g; game_new(&g);
+    int changed[2][3];
+    const size_t before = caches.count;
+
+    // Fallen in the spawn point's missing floor: the floor comes back first, and the cache goes beside it.
+    world_write_block(256, 44, 256, AIR); world_write_block(256, 45, 256, AIR);
+    g.credits = 100; g.carried = 7;
+    CHECK_INT(loss_settle(&g, (int[3]){ 256, 44, 256 }, changed), 2);
+    CHECK_INT(changed[0][1], 44); CHECK_INT(world_get_block(256, 44, 256), SOFT);
+    CHECK_INT(world_get_block(changed[1][0], changed[1][1], changed[1][2]), CACHE);
+    CHECK_INT(caches.count, before + 1); CHECK_INT(caches.items[before].units, 7);
+    CHECK_INT(g.carried, 0); CHECK_INT(g.credits, 75);
+
+    // With the floor there, only the cache changes a cell.
+    world_write_block(120, 30, 120, AIR); g.carried = 3;
+    CHECK_INT(loss_settle(&g, (int[3]){ 120, 30, 120 }, changed), 1);
+    CHECK_INT(changed[0][0], 120); CHECK_INT(world_get_block(120, 30, 120), CACHE); CHECK_INT(g.carried, 0);
+
+    // No air for a cache: the player keeps the mineral. The fee is still taken.
+    g.carried = 4; g.credits = 100;
+    CHECK_INT(loss_settle(&g, (int[3]){ 140, 30, 140 }, changed), 0);
+    CHECK_INT(g.carried, 4); CHECK_INT(g.credits, 75); CHECK_INT(caches.count, before + 2); CHECK(game_valid(&g));
+
+    // Nothing carried, no cache.
+    world_write_block(140, 30, 140, AIR); g.carried = 0;
+    CHECK_INT(loss_settle(&g, (int[3]){ 140, 30, 140 }, changed), 0);
+    CHECK_INT(g.carried, 0); CHECK_INT(caches.count, before + 2);
+}
+
 // What the crosshair says, and that it agrees with what dig_step then does.
 static void check_crosshair(game_state g, voxel_hit h, crosshair_kind want) {
     CHECK_INT(dig_crosshair(&g, &h, true), want);
@@ -473,6 +503,7 @@ int main(void) {
     test_refused_placements(&g);
     test_caches(&g);
     test_spawn_floor();
+    test_loss();
     test_crosshair();
     test_object_in_hand();
     test_ladders();

@@ -3,5 +3,7 @@ nob
 nob.c
 nob.old
 .DS_Store
+.cache/
+docs/
 vendored/SDL/VisualC/tests/
 vendored/SDL/VisualC-GDK/tests/
