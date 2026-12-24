@@ -23,6 +23,7 @@ extern void pointer_update(void); // shows the mouse pointer while a menu is ope
 
 extern bool capture_active(void); // CAVEDIVE_SHOT is set
 extern bool capture_hides_ui(void); // CAVEDIVE_NO_UI is set as well
+extern bool capture_beam(void); // CAVEDIVE_BEAM is set as well
 extern bool run_may_save(void);   // neither CAVEDIVE_SHOT nor CAVEDIVE_CAMERA is set
 extern bool capture_setup(void);  // applies the capture aids and CAVEDIVE_CAMERA; false if a value makes no sense
 extern bool capture_frame(void);  // call after drawing and before the swap; true once the capture is written

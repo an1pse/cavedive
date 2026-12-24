@@ -20,7 +20,7 @@ static float trace_last_gain(sound_id id) {
     return g;
 }
 
-static void check_walking_and_drill(void) {
+static void check_walking_and_beam(void) {
     sound_frame f = { .dt = 1 / 60.0f, .on_ground = true, .floor_tier = 0, .dark = 1 };
     sound_events_reset(1);
     trace_clear();
@@ -38,23 +38,12 @@ static void check_walking_and_drill(void) {
     f.on_ladder = false; f.dark = 0.25f; sound_events_update(&f);
     CHECK_NEAR(trace_last_gain(SND_BREATH), 0.75f, 1e-5);
     CHECK_NEAR(trace_last_gain(SND_CAVE_TONE), 0.3f + 0.7f * 0.25f, 1e-5);
-    // the drill: spin-up once per press, the grind only while it progresses
-    f.dark = 1; f.drill_in_hand = true; f.dig_held = true; f.in_reach = true; f.tool_tier = 1; sound_events_update(&f);
-    CHECK_INT(trace_count(SND_DRILL_SPINUP), 1);
-    f.dig = DIG_PROGRESS; f.target_tier = 1;
+    // the beam: one hum a press, on whatever is worked
+    f.dark = 1; f.drill_in_hand = true; f.dig_held = true; f.in_reach = true;
     for (int i = 0; i < 60; ++i) sound_events_update(&f);
-    CHECK_INT(trace_count(SND_GRIND_STONE), 1);
-    CHECK_INT(trace_count(SND_DRILL_SPINUP), 1);
-    CHECK_INT(trace_count(SND_DRILL_MOTOR), 1);            // after the spin-up
-    f.dig = DIG_NONE; sound_events_update(&f);             // the grind stops; a new one starts with the next progress
-    f.dig = DIG_PROGRESS; sound_events_update(&f);
-    CHECK_INT(trace_count(SND_GRIND_STONE), 2);
-    f.dig = DIG_PROGRESS; f.target_tier = 2; sound_events_update(&f);
-    CHECK_INT(trace_count(SND_GRIND_HARD), 1);             // the rock's tier chooses the grind
-    f.target_tier = -1; f.dig = DIG_PROGRESS; sound_events_update(&f);
-    CHECK_INT(trace_count(SND_GRIND_SOFT) + trace_count(SND_GRIND_HARD) + trace_count(SND_GRIND_STONE), 3); // lamps and ladders: no grind
+    CHECK_INT(trace_count(SND_BEAM), 1);
     // Review Focus 3: a refused press clunks once
-    f.dig = DIG_NONE; f.refused = true;
+    f.refused = true;
     for (int i = 0; i < 60; ++i) sound_events_update(&f);
     CHECK_INT(trace_count(SND_REFUSED), 1);
     f.refused = false; sound_events_update(&f);
@@ -63,19 +52,11 @@ static void check_walking_and_drill(void) {
     f.dig_held = false; f.refused = false; sound_events_update(&f);
     f.dig_held = true; f.refused = true; sound_events_update(&f);
     CHECK_INT(trace_count(SND_REFUSED), 2);
-    // a press that ends before the spin-up does starts no motor
-    sound_events_reset(2); trace_clear();
-    f = (sound_frame){ .dt = 1 / 60.0f, .dark = 1, .drill_in_hand = true, .dig_held = true, .in_reach = true };
-    sound_events_update(&f);
-    f.dig_held = false;
-    for (int i = 0; i < 120; ++i) sound_events_update(&f);
-    CHECK_INT(trace_count(SND_DRILL_SPINUP), 1);
-    CHECK_INT(trace_count(SND_DRILL_MOTOR), 0);
     // a lamp in hand is not a drill
     sound_events_reset(3); trace_clear();
     f = (sound_frame){ .dt = 1 / 60.0f, .dark = 1, .dig_held = true, .in_reach = true };
     sound_events_update(&f);
-    CHECK_INT(trace_count(SND_DRILL_SPINUP), 0);
+    CHECK_INT(trace_count(SND_BEAM), 0);
 }
 
 // One step a stride at walking speed, frame by frame, and none while standing still, wherever in the stride the player stopped.
@@ -105,49 +86,45 @@ static void check_crouched_is_quieter(void) {
     CHECK_NEAR(trace_last_gain(SND_CLIMB), 0.3f, 1e-6);
 }
 
-// The drill runs only with a block in reach under the crosshair.
-static void check_drill_needs_target(void) {
+// The beam is on only with a block in reach under the crosshair.
+static void check_beam_needs_target(void) {
     sound_frame f = { .dt = 1 / 60.0f, .dark = 1, .drill_in_hand = true, .dig_held = true };
     sound_events_reset(5); trace_clear();
     for (int i = 0; i < 120; ++i) sound_events_update(&f);
-    CHECK_INT(trace_count(SND_DRILL_SPINUP), 0);
-    CHECK_INT(trace_count(SND_DRILL_MOTOR), 0);
+    CHECK_INT(trace_count(SND_BEAM), 0);
     f.in_reach = true;
     for (int i = 0; i < 120; ++i) sound_events_update(&f);
-    CHECK_INT(trace_count(SND_DRILL_SPINUP), 1);
-    CHECK_INT(trace_count(SND_DRILL_MOTOR), 1);
-    // a glance past the edge of a block doesn't spin it up again
+    CHECK_INT(trace_count(SND_BEAM), 1);
+    // a glance past the edge of a block doesn't start it again
     f.in_reach = false; sound_events_update(&f);
     f.in_reach = true;  sound_events_update(&f);
-    CHECK_INT(trace_count(SND_DRILL_SPINUP), 1);
-    CHECK_NEAR(trace_last_gain(SND_DRILL_MOTOR), 1.0f, 1e-5);
-    // aimed away for longer, the motor fades out and goes quiet
+    CHECK_NEAR(trace_last_gain(SND_BEAM), 1.0f, 1e-5);
+    // aimed away for longer, the hum fades out and goes quiet
     f.in_reach = false;
     for (int i = 0; i < 30; ++i) sound_events_update(&f);
     trace_clear();
     for (int i = 0; i < 30; ++i) sound_events_update(&f);
-    CHECK_NEAR(trace_last_gain(SND_DRILL_MOTOR), -1.0f, 1e-5); // nothing heard of it
+    CHECK_NEAR(trace_last_gain(SND_BEAM), -1.0f, 1e-5); // nothing heard of it
 }
 
-// Rock too hard for the drill, or agate with a full pack: the clunk alone, without the motor.
+// Rock too hard for the drill, or agate with a full pack: the clunk alone, without the hum.
 static void check_refused_is_only_a_clunk(void) {
     sound_frame f = { .dt = 1 / 60.0f, .dark = 1, .drill_in_hand = true, .dig_held = true, .in_reach = true, .refused = true };
     sound_events_reset(6); trace_clear();
     for (int i = 0; i < 120; ++i) sound_events_update(&f);
     CHECK_INT(trace_count(SND_REFUSED), 1);
-    CHECK_INT(trace_count(SND_DRILL_SPINUP), 0);
-    CHECK_INT(trace_count(SND_DRILL_MOTOR), 0);
-    // the pack fills up in the middle of a press: the motor stops and the clunk says why
+    CHECK_INT(trace_count(SND_BEAM), 0);
+    // the pack fills up in the middle of a press: the hum stops and the clunk says why
     sound_events_reset(6); trace_clear();
-    f.refused = false; f.dig = DIG_PROGRESS;
+    f.refused = false;
     for (int i = 0; i < 120; ++i) sound_events_update(&f);
-    CHECK_INT(trace_count(SND_DRILL_MOTOR), 1);
-    f.refused = true; f.dig = DIG_NONE;
+    CHECK_INT(trace_count(SND_BEAM), 1);
+    f.refused = true;
     for (int i = 0; i < 30; ++i) sound_events_update(&f);
     CHECK_INT(trace_count(SND_REFUSED), 1);
     trace_clear();
     for (int i = 0; i < 30; ++i) sound_events_update(&f);
-    CHECK_NEAR(trace_last_gain(SND_DRILL_MOTOR), -1.0f, 1e-5); // nothing heard of it
+    CHECK_NEAR(trace_last_gain(SND_BEAM), -1.0f, 1e-5); // nothing heard of it
 }
 
 static void check_distant_and_flames(void) {
@@ -291,15 +268,15 @@ static void check_fight_sounds(void) {
     sound_frame f = { .dt = 1 / 60.0f, .dark = 1, .drill_in_hand = true, .dig_held = true, .fight = FIGHT_DRILLING };
     sound_events_reset(13); trace_clear();
     for (int i = 0; i < 90; ++i) sound_events_update(&f);
-    CHECK_INT(trace_count(SND_DRILL_MOTOR), 1);
+    CHECK_INT(trace_count(SND_BEAM), 1);
     sound_overheated(); f.fight = FIGHT_OVERHEATED; sound_events_update(&f);
     CHECK_INT(trace_count(SND_OVERHEAT), 1);
-    CHECK(trace_last_gain(SND_DRILL_MOTOR) < 1); // fading out already
+    CHECK(trace_last_gain(SND_BEAM) < 1); // fading out already
     f.fight = FIGHT_NONE; f.in_reach = true; f.refused = true;
     for (int i = 0; i < 30; ++i) sound_events_update(&f);
     CHECK_INT(trace_count(SND_REFUSED), 0);
     trace_clear(); sound_events_update(&f);
-    CHECK_NEAR(trace_last_gain(SND_DRILL_MOTOR), -1, 1e-5);
+    CHECK_NEAR(trace_last_gain(SND_BEAM), -1, 1e-5);
     sound_blade(false); sound_blade(true); sound_specter_hit();
     CHECK_INT(trace_count(SND_BLADE_SWING), 1);
     CHECK_INT(trace_count(SND_BLADE_KILL), 1);
@@ -308,10 +285,10 @@ static void check_fight_sounds(void) {
 
 int main(void) {
     sound_events_trace = tracer;
-    check_walking_and_drill();
+    check_walking_and_beam();
     check_step_cadence();
     check_crouched_is_quieter();
-    check_drill_needs_target();
+    check_beam_needs_target();
     check_refused_is_only_a_clunk();
     check_distant_and_flames();
     check_hooks();

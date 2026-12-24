@@ -83,10 +83,9 @@ extern void edit_update(float dt) {
     const ladder_record *found = hit.hit ? ladder_at(hit.block[0], hit.block[1], hit.block[2]) : NULL;
     const ladder_record ladder = found ? *found : (ladder_record){0};
     const block_type before = hit.hit ? world_get_block(hit.block[0], hit.block[1], hit.block[2]) : AIR;
-    report = (dig_report){ .result = dig_step(&digging, &game, &hit, digs, dt), .tier = block_rock_tier(before), .button = held, .in_reach = hit.hit,
+    report = (dig_report){ .result = dig_step(&digging, &game, &hit, digs, dt), .button = held, .in_reach = hit.hit,
                            .refused = guarded || (drill && crosshair == CROSSHAIR_BLOCKED),
-                           .fight = fight,
-                           .target = { hit.block[0], hit.block[1], hit.block[2] } };
+                           .fight = fight };
     if (report.result != DIG_BROKE) return;
     sound_broke(hit.block, before);
     if (found) rebuild_ladder(&ladder);

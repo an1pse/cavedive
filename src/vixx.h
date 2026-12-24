@@ -136,7 +136,7 @@ typedef struct {
 typedef enum { MODEL_LAMP, MODEL_CACHE, MODEL_BEACON, MODEL_MACHINE, MODEL_ROOM_LIGHT, // the held ones stay last and in order
                MODEL_DRILL0, MODEL_DRILL1, MODEL_DRILL2, MODEL_HELD_LAMP, MODEL_HELD_LADDER, MODEL_HELD_BEACON,
                MODEL_COUNT } model_id;
-typedef enum { PART_BODY, PART_BIT, PART_GEM } model_part;
+typedef enum { PART_BODY, PART_EMITTER, PART_GEM } model_part;
 // Face order is that of cube_faces; uv is in atlas pixels (x0, y0, x1, y1).
 typedef struct { float lo[3], hi[3]; uint16_t uv[6][4]; uint8_t part; } model_box;
 typedef struct { const model_box *boxes; int count; float lo[3], hi[3]; } model_def;
@@ -147,8 +147,8 @@ extern void box_face(float *out, int face, const float lo[3], const float hi[3],
 // Appends every face of every box of model m, moved by (x, y, z), to the mesh. PART_GEM faces take the art of beacon colour
 // gem_colour (-1 counts as 0). Returns the vertices added.
 extern int model_emit(vx_mesh *mesh, model_id m, int gem_colour, float x, float y, float z);
-// The same for the boxes of one part of a held model: those of the drill's bit when bit is true, all the others when not.
-extern int model_emit_bit(vx_mesh *mesh, model_id m, bool bit);
+// The same for the boxes of one part of a held model: those of the drill's emitter when emitter is true, all the others when not.
+extern int model_emit_part(vx_mesh *mesh, model_id m, bool emitter);
 
 // Where the shader samples light for a point p on a face with normal n. With use_box, a p inside the box (lo, hi) moves along n to
 // the box's face on that side; the shader's step past that face then lands in the cell outside. Otherwise p stays.
@@ -158,6 +158,9 @@ extern vec3s light_sample_point(vec3s p, vec3s n, bool use_box, vec3s box_lo, ve
 // At rest, a held model's axis (x = y = 0, pointing -z) meets the crosshair's ray held_aim_dist blocks from its origin.
 extern float held_aim_dist(model_id m); // longer than the model, so its tip stops short of the crosshair
 extern mat4s held_mvp(model_id m, float aspect, float dx, float dy);
+// The matrix of a drill's beam, for a box of half width 1 from the origin to (0, 0, -1): from the posed model's tip to the
+// crosshair, which stays put while the walk moves the model.
+extern mat4s held_beam_mvp(model_id m, float aspect, float dx, float dy, float half_width);
 
 // The Severance Blade, TheWiseHedgehog's pixel art (assets/CREDITS.md) held in the left hand (blade_gl.c draws it).
 // A mesh from a picture: one cube per pixel with alpha >= 128, one pixel thick, faces between two filled pixels left out.
@@ -224,7 +227,6 @@ typedef struct { float forward, strafe; bool jump, crouch; } player_input; // fo
 
 #define NOISE_WALK 10.0f
 #define NOISE_JUMP 14.0f
-#define NOISE_DRILL 18.0f
 
 // LIGHT_FIXED: placed lamps. LIGHT_GREEN: the machine. LIGHT_PLAYER: the lantern or the lamp in hand.
 typedef enum { LIGHT_FIXED, LIGHT_GREEN, LIGHT_PLAYER, LIGHT_CHANNELS } light_channel;
@@ -307,15 +309,14 @@ typedef struct {
 
 // Where the model of what is in hand is drawn, in units of HELD_OFFSET_NDC (model.c) from its rest. dy is never
 // negative: down is positive. `sprite` is the model: 0 to 2 the drills by tier, 3 the lamp, 4 the ladder, 5 the beacon, so
-// MODEL_DRILL0 + sprite is its model_id. `spin` is how far the drill's bit has turned, in degrees from 0 to 360.
-typedef struct { float dx, dy; int sprite; float spin; } held_pose;
+// MODEL_DRILL0 + sprite is its model_id.
+typedef struct { float dx, dy; int sprite; } held_pose;
 
 // At rest, with nothing under way, only `shown` is set: to held_sprite.
 typedef struct {
     int shown;      // the model on the screen, the old one until it has dropped out of sight
     float switch_t; // seconds left of a switch
     float walked;   // metres into the current bob
-    float spin;     // degrees the bit has turned, from 0 to 360; it keeps its angle while the drill is still
 } held_anim;
 
 typedef struct {
@@ -590,7 +591,7 @@ extern int game_apply_loss(game_state *g); // returns the carried units dropped
 extern int held_sprite(const game_state *g); // what is in hand, as in held_pose
 extern float held_bob(const held_anim *a); // the walking part of a pose's dy, as of the last held_step
 // Moves the model of what is in hand one frame on. `walked` is the metres covered on the ground in this frame.
-extern held_pose held_step(held_anim *a, const game_state *g, float walked, bool digging, float dt);
+extern held_pose held_step(held_anim *a, const game_state *g, float walked, float dt);
 
 extern float dig_hardness(int x, int y, int z); // seconds at tool speed 1; negative if undiggable
 extern int dig_required_tier(int x, int y, int z);
@@ -674,13 +675,11 @@ extern void edit_cancel_dig(void);
 extern crosshair_state edit_crosshair(void); // as of the last edit_update
 typedef struct {
     dig_result result;
-    int target[3];
-    int tier;      // the rock tier of the target before it was dug, -1 if it isn't rock
     bool button;   // the dig button is down
     bool in_reach; // the crosshair is on a block within REACH
     bool refused;  // red crosshair on a press: a specter guards the block, whatever is in hand; or the drill in hand is hot,
                    // or can't dig it: too hard, or agate with a full pack
-    fight_result fight; // what the drill did to a specter in this frame
+    fight_result fight; // what the beam did to a specter in this frame
 } dig_report;
 extern dig_report edit_dig_report(void); // as of the last edit_update; meaningless while a menu is open
 extern bool edit_aims_at_machine(void); // a machine block is under the crosshair, within reach
@@ -691,8 +690,8 @@ extern void player_place_eye(vec3s eye);
 extern void player_update(float dt);
 extern void player_drive(player_input in, float dt); // walking and climbing: what player_update does with the keys, unless flying
 extern void player_physics(float dt); // moves the player as no input would, at the velocity it has
-// How far off the player is heard this frame, in blocks; 0 for silent. walked and climbed are blocks moved in this frame.
-extern float player_noise(const player_state *p, float walked, float climbed, float dt, bool drilling);
+// How far off the player is heard this frame, in blocks; 0 for silent, as the beam is. walked and climbed are blocks moved in this frame.
+extern float player_noise(const player_state *p, float walked, float climbed, float dt);
 extern bool player_on_ladder(void); // in a wall ladder's cell, or with the feet right on top of one
 extern void player_crouch_pressed(void); // Shift went down, outside a menu
 extern void player_toggle_flying(void); // only with the debug switch

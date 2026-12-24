@@ -57,33 +57,39 @@ static void check_gems(void) {
     CHECK(shifted > 0);
 }
 
-// The six held models: each exists, points down -z, keeps its art off the blocks and the font, and only the drills have a bit.
+// The six held models: each exists, points down -z, keeps its art off the blocks and the font, and only the drills have an emitter.
 static void check_held(void) {
-    int bits[MODEL_COUNT] = {0};
+    int emitters[MODEL_COUNT] = {0};
     for (int m = MODEL_DRILL0; m < MODEL_COUNT; ++m) {
         const model_def *d = &MODELS[m];
         CHECK(d->boxes != NULL && d->count > 0);
         CHECK(d->lo[2] < -0.4f && d->hi[2] < 0.25f); // the body's back is at the origin, the model reaches away from it
-        int bit_boxes = 0;
+        int emitter_boxes = 0;
         for (int i = 0; i < d->count; ++i) {
-            bit_boxes += d->boxes[i].part == PART_BIT;
+            emitter_boxes += d->boxes[i].part == PART_EMITTER;
             for (int f = 0; f < 6; ++f) {
                 const uint16_t *uv = d->boxes[i].uv[f];
                 CHECK(!(uv[0] < 128 && uv[1] < 96)); // tiles 0 to 31, the white texel and the font are not for models
             }
         }
-        bits[m] = bit_boxes;
-        vx_mesh all = {0}, body = {0}, bit = {0};
+        emitters[m] = emitter_boxes;
+        vx_mesh all = {0}, body = {0}, emitter = {0};
         const int n_all = model_emit(&all, (model_id)m, 0, 0, 0, 0);
-        const int n_body = model_emit_bit(&body, (model_id)m, false), n_bit = model_emit_bit(&bit, (model_id)m, true);
+        const int n_body = model_emit_part(&body, (model_id)m, false), n_emitter = model_emit_part(&emitter, (model_id)m, true);
         CHECK_INT(n_all, d->count * 36); // every box has all 6 faces
-        CHECK_INT(n_bit, bit_boxes * 36);
-        CHECK_INT(n_body + n_bit, n_all);
+        CHECK_INT(n_emitter, emitter_boxes * 36);
+        CHECK_INT(n_body + n_emitter, n_all);
     }
-    for (int m = MODEL_DRILL0; m <= MODEL_DRILL2; ++m) CHECK(bits[m] > 0);
+    const float lo[3] = { -0.171875f, -0.35f, -1.078125f }, hi[3] = { 0.15625f, 0.203125f, 0 }; // small at every tier
+    for (int m = MODEL_DRILL0; m <= MODEL_DRILL2; ++m) {
+        CHECK(emitters[m] > 0);
+        for (int a = 0; a < 3; ++a) {
+            CHECK_NEAR(MODELS[m].lo[a], lo[a], 1e-6);
+            CHECK_NEAR(MODELS[m].hi[a], hi[a], 1e-6);
+        }
+    }
     CHECK(MODELS[MODEL_DRILL0].count < MODELS[MODEL_DRILL1].count && MODELS[MODEL_DRILL1].count < MODELS[MODEL_DRILL2].count);
-    CHECK(MODELS[MODEL_DRILL0].lo[2] > MODELS[MODEL_DRILL1].lo[2] && MODELS[MODEL_DRILL1].lo[2] > MODELS[MODEL_DRILL2].lo[2]); // longer each tier
-    CHECK_INT(bits[MODEL_HELD_LAMP] + bits[MODEL_HELD_LADDER] + bits[MODEL_HELD_BEACON], 0);
+    CHECK_INT(emitters[MODEL_HELD_LAMP] + emitters[MODEL_HELD_LADDER] + emitters[MODEL_HELD_BEACON], 0);
 }
 
 // Whatever the window's shape, every held model at rest points at the crosshair from the lower right and stops short of it. The
@@ -113,7 +119,7 @@ static void check_held_placement(void) {
                         if (v.w < 0.1f) CHECK(v.y < -1); // off the screen by the near plane, or the player would look into the cut body
                     }
                 if (drop) { CHECK(top < -1); continue; }
-                CHECK(top < 0.3f); // the lower half, give or take the bit
+                CHECK(top < 0.3f); // the lower half, give or take the tip
                 const vec4s aim = held_point(mvp, 0, 0, -held_aim_dist((model_id)m)), tip = held_point(mvp, 0, 0, d->lo[2]);
                 CHECK_NEAR(aim.x, 0, 1e-4);
                 CHECK_NEAR(aim.y, 0, 1e-4);
@@ -121,6 +127,23 @@ static void check_held_placement(void) {
                 if (!drill) CHECK(right > 0.2f && far_right <= 1 && (aspects[i] < 1.7f || right <= 1)); // a narrow window may cut off the near end
             }
         }
+}
+
+// However the walk or a switch moves the drill, its beam starts at the tip and ends under the crosshair.
+static void check_beam(void) {
+    const float aspects[] = { 0.5f, 1.0f, 1.78f, 2.4f, 6.0f }, drops[] = { 0, 1.5f, 40 };
+    for (int m = MODEL_DRILL0; m <= MODEL_DRILL2; ++m)
+        for (size_t i = 0; i < sizeof aspects / sizeof *aspects; ++i)
+            for (int d = 0; d < 3; ++d) {
+                const mat4s beam = held_beam_mvp((model_id)m, aspects[i], 0, drops[d], 0.012f);
+                const vec4s from = held_point(beam, 0, 0, 0), to = held_point(beam, 0, 0, -1);
+                const vec4s tip = held_point(held_mvp((model_id)m, aspects[i], 0, drops[d]), 0, 0, MODELS[m].lo[2]);
+                CHECK_NEAR(from.x, tip.x, 1e-4);
+                CHECK_NEAR(from.y, tip.y, 1e-4);
+                CHECK_NEAR(to.x, 0, 1e-3);
+                CHECK_NEAR(to.y, 0, 1e-3);
+                CHECK(to.w > from.w); // away from the player
+            }
 }
 
 static void check_sprite(void) {
@@ -145,7 +168,7 @@ static void check_sprite(void) {
 #define HUD_ROW_H 13
 
 // The right hand's top outline on the screen: for each column of width 2 / COLUMNS, the highest point that any of its models
-// reaches, from slices across every box. What is under it is the hand's. dx -1 is the far left of the sway and shake, and dy 0
+// reaches, from slices across every box. What is under it is the hand's. dx -1 is the far left of the sway, and dy 0
 // the top of the bob.
 #define COLUMNS 256
 static int column(float x) { return (int)fminf(fmaxf((x + 1) * COLUMNS / 2, 0), COLUMNS - 1); }
@@ -250,6 +273,7 @@ int main(void) {
     check_gems();
     check_held();
     check_held_placement();
+    check_beam();
     check_sample_point();
     check_sprite();
     check_blade();

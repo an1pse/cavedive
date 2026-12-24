@@ -80,7 +80,8 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - `chunk_mesh` must stay fast: one dig re-meshes up to 3 whole chunks in a frame. Time it with idle gaps between calls, as in play. A tight loop reads several times too fast.
 - `draw` expects blending to be off, and `ui_end` turns it off again.
 - Every step of the darkness effect must change nothing at 0.
-- Held models: `held_pose.dy` is never negative, because the screen's bottom edge hides the cut-off grip and battery. The owner wants the drills close, low and to the right, with the corner of the screen cutting off their backs.
+- Held models: `held_pose.dy` is never negative, because the screen's bottom edge hides the cut-off grip. The owner wants the drills close, low and to the right, with the corner of the screen cutting off their backs, and all three as small as the first (`probe_model` pins the bounds).
+- The drill's beam (`held_beam_mvp`, `model.c`) runs from the posed tool's tip to the crosshair, so it needs no target. It is drawn only while `beam_running` (`sound_events.c`) says so, and it is never a light: it must not burn specters or claim territory. `CAVEDIVE_BEAM=1` shows it in a capture.
 - `assets/sev_blade.png`, the Severance Blade, is TheWiseHedgehog's art under CC BY 4.0: not generated and not in the atlas. Keep its credit in `assets/CREDITS.md`, and list there any change to how the game shows it. `blade_gl.c` extrudes it pixel by pixel, and `blade_mvp` stands it up and turns it half round (the owner wants it mirrored), so its tip stays at the picture's top left and its grip at the bottom right.
 - Keep the HUD small. The owner rejected an Infiniminer-style HUD.
 - Green light is the machine's and warm light is the player's, on the machine's screen too. `screen.c` draws its glass twice, the second time warm and cut off with a scissor at the height that the stake has reached. Only that screen is green: the pause menu and the settings are keys, because the player can be far from the machine.
@@ -108,6 +109,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 
 ## Sound
 
+- The owner wants the drill stealthy: specters never hear the beam, and the player hears a soft hum (the owner found a faint one too quiet). A beam kill still calls the others (`specter_kill`), which keeps the Severance Blade the only quiet kill.
 - `python3 tools/gen_sounds.py` writes every WAV in `assets/sounds/`; `--check` verifies them. Never edit a WAV by hand: regenerate and commit. A file deliberately replaced by a recording must be removed from the generator.
 - How loud each sound is next to the others is set in the volumes table of `sound_events.c`, not in the files, which are all normalised to the same peak.
 - `sound_events.c` owns what plays when, and `mixer.c` how it sounds. Both are GL-free and probed. Only `audio.c` touches SDL's audio. Captures and probes never open a device, so `sound_get` returns NULL there and the rules must run on without any sound.

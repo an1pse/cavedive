@@ -108,8 +108,9 @@ static void test_drill(void) {
     game.held = HELD_LAMP;
     CHECK_INT(fight(1, 1.0f), FIGHT_NONE);
 
-    CHECK(drill_running(true, true, false, false, FIGHT_DRILLING));
-    CHECK(!drill_running(true, true, false, false, FIGHT_NONE));
+    CHECK(beam_running(true, true, false, false, FIGHT_DRILLING));
+    CHECK(!beam_running(true, true, false, false, FIGHT_NONE));
+    CHECK(!beam_running(true, true, true, false, FIGHT_OVERHEATED));
 }
 
 static void test_heat(void) {
@@ -238,6 +239,28 @@ static void test_drilled(void) {
     }
 }
 
+// The beam makes no noise: to a player who keeps still, a specter dies under it without ever hunting. Its death does call.
+static void test_silent_beam(void) {
+    tunnel();
+    spawn(102.5f);
+    spawn(115);
+    specters.items[0].pause = specters.items[1].pause = 5; // or they may drift out of reach
+    player_state p = { .on_ground = true, .crouched = true };
+    const float noise = player_noise(&p, 0, 0, DT);
+    CHECK_NEAR(noise, 0, 0);
+    hits = 0;
+    fight_result r = FIGHT_NONE;
+    for (int i = 0; i < 2 * 60 && r != FIGHT_OVERHEATED; ++i) {
+        CHECK_INT(specters.items[0].mood, SPECTER_CALM);
+        CHECK_INT(specters.items[1].mood, SPECTER_CALM);
+        r = drill_frame(true, noise, DT);
+    }
+    CHECK_INT(r, FIGHT_OVERHEATED);
+    CHECK_INT(hits, 0);
+    CHECK_INT(specters.items[0].mood, SPECTER_DYING);
+    CHECK_INT(specters.items[1].mood, SPECTER_CALLED);
+}
+
 // The drill held, the look level down the tunnel.
 static fight_result level_frame(void) {
     const vec3s from = { stand.x, stand.y + 1.62f, stand.z };
@@ -333,6 +356,7 @@ int main(void) {
     test_call();
     test_blade();
     test_drilled();
+    test_silent_beam();
     test_two();
     test_last_one();
     PROBE_END();

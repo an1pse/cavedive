@@ -13,9 +13,6 @@ _Static_assert(SPRITE_LAMP == TOOL_TIERS, "every tool tier has a model");
 #define SWITCH_HALF (SWITCH_TIME / 2)
 #define SWITCH_DROP 40.0f // out of sight, whatever else moves the model
 #define BOB_HEIGHT 1.5f
-#define SPIN_RATE (360.0f * 6) // degrees a second of the bit while digging
-#define SHAKE_TIME (1 / 30.0f) // a drill on one side, before it jumps to the other
-#define SHAKE_SIZE 1.0f
 #define SWAY_SIZE 1.0f
 #define SWAY_SPEED 1.7f // radians per second
 
@@ -40,7 +37,7 @@ static float switch_step(held_anim *a, int held, float dt) {
 
 extern float held_bob(const held_anim *a) { return BOB_HEIGHT * sinf(a->walked * BOB_RATE); }
 
-extern held_pose held_step(held_anim *a, const game_state *g, float walked, bool digging, float dt) {
+extern held_pose held_step(held_anim *a, const game_state *g, float walked, float dt) {
     held_pose p = { .dy = switch_step(a, held_sprite(g), dt) };
     p.sprite = a->shown;
 
@@ -48,12 +45,6 @@ extern held_pose held_step(held_anim *a, const game_state *g, float walked, bool
     a->walked = fmodf(a->walked + walked, STRIDE);
     p.dy += held_bob(a);
 
-    const bool drill = a->shown < TOOL_TIERS;
-    if (drill && digging && a->shown == held_sprite(g)) // a drill on its way down has stopped turning
-        a->spin = fmodf(a->spin + SPIN_RATE * dt, 360.0f);
-    p.spin = a->spin;
-
-    if (!drill) p.dx += SWAY_SIZE * sinf(g->game_time * SWAY_SPEED);
-    else if (digging) p.dx += fmodf(g->game_time, 2 * SHAKE_TIME) < SHAKE_TIME ? SHAKE_SIZE : -SHAKE_SIZE;
+    if (a->shown >= TOOL_TIERS) p.dx += SWAY_SIZE * sinf(g->game_time * SWAY_SPEED); // a drill is held still
     return p;
 }

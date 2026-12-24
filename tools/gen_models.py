@@ -15,7 +15,7 @@ Where the art goes in the 256 x 256 atlas (x, y in pixels), outside everything g
     models leave free, and the 32 x 32 where the ladder sprite once sat.
 Everything else, the blocks and the font above y 96, belongs to gen_atlas.py.
 
-Held models are written in the mockup's frame, with y up and +z along the bit, and held() mirrors z: in the game the grip is
+Held models are written in the mockup's frame, with y up and +z along the barrel, and held() mirrors z: in the game the grip is
 at the origin and the model points down -z, away from the viewer.
 """
 import math
@@ -465,55 +465,12 @@ def k_cell(w, h, rng):
     return c
 
 
-def k_steel(w, h, rng, spiral=True, base=STL):
-    """The bit: steel with spiral grooves, a bright edge and a worn tip."""
+def k_steel(w, h, rng, base=STL):
+    """Steel with a bright edge and a worn finish."""
     c = Canvas(w, h, base)
     c.noise(rng, 0.05)
-    if spiral:
-        for y in range(h):
-            for x in range(w):
-                d = (x + y) % 4
-                c.mul(x, y, 0.62 if d == 0 else 1.12 if d == 1 else 1.0)
-    else:
-        c.bevel()
-    c.scuffs(rng, 0.08, (200, 206, 214))
-    return c
-
-
-def k_hose(w, h, rng):
-    """A ribbed hose, ribs across its long side."""
-    c = Canvas(w, h, (40, 40, 40))
-    for y in range(h):
-        for x in range(w):
-            along = y if h >= w else x
-            c.mul(x, y, 1.45 if along % 3 == 0 else 0.85)
-    c.noise(rng, 0.06)
-    return c
-
-
-def k_warn(w, h, rng):
-    """Warning stripes, red-orange on dark."""
-    c = Canvas(w, h, DK)
-    for y in range(h):
-        for x in range(w):
-            if ((x + y) // 2) % 2 == 0:
-                c.set(x, y, RO)
-    c.noise(rng, 0.06)
-    c.scuffs(rng, 0.06, GR)
-    return c
-
-
-def k_fin(w, h, rng):
-    """A cooling fin, darkened by heat toward one end."""
-    c = Canvas(w, h, DM)
-    c.noise(rng, 0.07)
-    for y in range(h):
-        for x in range(w):
-            far = (x / max(1, w - 1)) if w >= h else (y / max(1, h - 1))
-            c.mul(x, y, 1 - 0.55 * far)
-            if rng.random() < 0.06 * far:
-                c.set(x, y, (150, 70, 36))
     c.bevel()
+    c.scuffs(rng, 0.08, (200, 206, 214))
     return c
 
 
@@ -587,8 +544,8 @@ def k_rail(w, h, rng):
 KINDS = {"panel": k_panel, "plate": k_plate, "screen": k_screen, "glass_edge": k_glass_edge, "tray": k_tray,
          "keytop": k_keytop, "keyside": k_keyside, "hazard": k_hazard, "base": k_base, "hood_in": k_hood_in, "post": k_post,
          "flame": k_flame, "soot": k_soot, "ribs": k_ribs, "wood": k_wood, "crate_in": k_crate_in,
-         "agate": k_agate, "bracket": k_bracket, "slat": k_slat, "cell": k_cell, "steel": k_steel, "hose": k_hose,
-         "warn": k_warn, "fin": k_fin, "agate_glow": k_agate_glow, "gem_white": k_gem_white, "rail": k_rail,
+         "agate": k_agate, "bracket": k_bracket, "slat": k_slat, "cell": k_cell, "steel": k_steel,
+         "agate_glow": k_agate_glow, "gem_white": k_gem_white, "rail": k_rail,
          "diffuser": k_diffuser}
 
 
@@ -860,116 +817,74 @@ def build_room_light():
 # ---------------------------------------------------------------- the held models
 
 def hbox(x, y, z, w, h, l, all=None, part="PART_BODY", **faces):
-    """A box of a held model, written as in the mockup (y up, +z along the bit) and mirrored in z: the bit end is the nz face."""
+    """A box of a held model, written as in the mockup (y up, +z along the barrel) and mirrored in z: the far end is the nz face."""
     faces["all"] = all
     return Box((x, y, -(z + l)), (w, h, l), faces, part)
 
 
 def build_drill(t):
-    L = [10, 14, 17][t]
-    W = [4.5, 5, 5.5][t]
-    H = [4, 4.5, 5][t]
-    w, h = W / 2, H / 2
-    body = (200, 188, 156) if t == 2 else BE
-    mark = str(t + 1)  # stencilled where the plates and the cells leave the side bare, near its back end
+    """One small tool for every tier, told apart by its paint: beige, then red plates, then dark steel with an agate core. The
+    tiers also differ in how many green cells and focus coils they have, and nothing sticks out past the first one's size."""
+    L, w, h = 10, 2.25, 2
+    W, H = 2 * w, 2 * h
+    body = [BE, RO, DM][t]
+    worn = [STL, shade(RO, 1.3), GR][t]
+    deck, edge = [(LB, SHD), (BE, SHD), (DK, DK)][t]
+    mark = str(t + 1)  # stencilled near the back end, where the cells leave the side bare
+    ink = BE if t == 2 else DK
     out = []
 
     def P(*a, **kw):
         out.append(hbox(*a, **kw))
 
-    # The receiver, with the tier stencilled on both sides, and its back flush (tier 0) or hidden by the battery.
-    side_a = Tex("panel", base=body, screws=True, seams=(("v", 0.62),), scuff=0.1, grime=0.3, chip=STL, ops=(("text", -4, 2, mark, DK), ("frame", 1, 2, 9, 5, DK), ("vent", 11, 4, 3, 3)))
-    side_b = Tex("panel", base=body, screws=True, seams=(("v", 0.4),), scuff=0.1, grime=0.3, chip=STL, ops=(("text", 2, 2, mark, DK), ("frame", -10, 2, 9, 5, DK), ("vent", 7, 4, 3, 3)))
-    back = Tex("panel", base=body, screws=True, seams=(("h", 0.5),), scuff=0.1, grime=0.25, chip=STL,
-               ops=(("text", 1, 1, "CD", DK), ("led", -3, -3, GN + (EMISSIVE,)), ("led", -5, -3, RO)))
+    # The receiver, with the tier stencilled on both sides.
+    side_a = Tex("panel", base=body, screws=True, seams=(("v", 0.62),), scuff=0.1, grime=0.3, chip=worn, ops=(("text", -4, 2, mark, ink), ("frame", 1, 2, 9, 5, DK), ("vent", 11, 4, 3, 3)))
+    side_b = Tex("panel", base=body, screws=True, seams=(("v", 0.4),), scuff=0.1, grime=0.3, chip=worn, ops=(("text", 2, 2, mark, ink), ("frame", -10, 2, 9, 5, DK), ("vent", 7, 4, 3, 3)))
+    back = Tex("panel", base=body, screws=True, seams=(("h", 0.5),), scuff=0.1, grime=0.25, chip=worn,
+               ops=(("text", 1, 1, "CD", ink), ("led", -3, -3, GN + (EMISSIVE,)), ("led", -5, -3, RO)))
     front = Tex("panel", base=SHD, scuff=0.12, chip=STL)
-    top = Tex("panel", base=body, scuff=0.12, chip=STL, grime=0.2)
+    top = Tex("panel", base=body, scuff=0.12, chip=worn, grime=0.2)
     P(-w, -h, 0, W, H, L, all=side_a, nx=side_a, px=side_b, pz=back, nz=front, py=top, ny=UNDER)
 
-    # The stepped deck, with vents on its upper step.
-    deck_lo = Tex("panel", base=body, screws=True, scuff=0.1, seams=(("v", 0.5),), chip=STL)
-    vents = tuple(("vent", 1, 3 + 4 * i, int(2 * (W - 2.5)) - 2, 2) for i in range(2 + t))
-    deck_hi = Tex("panel", base=(DM if t == 2 else LB), scuff=0.1, chip=STL, ops=vents)
-    deck_edge = Tex("panel", base=(DM if t == 2 else SHD), scuff=0.12, chip=STL)
-    P(-w + 0.5, h, 1, W - 1, 0.75, L - 2.5, all=deck_edge, py=deck_lo, ny=UNDER)
-    P(-w + 1.25, h + 0.75, 1.5, W - 2.5, 0.5, L - 4.5, all=deck_edge, py=deck_hi, ny=UNDER)
+    # The stepped deck, with vents on its upper step. The best one's agate core shows through the front of it.
+    vents = tuple(("vent", 1, 2 + 4 * i, 2, 2) for i in range(2))
+    deck_edge = Tex("panel", base=edge, scuff=0.12, chip=STL)
+    P(-w + 0.5, h, 1, W - 1, 0.75, L - 2.5, all=deck_edge, py=Tex("panel", base=body, screws=True, scuff=0.1, seams=(("v", 0.5),), chip=worn), ny=UNDER)
+    core = 2 if t == 2 else 0
+    P(-w + 1.25, h + 0.75, 1.5, W - 2.5, 0.5, L - 4.5 - core, all=deck_edge, py=Tex("panel", base=deck, scuff=0.1, chip=STL, ops=vents), ny=UNDER)
+    if core:
+        P(-w + 1.25, h + 0.75, L - 3 - core, W - 2.5, 0.5, core, all=Tex("agate_glow", seed=3), ny=UNDER)
 
     # The stripe band round the body.
-    band = Tex("panel", base=RO, scuff=0.12, chip=shade(RO, 1.3), noise=0.05)
+    stripe = [RO, LB, RO][t]
+    band = Tex("panel", base=stripe, scuff=0.12, chip=shade(stripe, 1.3 if t != 1 else 0.6), noise=0.05)
     P(-w - 0.25, h - 1, 0.5, W + 0.5, 0.5, L - 1, all=band, ny=UNDER)
 
-    # Plates, fins and the armour of the two upper tiers.
-    side_x = (-w, w)
-    if t == 1:
-        plate = Tex("panel", base=RO, scuff=0.12, chip=shade(RO, 1.3), noise=0.05, ops=(("rivets", 4),), seams=(("v", 0.5),))
-        plate_edge = Tex("panel", base=RD, scuff=0.12)
-        for x in (-w - 0.5, w):
-            P(x, -h + 0.75, 2, 0.5, H - 2, L - 5, all=plate_edge, **{("nx" if x < 0 else "px"): plate})
-    if t == 2:
-        armour = Tex("panel", base=DM, scuff=0.15, chip=GR, noise=0.06, ops=(("rivets", 4),), seams=(("v", 0.33), ("v", 0.66)))
-        armour_edge = Tex("panel", base=DK, scuff=0.15, chip=GR)
-        trim = Tex("warn")
-        fin = Tex("fin")
-        for sgn in (-1, 1):
-            x = -w - 0.75 if sgn < 0 else w
-            face = "nx" if sgn < 0 else "px"
-            P(x, -h + 0.25, 2.5, 0.75, H - 0.5, L - 5.5, all=armour_edge, **{face: armour})
-            fx = -w - 1.5 if sgn < 0 else w + 0.75
-            for i in range(4):  # cooling fins, heat-darkened toward the bit
-                P(fx, -h + 0.75 + i * 1.0, 3.5, 0.75, 0.5, L - 8, all=fin)
-            P(x + 0.25 * sgn, h - 1.0, 3, 0.75, 0.5, L - 6.5, all=trim, **{face: trim})
-
-    # Green cells down the left side, as many as the tier says.
-    n = [3, 6, 10][t]
-    cx = -w - 0.5 - (0.5 if t == 1 else 0) - (1.25 if t == 2 else 0)
+    # Green cells down the left side, more for each tier.
+    n = 3 + t
     step = (L - 5) / n
     for i in range(n):
-        P(cx, h - 1.75, 2 + i * step, 0.5, 0.75, step * 0.6, all=Tex("cell"))
-
-    # The battery pack at the back and the hose from it to the shroud.
-    if t >= 1:
-        cell = Tex("panel", base=(DM if t == 2 else SHD), screws=True, scuff=0.12, chip=GR, seams=(("h", 0.5),), ops=(("rect", 1, 2, 5, 1, DK), ("led", 1, 4, GN + (EMISSIVE,)), ("led", 3, 4, GN + (EMISSIVE,)), ("led", 5, 4, RO)))
-        pack = Tex("panel", base=(DM if t == 2 else SHD), scuff=0.15, chip=GR, seams=(("v", 0.5),), ops=(("vent", 2, 2, 4, 4),))
-        P(-w + 0.5, -h - 0.25, -2.5, W - 1, H * 0.8, 2.5, all=pack, pz=cell)
-        P(-w + 1, -h + 0.5, -3, W - 2, 1, 0.5, all=Tex("cell"))
-        P(w - 0.25, -h - 0.75, -1.75, 0.75, 0.75, L + 1.5, all=Tex("hose"))
+        P(-w - 0.5, h - 1.75, 2 + i * step, 0.5, 0.75, step * 0.6, all=Tex("cell"))
 
     # The grip.
-    grip = Tex("ribs")
-    P(-0.9, -h - 3.6, 1.5, 1.8, 3.1, 2.2, all=grip, ny=UNDER)
+    P(-0.9, -h - 3.6, 1.5, 1.8, 3.1, 2.2, all=Tex("ribs"), ny=UNDER)
     P(-0.9, -h - 0.5, 0.5, 1.8, 0.5, 4.5, all=Tex("panel", base=DK, scuff=0.15, chip=GR))
 
-    # The shroud: rings round the base of the bit, narrower the further out.
-    rings = [1, 2, 3][t]
-    for i in range(rings):
-        r = w - 0.25 - i * 0.375
-        ring = Tex("panel", base=(GR if i % 2 == 0 else SHD), scuff=0.12, chip=STL, seams=(("v", 0.5),), screws=True,
-                   ops=(("vent", 1, 1, 3, 2),))
-        P(-r, -r, L + i * 1.5, 2 * r, 2 * r, 1.25, all=ring, py=Tex("panel", base=(GR if i % 2 == 0 else SHD), scuff=0.12, chip=STL,
-                                                                  ops=(("vent", 1, 1, 6, 2),)))
-    z_end = L + (rings - 1) * 1.5 + 1.25
+    # The collar, which holds the emitter.
+    collar = dict(base=GR, scuff=0.12, chip=STL)
+    P(-2, -2, L, 4, 4, 1.25, all=Tex("panel", seams=(("v", 0.5),), screws=True, ops=(("vent", 1, 1, 3, 2),), **collar),
+      py=Tex("panel", ops=(("vent", 1, 1, 6, 2),), **collar))
 
-    # The bit: tapering steps and four flutes in turn, turning about the long axis.
-    bl = [5, 9, 12][t]
-    steps = [3, 4, 5][t]
-    ln = bl / steps
-    for i in range(steps):
-        r = (w - 0.9) * (1 - i / steps) + 0.35
-        P(-r, -r, z_end + i * ln, 2 * r, 2 * r, ln, all=Tex("steel", spiral=True, base=(GR if i % 2 == 0 else DG)), part="PART_BIT")
-        fr = r + 0.3
-        side = i % 4
-        fx = -fr if side == 0 else fr - 0.75 if side == 2 else -0.375
-        fy = -fr if side == 1 else fr - 0.75 if side == 3 else -0.375
-        P(fx, fy, z_end + i * ln + ln * 0.2, 0.75, 0.75, ln * 0.6, all=Tex("steel", spiral=False, base=(160, 168, 178)), part="PART_BIT")
-    if t == 2:
-        P(-0.75, -0.75, z_end + bl, 1.5, 1.5, 2, all=Tex("agate_glow"), part="PART_BIT")
-    else:
-        P(-0.5, -0.5, z_end + bl, 1, 1, 1, all=Tex("steel", spiral=False), part="PART_BIT")
+    # The emitter, which glows when it overheats: a dark barrel in focus coils, a warm lit ring, and the muzzle
+    # where the beam starts.
+    def E(r, z, l, tex):
+        P(-r, -r, L + z, 2 * r, 2 * r, l, all=tex, part="PART_EMITTER")
 
-    if t == 2:  # the glowing agate core window in the deck, with dark frames either side of it
-        P(-1, h + 1.25, 5, 2, 0.5, 3, all=Tex("agate_glow", seed=3), ny=UNDER)
-        P(-1.5, h + 1.25, 4.5, 3, 0.75, 0.5, all=Tex("panel", base=DK, scuff=0.1, chip=GR))
-        P(-1.5, h + 1.25, 8, 3, 0.75, 0.5, all=Tex("panel", base=DK, scuff=0.1, chip=GR))
+    E(0.95, 1.25, 3.75, Tex("steel", base=DG))
+    for i in range(t + 1):
+        E(1.35, 1.75 + 1.25 * i, 0.5, Tex("steel", base=(196, 128, 72)))
+    E(1.15, 5, 0.5, Tex("flame"))
+    E(1.3, 5.5, 1.75, Tex("steel", base=GR))
     return out
 
 

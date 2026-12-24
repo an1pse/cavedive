@@ -270,12 +270,12 @@ ICON_COLOURS = {
 }
 ICONS = [  # the drill, the better one, the best one, the lantern
     """
-........ ....rr.. ..aarr.. ..dddd..
-........ .bbbbb.. .ddddd.. ..d..d..
-.bbbb... .bgbbbsS .dadddsA .rrrrrr.
-.bgbbsS. .rrrrbsS .rrrrdsA .doyyod.
-.rrrbsS. .bbbbb.. .ddddd.. .dyyyyd.
-.ebee... .ee.ee.. .ee.ee.. .doyyod.
+........ ........ ........ ..dddd..
+........ ........ ........ ..d..d..
+.bbbb... .rrrr... .dddd... .rrrrrr.
+.bgbbsy. .rgrrsy. .dgdasy. .doyyod.
+.rrrbs.. .bbbrs.. .rrrds.. .dyyyyd.
+.ebee... .ebee... .ebee... .doyyod.
 .ee..... .ee..... .ee..... .dddddd.
 .ee..... .ee..... .ee..... ........
 """,  # the pack, the lamp, the ladder, the beacon
