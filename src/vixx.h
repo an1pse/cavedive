@@ -371,6 +371,9 @@ typedef struct flood flood; // distances from one cell, up to FLOOD_RADIUS steps
 typedef enum { MENU_NONE, MENU_MACHINE, MENU_PAUSE, MENU_SETTINGS } menu_kind; // the settings are a page of the pause menu
 typedef enum { ACT_NONE, ACT_CLOSE, ACT_SAVE_QUIT, ACT_NEW_GAME, ACT_SAVE_SETTINGS } menu_action;
 
+// How the machine takes the last thing done at its screen.
+typedef enum { MOOD_NONE, MOOD_REFUSED, MOOD_SOLD } menu_mood;
+
 typedef struct {
     menu_kind open;
     int selected;
@@ -379,13 +382,30 @@ typedef struct {
     int clicked;     // 1 + the item last clicked on this page; 0 for none
     vec2s clicked_at; // the pixel, valid with clicked
     bool dragging;   // the selected slider follows the pointer
+    // What follows only shows, and menu_step moves it on.
+    float time;      // seconds since this page opened
+    float gaze;      // the item that the machine's eyes are on, between two of them while they move
+    menu_mood mood;
+    float mood_time; // seconds since the mood began
+    int sold;        // units, with MOOD_SOLD
+    float shutting;  // seconds until the eyes are shut, once the machine's screen has closed
+    float shut_from; // how open they were then
 } menu_state;
 
-// Where a screen's lines are, in pixels.
+typedef struct { int x, y, w, h; } menu_box; // in pixels
+
+// Where a screen's parts are, for drawing and for the pointer.
 typedef struct {
-    int scale, title_scale; // of the text, and the title's times that
-    int x, y;               // the top left of the first line
+    int scale;       // screen pixels per font pixel
+    int lines, first; // how many menu_lines gives, and the line of the first item
+    int text_x;      // the left edge of every line's text
+    int text_dy;     // from the top of an item's box to its text
+    menu_box frame;  // everything but the hood's sides
+    menu_box line[MENU_MAX_LINES];
+    menu_box pack;   // the machine's: the carried agate, under SELL
 } menu_layout;
+
+#define MENU_SLOT_CELLS 20 // a slider's length in characters
 
 #define SETTING_STEP 5
 #define FOV_MIN 40
@@ -560,6 +580,7 @@ extern bool game_select(game_state *g, held_item h); // false if there is no lam
 extern void game_toggle_held(game_state *g);
 extern bool game_lifeline(game_state *g); // a free lamp for a player with none and too poor to buy one
 extern float game_tool_speed(const game_state *g);
+extern float dark_letter_lit(float dark, int letter); // how much of the word DARK's letter 0 to 3 is lit, 0 to 1
 extern void survival_hit(game_state *g); // a specter's: a quarter of the dark meter
 // `hurt`: hit a moment ago, so claimed ground doesn't refill.
 extern void survival_step(game_state *g, bool claimed, bool hurt, float dt);
@@ -634,7 +655,11 @@ extern menu_action menu_key(menu_state *m, game_state *g, SDL_Scancode key);
 // Returns the line count, at most max. The selected item is on line *highlight.
 extern int menu_lines(const menu_state *m, const game_state *g, char lines[][MENU_COLS], int max, int *highlight);
 extern menu_layout menu_layout_for(const menu_state *m, const game_state *g, int px_w, int px_h);
-extern int menu_line_top(const menu_layout *l, int line); // in pixels
+extern menu_box menu_slot(const menu_layout *l, int line); // of the slider on that line
+extern void menu_step(menu_state *m, float dt); // once a frame, open or not
+extern void menu_shut(menu_state *m); // closes the menu
+extern float menu_eyes(const menu_state *m); // how open the machine's eyes are: 0 shut, 1 open, above 1 wide
+extern int menu_pack_shown(const menu_state *m, const game_state *g); // units in the pack; one just sold empties bit by bit
 extern vec2s menu_spot(const menu_state *m, const game_state *g, int px_w, int px_h); // the middle of the selected row
 // The pointer moved to `at`, in pixels; held: with the left button down.
 extern void menu_point(menu_state *m, const game_state *g, vec2s at, bool held, int px_w, int px_h);

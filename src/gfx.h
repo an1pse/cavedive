@@ -52,8 +52,17 @@ extern void ui_begin(int px_w, int px_h);
 extern void ui_rect(float x, float y, float w, float h, vec4s rgba);
 extern void ui_text(float x, float y, float scale, const char *s, vec4s rgba); // 8 px cells times scale
 extern float ui_text_width(const char *s, float scale);
+// Only some rows of one character, 0 to FONT_CELL - 1 from the top. x and y are where all of it would start.
+extern void ui_glyph_rows(float x, float y, float scale, char c, int from, int rows, vec4s rgba);
 // Part of the atlas. The tint multiplies its colours, except emissive texels, and tint.a fades all of it.
 extern void ui_sprite(float x, float y, float w, float h, vec4s uv, vec4s tint);
+// The icons that gen_atlas.py draws in a strip, FONT_CELL font pixels wide and tall.
+typedef enum { ICON_DRILL, ICON_BETTER_DRILL, ICON_BEST_DRILL, ICON_LANTERN, ICON_PACK, ICON_LAMP, ICON_LADDER, ICON_BEACON,
+               ICON_BLADE, ICON_STAKE, ICON_AGATE, ICON_UNIT } ui_icon_name;
+extern void ui_icon(float x, float y, float scale, ui_icon_name icon);
+// Painted metal in the machine's manner: a lit upper edge, a shaded lower one. And a screw, 3 font pixels wide.
+extern void ui_plate(int x, int y, int w, int h, int scale, vec4s paint);
+extern void ui_screw(int x, int y, int scale, vec4s paint);
 extern void ui_end(int crt); // draws the batch; non-zero darkens every third pixel row
 
 extern void blade_gl_init(void); // loads sev_blade.png; a failure exits
@@ -63,5 +72,6 @@ extern void blade_draw(float dx, float dy, float swing, vec3s tint, int px_w, in
 extern void held_model_draw(held_pose p, vec3s tint, float heat, int px_w, int px_h);
 extern void hud_draw(const game_state *g, crosshair_state crosshair, int px_w, int px_h);
 extern void screen_draw(const menu_state *m, const game_state *g, int px_w, int px_h); // the open menu
+extern void screen_shut_draw(const menu_state *m, const game_state *g, int px_w, int px_h); // the machine's eyes, closing over the world
 
 #endif // GFX_H

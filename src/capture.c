@@ -23,6 +23,11 @@
 //                                      in that state. A capture holds no other.
 //   CAVEDIVE_HOT=<0..1>                with CAVEDIVE_SHOT: the drill overheated, with this much of its cooling left
 //   CAVEDIVE_BLADE=1|swing             with CAVEDIVE_SHOT: the Severance Blade is owned; swing: held halfway through a swing
+//   CAVEDIVE_STAKE=<0..100>            with CAVEDIVE_SHOT: percent of the machine owned
+//   CAVEDIVE_CREDITS=<0..9999999>      with CAVEDIVE_SHOT
+//   CAVEDIVE_CARRIED=<0..60>           with CAVEDIVE_SHOT: agate in the pack, which is the smallest that holds it
+//   CAVEDIVE_PRESS=<0..9>              with CAVEDIVE_MENU: Enter is pressed on this item, counted from the top
+//   CAVEDIVE_NO_UI=1                  with CAVEDIVE_SHOT: no HUD and no menu, to compare the world alone
 //   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone, and with no menu open:
 //                                        K  a calm specter 12 steps away, one that the count of those left doesn't include
 //                                        B  the Severance Blade is owned
@@ -32,6 +37,10 @@
 // Runs with CAVEDIVE_SHOT or CAVEDIVE_CAMERA never load or write a save.
 extern bool capture_active(void) {
     return getenv("CAVEDIVE_SHOT") != NULL;
+}
+
+extern bool capture_hides_ui(void) {
+    return capture_active() && getenv("CAVEDIVE_NO_UI") != NULL;
 }
 
 extern bool run_may_save(void) {
@@ -159,6 +168,20 @@ static bool specter_parse(const char *text) {
     return false;
 }
 
+// A whole number from 0 to max. Without the variable, *value stays.
+static bool number_parse(const char *name, int max, int *value) {
+    const char *text = getenv(name);
+    if (!text) return true;
+    char *end;
+    long n = strtol(text, &end, 10);
+    if (end == text || *end || n < 0 || n > max) {
+        fprintf(stderr, "%s must be a whole number from 0 to %d\n", name, max);
+        return false;
+    }
+    *value = (int)n;
+    return true;
+}
+
 // Sets up the state that a capture asks for. A value that makes no sense is reported, and returns false.
 static bool capture_aids_apply(void) {
     const char *dark = getenv("CAVEDIVE_DARK"), *held = getenv("CAVEDIVE_HELD"), *tool = getenv("CAVEDIVE_TOOL");
@@ -250,6 +273,10 @@ static bool capture_aids_apply(void) {
             return false;
         }
     }
+    if (!number_parse("CAVEDIVE_STAKE", 100, &game.stake) || !number_parse("CAVEDIVE_CREDITS", 9999999, &game.credits)
+        || !number_parse("CAVEDIVE_CARRIED", 60, &game.carried)) return false;
+    game.machine_owned = game.stake == 100;
+    while (game.carried > game_capacity(&game)) ++game.pack_tier;
     const char *specter_at = getenv("CAVEDIVE_SPECTER");
     if (specter_at && !specter_parse(specter_at)) {
         fprintf(stderr, "CAVEDIVE_SPECTER must be \"x,y,z,yaw,calm|hunting|burning|dying\"\n");
@@ -263,6 +290,10 @@ static bool capture_aids_apply(void) {
             fprintf(stderr, "CAVEDIVE_MENU must be machine, pause or settings\n");
             return false;
         }
+        int press = -1;
+        if (!number_parse("CAVEDIVE_PRESS", 9, &press)) return false;
+        for (int i = 0; i < press; ++i) menu_key(&menu, &game, SDL_SCANCODE_S);
+        if (press >= 0) menu_key(&menu, &game, SDL_SCANCODE_RETURN);
     }
     return true;
 }

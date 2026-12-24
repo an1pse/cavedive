@@ -261,6 +261,47 @@ TILES = [
 ]
 
 
+# The interface's icons, 8 x 8 each, side by side in the order of ui_icon in gfx.h. gen_models.py keeps their strip free.
+ICON_ORIGIN = 128, 248
+ICON_COLOURS = {
+    "b": (217, 203, 168), "e": (160, 146, 116), "d": (74, 70, 66), "s": (150, 156, 164), "S": (206, 212, 220),
+    "r": (214, 80, 50), "g": (93, 255, 154), "a": (200, 36, 28), "A": (255, 120, 90), "y": (255, 224, 130),
+    "o": (255, 150, 60), "w": (242, 234, 216), "v": (190, 140, 240), "V": (110, 80, 170), "n": (140, 98, 58),
+}
+ICONS = [  # the drill, the better one, the best one, the lantern
+    """
+........ ....rr.. ..aarr.. ..dddd..
+........ .bbbbb.. .ddddd.. ..d..d..
+.bbbb... .bgbbbsS .dadddsA .rrrrrr.
+.bgbbsS. .rrrrbsS .rrrrdsA .doyyod.
+.rrrbsS. .bbbbb.. .ddddd.. .dyyyyd.
+.ebee... .ee.ee.. .ee.ee.. .doyyod.
+.ee..... .ee..... .ee..... .dddddd.
+.ee..... .ee..... .ee..... ........
+""",  # the pack, the lamp, the ladder, the beacon
+    """
+..eeee.. ...yy... .b....b. ...ww...
+.e....e. ..oyyo.. .brrrrb. ..wwww..
+.nnnnnn. ..oyyo.. .b....b. ..wwww..
+.nbbbbn. ...oo... .brrrrb. ...ww...
+.nnnnnn. ...nn... .b....b. ..ssss..
+.nneenn. ...nn... .brrrrb. ...dd...
+.nneenn. ...nn... .b....b. ...ss...
+.nnnnnn. ..nnnn.. .brrrrb. ..dddd..
+""",  # the blade, the stake, agate, a unit in the pack
+    """
+......vS .bbbbbb. ........ ........
+.....vSv .bggggb. ..aAa... .aAa....
+....vSv. .bg..gb. .aAwAa.. aAwAa...
+...vSv.. .bggggb. .Aw.wAa. aAAAa...
+.VvSv... .bbbbbb. .aAwAaa. .aaa....
+..Vv.... .rrrrrr. ..aAaa.. ........
+.nVV.... bbrbbrbb ........ ........
+n....... eeeeeeee ........ ........
+""",
+]
+
+
 def main():
     pixels = bytearray(WIDTH * HEIGHT * 4)
 
@@ -291,6 +332,14 @@ def main():
                 for x, bit in enumerate(bits):
                     if bit == "#":
                         put(col * CELL + 1 + x, FONT_Y + row * CELL + y, 255, 255, 255)
+
+    icons = [icon for block in ICONS for icon in zip(*(line.split() for line in block.split("\n")[1:-1]))]
+    for i, icon in enumerate(icons):
+        assert len(icon) == CELL and all(len(line) == CELL for line in icon), i
+        for y, line in enumerate(icon):
+            for x, c in enumerate(line):
+                if c != ".":
+                    put(ICON_ORIGIN[0] + i * CELL + x, ICON_ORIGIN[1] + y, *ICON_COLOURS[c])
 
     put(*WHITE_TEXEL, 255, 255, 255)
     gen_models.paint(put)

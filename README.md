@@ -33,7 +33,7 @@ The game is developed and tested on an Apple M2. Other platforms are untested.
 | E | Use the machine |
 | Escape | Pause, or close a screen |
 
-In menus, point and click, or move with W and S or the arrow keys and select with Enter or Space. The game also pauses when you switch to another window.
+In menus, point and click, or move with W and S or the arrow keys and select with Enter or Space. **New game** asks you to select it again. The game also pauses when you switch to another window.
 
 The pause menu's **Settings** hold the sound volume, whether crouching is held or toggled, and the field of view (vertical, 40 to 90 degrees). Drag a slider, or move it with A and D or the left and right arrows.
 
@@ -45,19 +45,21 @@ A ring around the crosshair fills as you dig. If you let go or look away, the di
 
 You start with a drill that digs only soft rock. The machine sells a better drill and a best drill for harder rock. Agate needs the same tool as the rock around it, and its rim shows which rock that is.
 
-Sell your agate at the machine. It also sells bigger packs, a lantern, lamps, ladders, beacons, the Severance Blade, and a stake in itself. Each percent of stake raises the price it pays. Own all of it and the machine is yours.
+Sell your agate at the machine. It also sells bigger packs, a lantern, lamps, ladders, beacons, the Severance Blade, and a stake in itself. Each percent of stake raises the price it pays, and turns another percent of its green screen to the warm light of your lamp. Own all of it and the machine is yours.
+
+Its two monitors watch you. They follow the row you are on, narrow when you can't pay, and widen when you sell.
 
 ### Light
 
 - **Lamp.** You start with one in hand. It lights your way and burns no fuel, but you can't dig rock while you hold it. Place it, dig in its light, then dig the lamp to pick it up again. If you have no lamp and can't afford one, the machine gives you one.
 - **Lantern.** You wear it, so it shines whatever you hold. It holds five minutes of fuel. It burns none in the machine room, or near a placed lamp, and using the machine refills it.
-- **Darkness.** Away from the machine room and placed lamps, the DARK meter drains when you have neither a lamp in hand nor a burning lantern. It lasts 30 seconds. Only the machine room, or the light of the machine or a placed lamp, refills it.
+- **Darkness.** Away from the machine room and placed lamps, the DARK meter drains when you have neither a lamp in hand nor a burning lantern. It lasts 30 seconds. Only the machine room, or the light of the machine or a placed lamp, refills it. The meter is the word itself: its letters go out from the K to the D, and the whole word pulses when only the D is left.
 
 When the meter is empty, you wake up at the machine, which keeps a quarter of your credits. You keep your stake, gear, lamps, ladders, and beacons, those in stock and those placed. What you carried stays in a cache where you fell. Dig the cache to get it back.
 
 ### Specters
 
-Sixty specters drift through the dark tunnels. They are blind and hunt by sound: walking is heard nearby, jumping farther, and the drill farthest. Crouched steps and jumps aren't heard, unless you come down more than 3 blocks, but one right beside you notices you anyway. A hit takes a quarter of the DARK meter, which then doesn't refill for 3 seconds. No block can be dug close to one. Light burns them, and the machine room destroys them, but they come back. More of them gather around a cache that you left behind.
+Sixty specters drift through the dark tunnels. They are blind and hunt by sound: walking is heard nearby, jumping farther, and the drill farthest. Crouched steps and jumps aren't heard, unless you come down more than 3 blocks, but one right beside you notices you anyway. A hit takes a quarter of the DARK meter, one letter, which then doesn't refill for 3 seconds. No block can be dug close to one. Light burns them, and the machine room destroys them, but they come back. More of them gather around a cache that you left behind.
 
 - **Drill.** Hold left click for a second and a half on a specter within 3 blocks. The drill slows it, but it keeps coming. The motor is loud, and each kill calls the others nearby. A specter killed this way comes back.
 - **Overheating.** Kills less than 20 seconds apart are a streak. The drill overheats after one, the better drill after two, and the best drill after three. For 20 seconds it neither digs nor kills, while its bit glows and cools. A newly bought drill comes cool.

@@ -191,6 +191,8 @@ void survival_step(game_state *g, bool claimed, bool hurt, float dt) {
     }
 }
 
+float dark_letter_lit(float dark, int letter) { return glm_clamp(dark / HIT_DARK - letter, 0, 1); }
+
 bool survival_lost(const game_state *g) { return g->dark <= 0; }
 
 int game_apply_loss(game_state *g) {
