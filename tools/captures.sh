@@ -57,7 +57,12 @@ shot specter_burning CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$loo
 shot specter_dying CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,277,-90,dying"
 shot specter_far CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,284,-90,calm"
 shot specter_far_hunting CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,284,-90,hunting"
-# The overheated drill: its bit glows, the more the hotter. The body looks as in best_drill_close.
+# The beam, on a wall 3 blocks ahead, in the dark, down the tunnel, and on a specter. Its colour is the same in every light.
+shot beam CAVEDIVE_BEAM=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_CAMERA="259.5,46.5,252,0,0"
+shot beam_dark CAVEDIVE_BEAM=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2 CAVEDIVE_CAMERA="$away"
+shot beam_close CAVEDIVE_BEAM=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=1 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
+shot beam_specter CAVEDIVE_BEAM=1 CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,277,-90,hunting"
+# The overheated drill: its emitter glows, the more the hotter. The body looks as in best_drill_close.
 shot drill_hot CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2 CAVEDIVE_HOT=1 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
 shot drill_hot_half CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2 CAVEDIVE_HOT=0.5 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
 # The Severance Blade in the left hand: at rest, close by the lantern, halfway through a swing, and beside a held item.

@@ -31,9 +31,6 @@ void mixer_init(void); // all voices free
 mix_voice_id mixer_play(const mix_sound *s, float gain, bool placed, vec3s at, float max_distance);
 void mixer_move(mix_voice_id v, vec3s at);
 void mixer_set_gain(mix_voice_id v, float gain);
-// When a one-shot reaches its end, goes straight on with `then` from its frame `start`, at `gain`, with no fade between: for a sound
-// whose file ends where the next one's begins. The voice keeps its id, so stopping and gain changes carry on through it.
-void mixer_chain(mix_voice_id v, const mix_sound *then, int start, float gain);
 void mixer_offset(mix_voice_id v, float part); // a loop not yet mixed starts this far into its file, 0 .. 1
 void mixer_stop(mix_voice_id v); // fades out, then frees
 bool mixer_playing(mix_voice_id v);
@@ -47,15 +44,15 @@ void mix_pan_gains(vec3s listener, vec3s right, vec3s at, float *left, float *ri
 
 typedef enum {
     SND_CAVE_TONE, SND_DRIP, SND_SETTLE, SND_GUST, SND_STEP_SOFT, SND_STEP_STONE, SND_STEP_HARD, SND_CLIMB,
-    SND_DRILL_SPINUP, SND_DRILL_MOTOR, SND_GRIND_SOFT, SND_GRIND_STONE, SND_GRIND_HARD, SND_BREAK, SND_REFUSED,
+    SND_BEAM, SND_BREAK, SND_REFUSED,
     SND_PICKUP_AGATE, SND_PICKUP_ITEM, SND_PLACE_LAMP, SND_PLACE_LADDER, SND_PLACE_BEACON,
     SND_MACHINE_HUM, SND_CRT_WHINE, SND_KEY_CLICK, SND_SELL, SND_BUY, SND_FLAME, SND_BREATH, SND_LOSE,
     SND_SPECTER_WHISPER, SND_SPECTER_HUNT, SND_SPECTER_HIT, SND_SPECTER_DIE, SND_OVERHEAT, SND_BLADE_SWING, SND_BLADE_KILL,
     SND_COUNT
 } sound_id;
 
-// A sound with numbered files has variants, counted from 0 here whatever the first file's number: the 3 drips, the drill's 3
-// tiers, the beacon's 6 colours, and so on. NULL while audio is off (captures, probes, CAVEDIVE_MUTE=1, no device).
+// A sound with numbered files has variants, counted from 0 here whatever the first file's number: the 3 drips,
+// the beacon's 6 colours, and so on. NULL while audio is off (captures, probes, CAVEDIVE_MUTE=1, no device).
 extern const mix_sound *sound_get(sound_id id, int variant);
 extern int sound_variants(sound_id id); // sound_files.c: GL-free, so that the event rules and their probe can choose among them
 extern bool sound_loops(sound_id id);
@@ -84,12 +81,8 @@ typedef struct {
     int floor_tier;        // block_rock_tier under the feet; -1 counts as stone
     bool drill_in_hand, dig_held;
     bool in_reach;         // the crosshair is on a block within reach
-    dig_result dig;        // this frame's dig_step result
-    int dig_target[3];
-    int target_tier;       // the rock tier of the block being dug; -1 for lamps, ladders, beacons and caches
-    fight_result fight;    // the drill on a specter
+    fight_result fight;    // the beam on a specter
     bool refused;          // red with the drill in hand (hot included), or on a guarded block with anything in hand
-    int tool_tier;
     float dark;            // the dark meter, 1 full .. 0 lost
     vec3s listener;
     bool has_lamp_near;
@@ -100,8 +93,8 @@ typedef struct {
 
 extern void sound_events_reset(uint32_t seed); // a new session: silences everything, restarts the loops and the distant sounds
 extern void sound_events_update(const sound_frame *f);
-// Whether the drill's motor runs, outside a menu: it is heard by the player and by specters.
-extern bool drill_running(bool drill_in_hand, bool dig_held, bool in_reach, bool refused, fight_result fight);
+// Whether the drill's beam is on, outside a menu: it hums to the player and is drawn, and specters don't hear it.
+extern bool beam_running(bool drill_in_hand, bool dig_held, bool in_reach, bool refused, fight_result fight);
 // One-shots, called where the thing happens.
 extern void sound_broke(const int at[3], block_type what); // `what` is the block that was there
 extern void sound_placed(const int at[3], block_type what, int beacon_colour);

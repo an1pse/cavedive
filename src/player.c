@@ -199,9 +199,8 @@ extern void player_update(float dt) {
     }
 }
 
-extern float player_noise(const player_state *p, float walked, float climbed, float dt, bool drilling) {
+extern float player_noise(const player_state *p, float walked, float climbed, float dt) {
     if (p->flying) return 0.0f;
-    if (drilling) return NOISE_DRILL;
     // Two skins of slack, so that float rounding doesn't make a drop of exactly QUIET_FALL heard.
     if ((p->jumped && !p->crouched) || (p->landed && !(p->crouched && p->fell <= QUIET_FALL + 2.0f * SKIN))) return NOISE_JUMP;
     const float moving = MOVE_HEARD * dt;

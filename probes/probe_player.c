@@ -12,7 +12,7 @@ static void drive_frames(player_input in, int frames) {
         const vec3s from = player.position;
         player_drive(in, FRAME);
         float walked = hypotf(player.position.x - from.x, player.position.z - from.z);
-        float noise = player_noise(&player, walked, 0, FRAME, false);
+        float noise = player_noise(&player, walked, 0, FRAME);
         heard.loudest = fmaxf(heard.loudest, noise);
         if (player.jumped) { ++heard.jumps; heard.jump_noise = noise; }
         if (player.landed) { ++heard.lands; heard.land_noise = noise; heard.fell = player.fell; }
@@ -40,18 +40,17 @@ static void test_walking(void) {
     CHECK_NEAR(player.crouch, 1, 1e-5);
     CHECK_NEAR(camera.position.y - player.position.y, 1.1f, 1e-4);
     CHECK_NEAR(player.position.x - x, 2.0f, 0.05f);
-    CHECK_NEAR(player_noise(&player, 2.0f / 60, 0, FRAME, false), 0, 0);
-    CHECK_NEAR(player_noise(&player, 0, 1.5f / 60, FRAME, false), 0, 0);
-    CHECK_NEAR(player_noise(&player, 2.0f / 60, 0, FRAME, true), 18, 0);
+    CHECK_NEAR(player_noise(&player, 2.0f / 60, 0, FRAME), 0, 0);
+    CHECK_NEAR(player_noise(&player, 0, 1.5f / 60, FRAME), 0, 0);
     in.crouch = false;
     drive_frames(in, 60);
     CHECK_NEAR(camera.position.y - player.position.y, 1.62f, 1e-4);
-    CHECK_NEAR(player_noise(&player, 4.5f / 60, 0, FRAME, false), 10, 0);
-    CHECK_NEAR(player_noise(&player, 0, 3.0f / 60, FRAME, false), 10, 0);
-    CHECK_NEAR(player_noise(&player, 0, 0, FRAME, false), 0, 0); // standing still
-    CHECK_NEAR(player_noise(&player, 0.05f * FRAME, 0, FRAME, false), 0, 0); // barely moving
+    CHECK_NEAR(player_noise(&player, 4.5f / 60, 0, FRAME), 10, 0);
+    CHECK_NEAR(player_noise(&player, 0, 3.0f / 60, FRAME), 10, 0);
+    CHECK_NEAR(player_noise(&player, 0, 0, FRAME), 0, 0); // standing still
+    CHECK_NEAR(player_noise(&player, 0.05f * FRAME, 0, FRAME), 0, 0); // barely moving
     player.flying = true;
-    CHECK_NEAR(player_noise(&player, 4.5f / 60, 0, FRAME, true), 0, 0);
+    CHECK_NEAR(player_noise(&player, 4.5f / 60, 0, FRAME), 0, 0);
 }
 
 // Whether a specter 2 blocks off, with nothing between, hears a noise of this strength.

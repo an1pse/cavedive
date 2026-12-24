@@ -35,7 +35,7 @@ extern void box_face(float *out, int face, const float lo[3], const float hi[3],
     }
 }
 
-// part: -1 for every box, 1 for those of the bit, 0 for the others.
+// part: -1 for every box, 1 for those of the emitter, 0 for the others.
 static int emit_boxes(vx_mesh *mesh, model_id m, int gem_colour, float x, float y, float z, int part) {
     const model_def *def = &MODELS[m];
     const float gem_shift = (gem_colour < 0 ? 0 : gem_colour) * (float)MODEL_GEM_STRIDE / ATLAS_W;
@@ -44,7 +44,7 @@ static int emit_boxes(vx_mesh *mesh, model_id m, int gem_colour, float x, float 
 
     for (int i = 0; i < def->count; ++i) {
         const model_box *box = &def->boxes[i];
-        if (part >= 0 && (box->part == PART_BIT) != (part == 1)) continue;
+        if (part >= 0 && (box->part == PART_EMITTER) != (part == 1)) continue;
         const float lo[3] = { x + box->lo[0], y + box->lo[1], z + box->lo[2] };
         const float hi[3] = { x + box->hi[0], y + box->hi[1], z + box->hi[2] };
         for (int face = 0; face < 6; ++face) {
@@ -64,8 +64,8 @@ int model_emit(vx_mesh *mesh, model_id m, int gem_colour, float x, float y, floa
     return emit_boxes(mesh, m, gem_colour, x, y, z, -1);
 }
 
-int model_emit_bit(vx_mesh *mesh, model_id m, bool bit) {
-    return emit_boxes(mesh, m, 0, 0, 0, 0, bit ? 1 : 0);
+int model_emit_part(vx_mesh *mesh, model_id m, bool emitter) {
+    return emit_boxes(mesh, m, 0, 0, 0, 0, emitter ? 1 : 0);
 }
 
 int sprite_extrude(vx_mesh *mesh, const uint8_t *rgba, int w, int h) {
@@ -111,7 +111,7 @@ vec3s light_sample_point(vec3s p, vec3s n, bool use_box, vec3s box_lo, vec3s box
 }
 
 // The held pass. The model is seen through its own projection, anchored at its origin and turned so that its axis meets the
-// crosshair's ray held_aim_dist ahead: on the screen the bit points at the crosshair, and stops short of it. A drill is held close,
+// crosshair's ray held_aim_dist ahead: on the screen the tip points at the crosshair, and stops short of it. A drill is held close,
 // low and to the right, so that the corner of the screen cuts off its back. The other items are held further out, to be seen whole.
 // The anchor is as far in from the right edge, in half heights, as at the reference aspect. In narrower windows it keeps its share
 // of the width instead, and past HELD_MAX_ASPECT its distance from the middle, or the model would turn side-on.
@@ -156,6 +156,15 @@ mat4s held_mvp(model_id m, float aspect, float dx, float dy) {
     model = glms_rotate(model, pitch, (vec3s){ 1, 0, 0 });
     model = glms_rotate(model, yaw, (vec3s){ 0, 1, 0 });
     return held_project(model, aspect, dx, dy);
+}
+
+mat4s held_beam_mvp(model_id m, float aspect, float dx, float dy, float half_width) {
+    const mat4s mvp = held_mvp(m, aspect, dx, dy);
+    const vec4s aim = glms_mat4_mulv(held_mvp(m, aspect, 0, 0), (vec4s){ 0, 0, -held_aim_dist(m), 1 }); // where the pose doesn't reach
+    const vec4s end = glms_mat4_mulv(glms_mat4_inv(mvp), aim);
+    mat4s along = glms_translate(glms_mat4_identity(), (vec3s){ 0, 0, MODELS[m].lo[2] });
+    along.col[2] = (vec4s){ -end.x, -end.y, MODELS[m].lo[2] - end.z, 0 };
+    return glms_mat4_mul(mvp, glms_scale(along, (vec3s){ half_width, half_width, 1 }));
 }
 
 // The blade stands upright in the lower left, mirrored from the picture so that its edge faces the middle, its grip cut off by

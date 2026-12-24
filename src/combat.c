@@ -64,7 +64,7 @@ extern fight_result drill_fight(const game_state *g, int aimed, bool held, float
     }
     if (aimed < 0) {
         if (!combat.target) return FIGHT_NONE;
-        if ((combat.off_target += dt) <= OFF_TARGET_TIME) return FIGHT_DRILLING; // a slip: the motor runs on
+        if ((combat.off_target += dt) <= OFF_TARGET_TIME) return FIGHT_DRILLING; // a slip: the beam stays on
         combat_cancel_fight();
         return FIGHT_NONE;
     }

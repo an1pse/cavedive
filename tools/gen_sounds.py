@@ -233,79 +233,23 @@ def climb(rng, k):
     return mix(n, (clang, 0.8), (tick, 1.2))
 
 
-# The drill. `length` is the loop's length in seconds; the pitch and the roughness change with the tier.
-DRILL = {0: (88.0, 0.8, 0.9), 1: (132.0, 0.5, 0.6), 2: (198.0, 0.3, 0.35)}   # fundamental, noise, wobble
-
-
-def motor_tone(n, f0, wobble, length, rng):
-    h = [(f0, 1.0, 0.0), (2 * f0, 0.55, 0.7), (3 * f0, 0.35, 1.4), (4 * f0, 0.2, 2.1), (6 * f0, 0.1, 0.3)]
-    tone = periodic(n, length, h)
-    am = lfo(n, length, round(length * 7), wobble * 0.25)
-    return times(tone, am)
-
-
-def drill_motor(rng, tier):
-    f0, nz, wobble = DRILL[tier]
-    length = 1.5
+def beam(rng):
+    """The drill's beam: a soft hum with a little air in it, breathing slowly. Most of it is above 150 Hz, or small
+    speakers would swallow it."""
+    length = 4.0
     n = secs(length)
-    tone = motor_tone(n, f0, wobble, length, rng)
-    whirr = unit(lnoise(rng, n, lambda x: bandpass(x, f0 * 7, 1.5), cross=0.3))
-    return mix(n, (unit(tone), 1.0), (whirr, nz))
-
-
-JOIN = secs(0.030)   # the spin-up's last 30 ms are the motor loop's first 30 ms; the game goes on from there (DRILL_JOIN_FRAMES)
-
-
-def drill_spinup(rng, tier):
-    f0, nz, wobble = DRILL[tier]
-    length = 1.5
-    f0 = cycles(f0, length)            # the same pitch the loop settles on
-    n = secs(0.65)
-    # a pitch that climbs and settles; the total phase is a whole number of cycles, so the tone
-    # ends at 0 where the loop begins
-    g = [(1 - math.exp(-4.0 * i / n)) * 0.82 + 0.18 * i / n for i in range(n)]
-    total = sum(g) / RATE
-    f0 = math.ceil(f0 * total) / total
-    ph, out = 0.0, []
-    for i in range(n):
-        ph += TAU * f0 * g[i] / RATE
-        out.append(sum(a * math.sin(m * ph) for m, a in ((1, 1.0), (2, 0.55), (3, 0.35), (4, 0.2))))
-    swell = [min(1.0, 0.25 + i / (n * 0.6)) for i in range(n)]
-    whirr = bandpass(noise(rng, n), f0 * 7, 1.5)
-    body = mix(n, (times(unit(out), swell), 1.0), (times(unit(whirr), swell), nz))
-    # Meet the motor loop as it will be played: at its level, and cross-faded into its own first samples.
-    motor = finish(drill_motor(random.Random("drill_motor_%d" % tier), tier), True)
-    rms = lambda x: math.sqrt(sum(v * v for v in x) / len(x))
-    k = rms(motor[:RATE]) / rms(body[n - JOIN - RATE // 10:n - JOIN])
-    body = [v * k for v in body]
-    for i in range(JOIN):
-        w = i / JOIN
-        body[n - JOIN + i] = body[n - JOIN + i] * (1 - w) + motor[i] * w
-    return body
-
-
-GRIND = {"soft": (1300, 0.9, 55, 0.35), "stone": (2300, 1.1, 75, 0.6), "hard": (3600, 1.4, 95, 0.85)}
-
-
-def grind(rng, kind):
-    fc, q, rate, rough = GRIND[kind]
-    length = 1.5
-    n = secs(length)
-    rasp = unit(lnoise(rng, n, lambda x: bandpass(x, fc, q), cross=0.3))
-    low = unit(lnoise(rng, n, lambda x: lowpass(x, 400, 2), cross=0.3))
-    pulse = [1 - rough * (0.5 + 0.5 * math.sin(TAU * round(rate * length) * i / n)) ** 2 for i in range(n)]
-    grit = unit(lnoise(rng, n, lambda x: highpass(x, 2500), cross=0.3))
-    return mix(n, (times(rasp, pulse), 1.0), (low, 0.5), (times(grit, lfo(n, length, 5, 0.9)), 0.15 * rough))
+    hum = periodic(n, length, [(98.0, 0.6, 0.0), (196.0, 1.0, 0.7), (196.5, 0.5, 1.0), (294.0, 0.5, 2.0), (392.0, 0.3, 0.4)])
+    air = unit(lnoise(rng, n, lambda x: bandpass(x, 900, 0.8)))
+    return mix(n, (times(unit(hum), lfo(n, length, 1, 0.12)), 1.0), (air, 0.12))
 
 
 def break_(rng, k):
+    """Rock coming apart by itself: grains that patter down over a soft thump, with no crack."""
     n = secs(0.9)
-    crack = times(noise(rng, secs(0.04)), decay(secs(0.04), 0.006))
-    thump = sweep(secs(0.25), 95 - 15 * k, 45, 0.07)
-    onsets = sorted((rng.randrange(secs(0.02), secs(0.6)), rng.uniform(0.2, 1.0)) for _ in range(40))
-    crumble = bandpass(times(noise(rng, n), burst(rng, n, onsets, 0.01)), 900 + 300 * k, 0.6)
-    taper = decay(n, 0.25)
-    return mix(n, (unit(highpass(crack, 400)), 1.0), (thump, 0.9), (times(unit(crumble), taper), 0.55))
+    thump = sweep(secs(0.25), 95 - 15 * k, 45, 0.07, rise=0.01)
+    onsets = sorted((rng.randrange(secs(0.01), secs(0.6)), rng.uniform(0.2, 1.0)) for _ in range(40))
+    crumble = lowpass(bandpass(times(noise(rng, n), burst(rng, n, onsets, 0.012)), 700 + 200 * k, 0.6), 2500)
+    return mix(n, (thump, 0.5), (times(unit(crumble), decay(n, 0.25)), 0.7))
 
 
 def refused(rng):
@@ -496,10 +440,9 @@ def overheat(rng):
     n = secs(1.4)
     hiss = unit(highpass(lowpass(noise(rng, n), 5000, 2), 2000))
     env = [min(1.0, i / secs(0.02)) * math.exp(-i / (0.4 * RATE)) for i in range(n)]
-    whine = sweep(secs(0.45), 420, 60, 0.18, rise=0.005)          # the motor running down
     onsets = sorted((rng.randrange(secs(0.2), secs(1.0)), rng.uniform(0.2, 0.7)) for _ in range(9))
     spit = times(unit(bandpass(noise(rng, n), 3200, 2)), burst(rng, n, onsets, 0.003))
-    return mix(n, (times(hiss, env), 0.8), (whine, 1.2), (spit, 0.5))
+    return mix(n, (times(hiss, env), 0.8), (spit, 0.5))
 
 
 def blade_swing(rng):
@@ -527,10 +470,7 @@ def sounds():
     for kind, tier in (("soft", 0), ("stone", 1), ("hard", 2)):
         s += [("step_%s_%d" % (kind, k), False, lambda r, t=tier: step(r, t)) for k in (1, 2, 3)]
     s += [("climb_%d" % k, False, lambda r, k=k: climb(r, k)) for k in (1, 2)]
-    for t in (0, 1, 2):
-        s += [("drill_spinup_%d" % t, "chain", lambda r, t=t: drill_spinup(r, t)),
-              ("drill_motor_%d" % t, True, lambda r, t=t: drill_motor(r, t))]
-    s += [("grind_%s" % k, True, lambda r, k=k: grind(r, k)) for k in ("soft", "stone", "hard")]
+    s += [("beam", True, beam)]
     s += [("break_%d" % k, False, lambda r, k=k: break_(r, k)) for k in (1, 2)]
     s += [("refused", False, refused), ("pickup_agate", False, pickup_agate), ("pickup_item", False, pickup_item),
           ("place_lamp", False, place_lamp), ("place_ladder", False, place_ladder)]
@@ -546,11 +486,6 @@ def sounds():
 
 def finish(x, loops):
     n = len(x)
-    if loops == "chain":    # already at the motor's level, and it ends in the motor: only its start fades
-        f = secs(FADE)
-        for i in range(f):
-            x[i] *= i / f
-        return [max(-29204, min(29204, int(round(v)))) for v in x]
     if not loops:
         f = secs(FADE)
         for i in range(f):
@@ -594,11 +529,9 @@ def check():
             y = struct.unpack("<%dh" % w.getnframes(), w.readframes(w.getnframes()))
         if max(abs(v) for v in y) > 29204:
             bad.append("%s: peak %d is above -1 dBFS" % (name, max(abs(v) for v in y)))
-        if loops is True and abs(y[-1] - y[0]) > 512:
+        if loops and abs(y[-1] - y[0]) > 512:
             bad.append("%s: loop seam %d" % (name, abs(y[-1] - y[0])))
-        if loops == "chain" and abs(y[0]) > 64:
-            bad.append("%s: does not start at silence" % name)
-        elif not loops and (abs(y[0]) > 64 or abs(y[-1]) > 64):
+        if not loops and (abs(y[0]) > 64 or abs(y[-1]) > 64):
             bad.append("%s: does not start and end at silence" % name)
     if total >= 7 * 1024 * 1024:
         bad.append("total size %d bytes is 7 MB or more" % total)

@@ -68,8 +68,9 @@ extern void ui_end(int crt); // draws the batch; non-zero darkens every third pi
 extern void blade_gl_init(void); // loads sev_blade.png; a failure exits
 extern void blade_draw(float dx, float dy, float swing, vec3s tint, int px_w, int px_h); // the arguments of blade_mvp
 
-// What is in hand, after the darkness pass; go on with hud_draw, which belongs in front. heat, 0 to 1, makes a drill's bit glow.
-extern void held_model_draw(held_pose p, vec3s tint, float heat, int px_w, int px_h);
+// What is in hand, after the darkness pass; go on with hud_draw, which belongs in front. heat, 0 to 1, makes a drill's
+// emitter glow. beam_on draws the beam from it to the crosshair.
+extern void held_model_draw(held_pose p, vec3s tint, float heat, bool beam_on, int px_w, int px_h);
 extern void hud_draw(const game_state *g, crosshair_state crosshair, int px_w, int px_h);
 extern void screen_draw(const menu_state *m, const game_state *g, int px_w, int px_h); // the open menu
 extern void screen_shut_draw(const menu_state *m, const game_state *g, int px_w, int px_h); // the machine's eyes, closing over the world

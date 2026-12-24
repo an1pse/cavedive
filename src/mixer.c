@@ -9,9 +9,6 @@ typedef struct {
     int fade_in;      // frames faded in so far
     int fade_out;     // frames faded out so far, once stopping
     float gain;
-    const mix_sound *next; // chained on at the end of this one
-    int next_pos;
-    float next_gain;
     vec3s at;
     float max_distance;
     float gl, gr;     // the gains the last block ended on; -1 before the first block
@@ -96,15 +93,6 @@ void mixer_set_gain(mix_voice_id id, float gain) {
     if (v) v->gain = gain;
 }
 
-void mixer_chain(mix_voice_id id, const mix_sound *then, int start, float gain) {
-    voice *v = find(id);
-    if (v && then && start >= 0 && start < then->frames && !v->sound->loops) {
-        v->next = then;
-        v->next_pos = start;
-        v->next_gain = gain;
-    }
-}
-
 void mixer_offset(mix_voice_id id, float part) {
     voice *v = find(id);
     if (v) v->pos = (int)(part * v->sound->frames) % v->sound->frames;
@@ -141,7 +129,7 @@ void mixer_mix(const mix_listener *l, float master, float *out, int frames) {
             float t = (float)i / (float)frames;
             float e = 1.0f;
             if (v->fade_in < MIX_FADE_FRAMES) e = (float)v->fade_in++ / MIX_FADE_FRAMES;
-            if (!s->loops && !v->next) { // a chained sound goes straight on
+            if (!s->loops) {
                 int left = s->frames - 1 - v->pos;
                 if (left < MIX_FADE_FRAMES) e = fminf(e, (float)left / MIX_FADE_FRAMES);
             }
@@ -151,12 +139,7 @@ void mixer_mix(const mix_listener *l, float master, float *out, int frames) {
             out[2 * i + 1] += x * (r0 + (tr - r0) * t);
             if (++v->pos >= s->frames) {
                 if (s->loops) v->pos = 0;
-                else if (v->next) {
-                    v->sound = v->next;
-                    v->pos = v->next_pos;
-                    v->gain = v->next_gain;
-                    v->next = NULL;
-                } else v->active = false;
+                else v->active = false;
             }
             if (v->stopping && v->fade_out >= MIX_FADE_FRAMES) v->active = false;
         }

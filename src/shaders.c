@@ -111,7 +111,7 @@ static const char *held_vertex_source =
 "out vec3 normal;\n"
 "out vec2 uv;\n"
 "uniform mat4 mvp;\n"
-"uniform mat3 model_rotation;\n" // turns the normals with a part that spins, so that its shading stays where the light is
+"uniform mat3 model_rotation;\n" // turns the normals of a turned part, so that its shading stays where the light is
 
 "void main() {\n"
 "   gl_Position = mvp * vec4(vertex_pos, 1.0f);\n"
@@ -127,7 +127,7 @@ static const char *held_fragment_source =
 "in vec2 uv;\n"
 "uniform sampler2D atlas;\n"
 "uniform vec3 tint;\n"
-"uniform float heat;\n" // 0-1: an overheated drill's bit; 0 changes nothing
+"uniform float heat;\n" // 0-1: an overheated drill's emitter, and the beam; 0 changes nothing
 
 "const vec3 HOT = vec3(255.0f, 120.0f, 40.0f) / 255.0f;\n"
 "const vec3 EMBER = vec3(0.8f, 0.14f, 0.03f);\n" // the colour it cools through
@@ -141,7 +141,7 @@ static const char *held_fragment_source =
 "       frag_color = vec4(mix(texel.rgb, mix(EMBER, HOT, heat), sqrt(heat)), 1.0f);\n"
 "       return;\n"
 "   }\n"
-// The squares of the normal's parts weigh the factors of the axes: exact on a face that looks along one, smooth on a turning one.
+// The squares of the normal's parts weigh the factors of the axes: exact on a face that looks along one, smooth on a turned one.
 "   vec3 w = normal * normal;\n"
 "   float face = w.x * (normal.x > 0.0f ? FACE_RIGHT : FACE_LEFT) + w.y * (normal.y > 0.0f ? FACE_UP : FACE_DOWN) + w.z * FACE_END;\n"
 // Hot metal glows by itself, whatever the light, but keeps its texture and shading. It takes over early, or half

@@ -22,6 +22,7 @@
 //   CAVEDIVE_SPECTER="x,y,z,yaw,calm|hunting|burning|dying"  with CAVEDIVE_SHOT: one specter with its foot there, held still
 //                                      in that state. A capture holds no other.
 //   CAVEDIVE_HOT=<0..1>                with CAVEDIVE_SHOT: the drill overheated, with this much of its cooling left
+//   CAVEDIVE_BEAM=1                    with CAVEDIVE_SHOT: the drill's beam is on, as if it dug what is under the crosshair
 //   CAVEDIVE_BLADE=1|swing             with CAVEDIVE_SHOT: the Severance Blade is owned; swing: held halfway through a swing
 //   CAVEDIVE_STAKE=<0..100>            with CAVEDIVE_SHOT: percent of the machine owned
 //   CAVEDIVE_CREDITS=<0..9999999>      with CAVEDIVE_SHOT
@@ -41,6 +42,10 @@ extern bool capture_active(void) {
 
 extern bool capture_hides_ui(void) {
     return capture_active() && getenv("CAVEDIVE_NO_UI") != NULL;
+}
+
+extern bool capture_beam(void) {
+    return capture_active() && getenv("CAVEDIVE_BEAM") != NULL;
 }
 
 extern bool run_may_save(void) {

@@ -4,15 +4,13 @@
 
 // What plays when. The mixer owns how it sounds; this file owns when, how loud and from where.
 
-// How loud each sound is next to the others. The files are all normalised to the same peak. The drill (motor and grind) is the
-// loudest thing, the cave tone sits low under everything, and the distant sounds are quiet: they are placed 12 to 20 blocks away,
+// How loud each sound is next to the others. The files are all normalised to the same peak. The beam hums clearly, but well
+// under what a motor would, and rock crumbles softly. The cave tone sits low under everything, and the distant sounds are quiet: they are placed 12 to 20 blocks away,
 // where distance takes most of their level, so theirs is higher than it looks.
 static const float VOLUME[SND_COUNT] = {
     [SND_CAVE_TONE] = 0.20f, [SND_DRIP] = 2.2f, [SND_SETTLE] = 2.4f, [SND_GUST] = 2.0f,
     [SND_STEP_SOFT] = 0.35f, [SND_STEP_STONE] = 0.35f, [SND_STEP_HARD] = 0.38f, [SND_CLIMB] = 0.4f,
-    [SND_DRILL_SPINUP] = 0.9f, [SND_DRILL_MOTOR] = 0.8f,
-    [SND_GRIND_SOFT] = 0.75f, [SND_GRIND_STONE] = 0.8f, [SND_GRIND_HARD] = 0.85f,
-    [SND_BREAK] = 0.9f, [SND_REFUSED] = 0.6f,
+    [SND_BEAM] = 0.4f, [SND_BREAK] = 0.3f, [SND_REFUSED] = 0.6f,
     [SND_PICKUP_AGATE] = 0.6f, [SND_PICKUP_ITEM] = 0.6f,
     [SND_PLACE_LAMP] = 0.55f, [SND_PLACE_LADDER] = 0.55f, [SND_PLACE_BEACON] = 0.45f,
     [SND_MACHINE_HUM] = 0.45f, [SND_CRT_WHINE] = 0.05f, [SND_KEY_CLICK] = 0.4f, [SND_SELL] = 0.5f, [SND_BUY] = 0.5f,
@@ -35,9 +33,7 @@ static const float VOLUME[SND_COUNT] = {
 #define DARK_FLOOR 0.3f // what the cave and its distant sounds keep of their level in the dark
 #define CLIMB_RUNG 0.7f // blocks climbed between two sounds
 #define CROUCH_STEP_GAIN 0.3f // what steps and rungs keep of their level crouched
-#define MOTOR_RELEASE 0.15f // seconds the motor takes to fade out
-#define DRILL_JOIN_FRAMES 1323 // where the motor loop goes on after the spin-up: 30 ms
-#define SPINUP_DEFAULT 0.65f // seconds before the motor loop, when the spin-up isn't there to be measured
+#define BEAM_RELEASE 0.15f // seconds the beam's hum takes to fade out
 #define LOST_HOLD 2.0f // seconds of silence after losing: the thud, then about a second of nothing
 
 sound_trace_fn sound_events_trace;
@@ -50,14 +46,10 @@ typedef struct {
 
 static struct {
     uint32_t rng;
-    loop cave, breath, hum, whine, flame, motor, grind;
+    loop cave, breath, hum, whine, flame, beam;
     struct { uint32_t seed; loop whisper, hunt; } voices[SPECTER_VOICES]; // seed 0: free
-    sound_id grind_sound;
-    bool spin_pending;
-    float spin_wait;
-    int motor_tier;
-    float motor_release; // seconds of the fade-out left; 0 when the motor isn't being released
-    bool was_drill, refused_latch;
+    float beam_left; // seconds of the hum left once the beam stops
+    bool refused_latch;
     float time, next_distant;
     float step_acc, climb_acc;
     float lost_hold;
@@ -116,14 +108,6 @@ static void loop_stop(loop *l) {
     l->on = false;
 }
 
-static void silence_drill(void) {
-    loop_stop(&S.motor);
-    loop_stop(&S.grind);
-    S.spin_pending = false;
-    S.motor_release = 0.0f;
-    S.was_drill = false;
-}
-
 extern void sound_events_reset(uint32_t seed) {
     mixer_init();
     S = (typeof(S)){ .rng = seed ? seed : 1 };
@@ -144,68 +128,20 @@ static void distant(const sound_frame *f, float level) {
     one_shot(id, -1, level, true, at);
 }
 
-extern bool drill_running(bool drill_in_hand, bool dig_held, bool in_reach, bool refused, fight_result fight) {
-    return drill_in_hand && dig_held && (fight != FIGHT_NONE || (in_reach && !refused)); // refused: the clunk alone
+extern bool beam_running(bool drill_in_hand, bool dig_held, bool in_reach, bool refused, fight_result fight) {
+    if (!drill_in_hand || !dig_held || fight == FIGHT_OVERHEATED) return false; // the hiss says why
+    return fight != FIGHT_NONE || (in_reach && !refused); // refused: the clunk alone
 }
 
-static void drill(const sound_frame *f, float q) {
-    bool overheated = f->fight == FIGHT_OVERHEATED; // the motor lets go and fades over MOTOR_RELEASE, the hiss says why, so no clunk follows it
-    if (overheated) S.refused_latch = true;
-    bool on = drill_running(f->drill_in_hand, f->dig_held, f->in_reach, f->refused, f->fight) && !f->in_menu && !overheated;
-    int tier = f->tool_tier < 0 ? 0 : f->tool_tier > 2 ? 2 : f->tool_tier;
-    if (on && !S.was_drill && S.motor_release > 0.0f && S.motor_tier == tier) {
-        S.motor_release = 0.0f; // still turning, as when the aim slips past a block's edge: it picks up again without a spin-up
-    } else if (on && !S.was_drill) {
-        loop_stop(&S.motor);
-        S.motor_release = 0.0f;
-        S.motor_tier = tier;
-        if (!silenced()) {
-            // The motor is chained on to the spin-up inside the mixer, to the sample: the spin-up's file ends in the motor's first
-            // DRILL_JOIN_FRAMES (gen_sounds.py's JOIN), so the voice goes on from there. It is the motor's voice from then on.
-            S.motor.id = start(SND_DRILL_SPINUP, tier, 1.0f, false, (vec3s){ 0 });
-            S.motor.on = true;
-            mixer_chain(S.motor.id, sound_get(SND_DRILL_MOTOR, tier), DRILL_JOIN_FRAMES, VOLUME[SND_DRILL_MOTOR]);
-            const mix_sound *s = sound_get(SND_DRILL_SPINUP, tier);
-            S.spin_wait = s ? (float)s->frames / MIX_RATE : SPINUP_DEFAULT;
-            S.spin_pending = true;
-        }
-    }
-    if (!on && S.was_drill) {
-        if (S.spin_pending) loop_stop(&S.motor); // let go before the motor began
-        else if (S.motor.on) S.motor_release = MOTOR_RELEASE;
-        S.spin_pending = false;
-    }
-    S.was_drill = on;
+static void beam(const sound_frame *f, float q) {
+    // Let go, it fades out, so that the aim slipping past a block's edge doesn't start it again.
+    if (beam_running(f->drill_in_hand, f->dig_held, f->in_reach, f->refused, f->fight) && !f->in_menu) S.beam_left = BEAM_RELEASE;
+    else S.beam_left = fmaxf(S.beam_left - f->dt, 0.0f);
+    if (S.beam_left > 0.0f) loop_run(&S.beam, SND_BEAM, 0, q * S.beam_left / BEAM_RELEASE, false, (vec3s){ 0 });
+    else loop_stop(&S.beam);
 
-    if (S.spin_pending && on) {
-        if ((S.spin_wait -= f->dt) <= 0.0f) {
-            S.spin_pending = false;
-            if (sound_events_trace) sound_events_trace(SND_DRILL_MOTOR, S.motor_tier, q, true, false, (vec3s){ 0 });
-        }
-    } else if (S.motor.on && S.motor_release > 0.0f) {
-        S.motor_release -= f->dt;
-        if (S.motor_release <= 0.0f) {
-            S.motor_release = 0.0f;
-            loop_stop(&S.motor);
-        } else {
-            loop_run(&S.motor, SND_DRILL_MOTOR, S.motor_tier, q * S.motor_release / MOTOR_RELEASE, false, (vec3s){ 0 });
-        }
-    } else if (S.motor.on && on) {
-        loop_run(&S.motor, SND_DRILL_MOTOR, S.motor_tier, q, false, (vec3s){ 0 });
-    }
-
-    // The grind: only while the bit is biting rock. Lamps, ladders, beacons and caches are picked up without one.
-    bool grinding = on && f->dig == DIG_PROGRESS && f->target_tier >= 0;
-    if (grinding) {
-        sound_id id = f->target_tier == 0 ? SND_GRIND_SOFT : f->target_tier == 1 ? SND_GRIND_STONE : SND_GRIND_HARD;
-        if (S.grind.on && S.grind_sound != id) loop_stop(&S.grind);
-        S.grind_sound = id;
-        loop_run(&S.grind, id, 0, q, true, cell_at(f->dig_target));
-    } else {
-        loop_stop(&S.grind);
-    }
-
-    // One clunk for a press, however the aim moves while the button stays down.
+    // One clunk for a press, however the aim moves while the button stays down, and none after the hiss.
+    if (f->fight == FIGHT_OVERHEATED) S.refused_latch = true;
     if (!f->dig_held || f->in_menu) S.refused_latch = false;
     if (f->refused && !f->in_menu && !S.refused_latch) {
         S.refused_latch = true;
@@ -315,7 +251,7 @@ extern void sound_events_update(const sound_frame *f) {
             one_shot(SND_CLIMB, -1, tread, false, none);
         }
     }
-    drill(f, q);
+    beam(f, q);
     specter_voices(f, q);
 }
 
@@ -350,7 +286,8 @@ extern void sound_overheated(void) { one_shot(SND_OVERHEAT, 0, 1.0f, false, (vec
 extern void sound_blade(bool killed) { one_shot(killed ? SND_BLADE_KILL : SND_BLADE_SWING, 0, 1.0f, false, (vec3s){ 0 }); }
 
 extern void sound_lost(void) {
-    silence_drill();
+    loop_stop(&S.beam);
+    S.beam_left = 0.0f;
     S.lost_hold = 0.0f; // so that the thud itself isn't held back
     start(SND_LOSE, 0, 1.0f, false, (vec3s){ 0 });
     S.lost_hold = LOST_HOLD;

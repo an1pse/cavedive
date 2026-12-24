@@ -2,8 +2,12 @@
 
 // The held pass: the placement maths is held_mvp in model.c, which a probe checks. Nothing here depends on the window but its size.
 
+#define BEAM_CORE 0.012f // half widths, in blocks
+#define BEAM_GLOW 0.03f
+
 static gpu_mesh machine, room_light;
-static gpu_mesh held_body[MODEL_COUNT], held_bit[MODEL_COUNT]; // the bit is empty for all but the drills
+static gpu_mesh held_body[MODEL_COUNT], held_emitter[MODEL_COUNT]; // the emitter is empty for all but the drills
+static gpu_mesh beam; // a box of half width 1 around the way from the origin to (0, 0, -1)
 static GLuint held_shader, atlas;
 static GLint mvp_uniform, rotation_uniform, tint_uniform, heat_uniform;
 
@@ -40,12 +44,18 @@ extern void models_gl_init(GLuint atlas_texture) {
 
     for (int m = MODEL_DRILL0; m < MODEL_COUNT; ++m) {
         mesh = (vx_mesh){0};
-        model_emit_bit(&mesh, (model_id)m, false);
+        model_emit_part(&mesh, (model_id)m, false);
         held_body[m] = gpu_mesh_upload(&mesh);
         mesh = (vx_mesh){0};
-        if (model_emit_bit(&mesh, (model_id)m, true)) held_bit[m] = gpu_mesh_upload(&mesh);
+        if (model_emit_part(&mesh, (model_id)m, true)) held_emitter[m] = gpu_mesh_upload(&mesh);
         else da_free(mesh);
     }
+    mesh = (vx_mesh){0};
+    da_reserve(&mesh, 36 * VERTEX_FLOATS);
+    const vec2s white = ATLAS_WHITE_UV;
+    for (int face = 0; face < 6; ++face, mesh.count += 6 * VERTEX_FLOATS)
+        box_face(mesh.items + mesh.count, face, (float[]){ -1, -1, -1 }, (float[]){ 1, 1, 0 }, white.x, white.y, white.x, white.y);
+    beam = gpu_mesh_upload(&mesh);
 
     held_shader = held_shader_create();
     mvp_uniform = uniform_find(held_shader, "mvp");
@@ -106,7 +116,16 @@ extern void held_pass_end(void) {
     glDisable(GL_CULL_FACE);
 }
 
-extern void held_model_draw(held_pose p, vec3s tint, float heat, int px_w, int px_h) {
+// Its light is only painted: a core, and a glow added over it. Both at full heat, which takes nothing from the light around.
+static void beam_draw(model_id m, float aspect, held_pose p) {
+    held_part_draw(beam, held_beam_mvp(m, aspect, p.dx, p.dy, BEAM_CORE), glms_mat3_identity(), 1);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE);
+    held_part_draw(beam, held_beam_mvp(m, aspect, p.dx, p.dy, BEAM_GLOW), glms_mat3_identity(), 1);
+    glDisable(GL_BLEND);
+}
+
+extern void held_model_draw(held_pose p, vec3s tint, float heat, bool beam_on, int px_w, int px_h) {
     if (px_w < 1 || px_h < 1) return;
     const model_id m = (model_id)(MODEL_DRILL0 + p.sprite);
 
@@ -114,9 +133,7 @@ extern void held_model_draw(held_pose p, vec3s tint, float heat, int px_w, int p
 
     held_pass_begin(atlas, tint);
     held_part_draw(held_body[m], mvp, glms_mat3_identity(), 0);
-    if (held_bit[m].vertices) { // the bit turns about the drill's long axis, which is z through the origin
-        const mat4s spin = glms_rotate(glms_mat4_identity(), to_radian(p.spin), (vec3s){ 0, 0, 1 });
-        held_part_draw(held_bit[m], glms_mat4_mul(mvp, spin), glms_mat4_pick3(spin), heat);
-    }
+    if (held_emitter[m].vertices) held_part_draw(held_emitter[m], mvp, glms_mat3_identity(), heat);
+    if (beam_on) beam_draw(m, (float)px_w / px_h, p);
     held_pass_end();
 }
