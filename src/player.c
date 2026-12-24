@@ -167,7 +167,13 @@ extern void player_drive(player_input in, float dt) {
     simulate(dt, in.forward);
 }
 
+// From the key's event, not from its state, so that a tap shorter than a frame counts.
+extern void player_crouch_pressed(void) {
+    if (settings.toggle_crouch && !player.flying) player.crouch_on = !player.crouch_on;
+}
+
 extern void player_update(float dt) {
+    if (!settings.toggle_crouch) player.crouch_on = false;
     static const bool no_keys[SDL_SCANCODE_COUNT];
     static bool jump_ready = true;
     bool in_menu = menu.open != MENU_NONE;
@@ -189,7 +195,7 @@ extern void player_update(float dt) {
         const bool jump = key[SDL_SCANCODE_SPACE] && jump_ready;
         // Jumping again at every catch would climb faster than CLIMB_SPEED, so off a ladder each jump takes a new press.
         if (jump && ladder_holds()) jump_ready = false;
-        player_drive((player_input){ forward, strafe, jump, key[SDL_SCANCODE_LSHIFT] }, dt);
+        player_drive((player_input){ forward, strafe, jump, player.crouch_on || (!settings.toggle_crouch && key[SDL_SCANCODE_LSHIFT]) }, dt);
     }
 }
 
@@ -229,7 +235,7 @@ extern bool debug_enabled(void) {
 extern void player_toggle_flying(void) {
     if (!debug_enabled()) return;
     player.flying = !player.flying;
-    player.crouched = false;
+    player.crouched = player.crouch_on = false;
     player.crouch = 0.0f;
     player.velocity = (vec3s){ 0 };
 }

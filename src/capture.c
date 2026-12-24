@@ -18,7 +18,7 @@
 //   CAVEDIVE_LADDER_DEMO=1             with CAVEDIVE_SHOT: a ladder of each form, beside the machine's room
 //   CAVEDIVE_BEACON_DEMO=1             with CAVEDIVE_SHOT: three beacons, colours 0 to 2, on the floor of the machine's room
 //   CAVEDIVE_OBJECT_DEMO=1             with CAVEDIVE_SHOT: a lamp, a cache of 3 units and a beacon on the floor of the machine's room
-//   CAVEDIVE_MENU=machine|pause        with CAVEDIVE_SHOT: start with that screen open
+//   CAVEDIVE_MENU=machine|pause|settings  with CAVEDIVE_SHOT: start with that screen open
 //   CAVEDIVE_SPECTER="x,y,z,yaw,calm|hunting|burning|dying"  with CAVEDIVE_SHOT: one specter with its foot there, held still
 //                                      in that state. A capture holds no other.
 //   CAVEDIVE_HOT=<0..1>                with CAVEDIVE_SHOT: the drill overheated, with this much of its cooling left
@@ -258,8 +258,9 @@ static bool capture_aids_apply(void) {
     if (screen) {
         if (strcmp(screen, "machine") == 0) open_menu(MENU_MACHINE);
         else if (strcmp(screen, "pause") == 0) open_menu(MENU_PAUSE);
+        else if (strcmp(screen, "settings") == 0) open_menu(MENU_SETTINGS);
         else {
-            fprintf(stderr, "CAVEDIVE_MENU must be machine or pause\n");
+            fprintf(stderr, "CAVEDIVE_MENU must be machine, pause or settings\n");
             return false;
         }
     }

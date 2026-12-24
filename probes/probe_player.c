@@ -142,10 +142,33 @@ static void test_low_ceiling(void) {
     CHECK_NEAR(player.position.z, at.z, 0);
 }
 
+static void update(int frames) { for (int i = 0; i < frames; ++i) player_update(FRAME); }
+
+static void test_crouch_modes(void) {
+    bool *shift = (bool *)&SDL_GetKeyboardState(NULL)[SDL_SCANCODE_LSHIFT]; // the stub's own array
+    reset();
+    // Held.
+    *shift = true; player_crouch_pressed(); update(10); CHECK(player.crouched);
+    *shift = false; update(1); CHECK(!player.crouched);
+    // Toggled: it stays down without the key, and through a menu.
+    settings.toggle_crouch = true;
+    update(1); CHECK(!player.crouched); // the presses before don't count
+    *shift = true; player_crouch_pressed(); update(1); *shift = false; update(10); CHECK(player.crouched);
+    menu.open = MENU_PAUSE; update(10); CHECK(player.crouched); menu.open = MENU_NONE;
+    *shift = true; player_crouch_pressed(); update(10); CHECK(!player.crouched); *shift = false;
+    // A change of mode, a spawn and flying each end it.
+    player_crouch_pressed(); settings.toggle_crouch = false; update(1); CHECK(!player.crouched);
+    settings.toggle_crouch = true; update(1); CHECK(!player.crouched);
+    player_crouch_pressed(); player_spawn(player.position); update(1); CHECK(!player.crouched);
+    player.flying = true; player_crouch_pressed(); player.flying = false; update(1); CHECK(!player.crouched);
+    settings.toggle_crouch = false;
+}
+
 int main(void) {
     test_walking();
     test_jumping();
     test_falling();
     test_low_ceiling();
+    test_crouch_modes();
     PROBE_END();
 }

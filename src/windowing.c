@@ -74,6 +74,27 @@ static void wheel_turned(const SDL_MouseWheelEvent *wheel) {
     on_mouse_wheel(step);
 }
 
+extern bool window_pointer_shown(void) {
+    return !SDL_GetWindowRelativeMouseMode(window);
+}
+
+extern void window_show_pointer(vec2s at) {
+    SDL_SetWindowRelativeMouseMode(window, false);
+    if (!(SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS)) return; // the pointer is another app's
+    const float density = SDL_GetWindowPixelDensity(window);
+    SDL_WarpMouseInWindow(window, at.x / density, at.y / density);
+}
+
+extern void window_hide_pointer(void) {
+    SDL_SetWindowRelativeMouseMode(window, true);
+}
+
+// A mouse event's place, in pixels.
+static vec2s pixel_at(float x, float y) {
+    const float density = SDL_GetWindowPixelDensity(window);
+    return (vec2s){ x * density, y * density };
+}
+
 extern void event_poll(void) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
@@ -96,12 +117,18 @@ extern void event_poll(void) {
                 post_resize(pixel_width, pixel_height);
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
-                on_mouse_button(event.button.button);
+                if (!window_pointer_shown()) on_mouse_button(event.button.button);
+                else if (event.button.button == SDL_BUTTON_LEFT)
+                    on_pointer_clicked(pixel_at(event.button.x, event.button.y), event.button.clicks > 1);
                 break;
             case SDL_EVENT_MOUSE_WHEEL:
                 wheel_turned(&event.wheel);
                 break;
             case SDL_EVENT_MOUSE_MOTION:
+                if (window_pointer_shown()) {
+                    on_pointer_moved(pixel_at(event.motion.x, event.motion.y), event.motion.state & SDL_BUTTON_LMASK);
+                    break;
+                }
                 camera.mouse_dx += event.motion.xrel;
                 camera.mouse_dy += event.motion.yrel;
                 break;

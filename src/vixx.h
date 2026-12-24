@@ -212,7 +212,8 @@ typedef struct {
     bool on_ground;
     bool flying;
     bool jumped_off; // rising from a jump off a ladder, still in its cells: until the player leaves them or falls, it doesn't hold
-    bool crouched;   // Shift is held
+    bool crouched;   // by Shift, held or toggled
+    bool crouch_on;  // toggled down; only with settings.toggle_crouch
     float crouch;    // 0 standing .. 1 fully down; moves over CROUCH_TIME
     bool jumped, landed; // in the last player_drive
     float fell;      // blocks from the top of the last fall or jump to where it landed; valid when landed
@@ -363,18 +364,38 @@ typedef struct {
 #define FLOOD_NONE 255
 typedef struct flood flood; // distances from one cell, up to FLOOD_RADIUS steps to the 6 neighbours
 
+#define FONT_CELL 8       // atlas pixels, and the width and height of a character at scale 1
 #define MENU_COLS 48      // a line's characters, terminator included
 #define MENU_MAX_LINES 20 // at least as many as any screen has
 
-typedef enum { MENU_NONE, MENU_MACHINE, MENU_PAUSE } menu_kind;
-typedef enum { ACT_NONE, ACT_CLOSE, ACT_SAVE_QUIT, ACT_NEW_GAME } menu_action;
+typedef enum { MENU_NONE, MENU_MACHINE, MENU_PAUSE, MENU_SETTINGS } menu_kind; // the settings are a page of the pause menu
+typedef enum { ACT_NONE, ACT_CLOSE, ACT_SAVE_QUIT, ACT_NEW_GAME, ACT_SAVE_SETTINGS } menu_action;
 
 typedef struct {
     menu_kind open;
     int selected;
     bool confirming; // NEW GAME was pressed once
     bool spared;     // the machine gave a free lamp as its screen opened
+    int clicked;     // 1 + the item last clicked on this page; 0 for none
+    vec2s clicked_at; // the pixel, valid with clicked
+    bool dragging;   // the selected slider follows the pointer
 } menu_state;
+
+// Where a screen's lines are, in pixels.
+typedef struct {
+    int scale, title_scale; // of the text, and the title's times that
+    int x, y;               // the top left of the first line
+} menu_layout;
+
+#define SETTING_STEP 5
+#define FOV_MIN 40
+#define FOV_MAX 90
+// The player's preferences. They outlive the save, in a file of their own.
+typedef struct {
+    int volume;         // percent
+    bool toggle_crouch; // a press of Shift crouches until the next, instead of holding it
+    int fov;            // degrees, vertical
+} game_settings;
 
 typedef enum { ECON_TOOL, ECON_LANTERN, ECON_PACK, ECON_LAMP, ECON_LADDER, ECON_BEACON, ECON_BLADE, ECON_STAKE } econ_kind;
 
@@ -386,6 +407,7 @@ extern mineral_cache_list caches; // one entry per CACHE block
 extern ladder_list placed_ladders; // every ladder cell is in exactly one
 extern beacon_list placed_beacons; // one entry per BEACON cell
 extern menu_state menu; // while one is open, the world takes no input
+extern game_settings settings; // the defaults until settings_read
 
 extern void world_generate(uint32_t seed);
 extern vec3s world_spawn_point(void);
@@ -611,6 +633,16 @@ extern void menu_open(menu_state *m, menu_kind k, game_state *g); // the machine
 extern menu_action menu_key(menu_state *m, game_state *g, SDL_Scancode key);
 // Returns the line count, at most max. The selected item is on line *highlight.
 extern int menu_lines(const menu_state *m, const game_state *g, char lines[][MENU_COLS], int max, int *highlight);
+extern menu_layout menu_layout_for(const menu_state *m, const game_state *g, int px_w, int px_h);
+extern int menu_line_top(const menu_layout *l, int line); // in pixels
+extern vec2s menu_spot(const menu_state *m, const game_state *g, int px_w, int px_h); // the middle of the selected row
+// The pointer moved to `at`, in pixels; held: with the left button down.
+extern void menu_point(menu_state *m, const game_state *g, vec2s at, bool held, int px_w, int px_h);
+// The left button went down. again: soon after the last time, as in a double-click. Returns what menu_key returns.
+extern menu_action menu_click(menu_state *m, game_state *g, vec2s at, bool again, int px_w, int px_h);
+
+extern void settings_read(const char *path); // what is missing or damaged there gets its default
+extern bool settings_write(const char *path);
 
 extern void edit_update(float dt);
 extern void edit_cancel_dig(void);
@@ -637,6 +669,7 @@ extern void player_physics(float dt); // moves the player as no input would, at 
 // How far off the player is heard this frame, in blocks; 0 for silent. walked and climbed are blocks moved in this frame.
 extern float player_noise(const player_state *p, float walked, float climbed, float dt, bool drilling);
 extern bool player_on_ladder(void); // in a wall ladder's cell, or with the feet right on top of one
+extern void player_crouch_pressed(void); // Shift went down, outside a menu
 extern void player_toggle_flying(void); // only with the debug switch
 extern bool player_overlaps_block(int x, int y, int z);
 

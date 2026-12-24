@@ -25,7 +25,7 @@ The game is developed and tested on an Apple M2. Other platforms are untested.
 | W, A, S, D | Move |
 | Mouse | Look around |
 | Space | Jump, or jump off a ladder |
-| Hold left Shift | Crouch: slower and quieter |
+| Hold left Shift | Crouch: slower and quieter. The settings can make it a toggle. |
 | Hold left click | Dig the block under the crosshair |
 | Right click | Place the lamp, ladder or beacon in your hand, or swing the blade |
 | 1, 2, 3, 4 | Take the tool, a lamp, a ladder, or a beacon in hand |
@@ -33,7 +33,9 @@ The game is developed and tested on an Apple M2. Other platforms are untested.
 | E | Use the machine |
 | Escape | Pause, or close a screen |
 
-In menus, W and S or the arrow keys move, and Enter or Space selects. The game also pauses when you switch to another window.
+In menus, point and click, or move with W and S or the arrow keys and select with Enter or Space. The game also pauses when you switch to another window.
+
+The pause menu's **Settings** hold the sound volume, whether crouching is held or toggled, and the field of view (vertical, 40 to 90 degrees). Drag a slider, or move it with A and D or the left and right arrows.
 
 ## How to play
 
@@ -81,7 +83,7 @@ The machine sells beacons for 50CR. You can place up to six, and each takes the 
 
 The game saves when you close the machine's screen and when you quit. There is one save, `save.bin`, which is in `~/Library/Application Support/an1pse/cavedive/` on macOS.
 
-To start over, press Escape and choose **New game** twice. This deletes the save. If the game can't read a save, it renames the file to `save.bad` and starts a new game.
+To start over, press Escape and choose **New game** twice (a double-click counts once). This deletes the save, but keeps your settings, which are in `settings.txt` beside it. If the game can't read a save, it renames the file to `save.bad` and starts a new game.
 
 ## Development
 

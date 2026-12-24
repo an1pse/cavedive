@@ -19,6 +19,7 @@ shot lamp CAVEDIVE_HELD=lamp
 shot lantern CAVEDIVE_CAMERA="$away" CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1
 shot machine CAVEDIVE_MENU=machine
 shot pause CAVEDIVE_MENU=pause
+shot settings CAVEDIVE_MENU=settings
 shot ladder_demo CAVEDIVE_LADDER_DEMO=1 CAVEDIVE_CAMERA="268,51.5,254.5,0,-28"
 shot ladder_in_hand CAVEDIVE_LADDERS=1 CAVEDIVE_HELD=ladder
 shot beacon_demo CAVEDIVE_BEACON_DEMO=1 CAVEDIVE_CAMERA="256,46.12,260,-90,-12"
