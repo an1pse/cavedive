@@ -1,3 +1,4 @@
+#include <math.h>
 #include "gfx.h"
 
 // Uploads chunk->mesh to the GPU, creating the chunk's buffers on first use, then releases the CPU copy.
@@ -36,10 +37,12 @@ extern bool frustum_sees(vx_bounding_box bb) {
 }
 
 extern void draw(shader_interface *shader_interface, float game_time) {
-    const float z_near = 0.1f;
+    // Nearer in a very wide view, whose edges would otherwise reach into a wall beside the player, 0.3 from the eye.
+    const float up = tanf(to_radian((float)settings.fov) / 2), side = up * window_aspect();
+    const float z_near = fminf(0.1f, 0.29f / sqrtf(1 + up * up + side * side));
     const float z_far  = 100.0f;
 
-    camera.transforms.projection = glms_perspective(camera.fovy, window_aspect(), z_near, z_far);
+    camera.transforms.projection = glms_perspective(to_radian((float)settings.fov), window_aspect(), z_near, z_far);
     vec3s center                 = glms_vec3_add(camera.position, camera.front);
     camera.transforms.view       = glms_lookat(camera.position, center, camera.up);
 

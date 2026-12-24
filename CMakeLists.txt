@@ -32,6 +32,7 @@ set(CAVEDIVE_CORE
     src/model.c
     src/compass.c
     src/menu.c
+    src/settings.c
     src/mixer.c
     src/sound_files.c
     src/sound_events.c
@@ -112,6 +113,7 @@ cavedive_probe(combat)
 cavedive_probe(player)
 cavedive_probe(compass)
 cavedive_probe(menu)
+cavedive_probe(settings)
 cavedive_probe(viewmodel)
 cavedive_probe(model)
 target_compile_definitions(probe_model PRIVATE ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets")

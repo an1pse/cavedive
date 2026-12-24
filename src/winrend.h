@@ -40,7 +40,6 @@ typedef struct {
     vec3s up;
     vec3s right;
     vec3s world_up;
-    float fovy;
     float yaw;
     float pitch;
 
@@ -79,6 +78,9 @@ extern int window_should_close(void);
 extern void window_request_close(void);
 extern float window_aspect(void);
 extern void window_pixel_size(int *w, int *h);
+extern bool window_pointer_shown(void); // not captured for looking around
+extern void window_show_pointer(vec2s at); // at that pixel, if the window has the focus
+extern void window_hide_pointer(void);
 extern void event_poll(void);
 extern void window_swap(void);
 extern void close_window(void);
@@ -94,6 +96,9 @@ extern void draw(shader_interface *shader_interface, float game_time);
 extern void machine_draw(shader_interface *shader_interface); // the machine's model; near the end of draw
 extern void room_lights_draw(shader_interface *shader_interface); // the ceiling fixtures; after machine_draw, with a machine
 extern void on_mouse_button(Uint8 button);
+// With the pointer shown, in pixels. held: with the left button down. again: the rest of a double-click.
+extern void on_pointer_moved(vec2s at, bool held);
+extern void on_pointer_clicked(vec2s at, bool again);
 extern void on_mouse_wheel(float y); // once per burst of scrolling, with its first step (with Shift held, maybe a sideways one); never 0
 extern void on_key_down(SDL_Scancode key);
 extern void on_focus_lost(void);

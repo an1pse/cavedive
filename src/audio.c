@@ -73,11 +73,11 @@ extern void audio_fade_to(float target, float seconds) {
     master_rate = seconds > 0.0f ? fabsf(target - master) / seconds : 1e9f;
 }
 
-// Mixes `frames` more frames, ending at the master volume `end`, and queues them.
+// Mixes `frames` more frames, ending at the master volume `end` of the player's own, and queues them.
 static void queue(int frames, float end) {
     arena_mark mark = scratch_begin();
     float *buffer = arena_alloc(&scratch, (size_t)frames * 2, sizeof *buffer);
-    mixer_mix(&listener, end, buffer, frames);
+    mixer_mix(&listener, end * settings.volume / 100.0f, buffer, frames);
     for (int i = 0; i < frames * 2; ++i) buffer[i] = fmaxf(-1.0f, fminf(1.0f, buffer[i])); // loud moments clip, they don't wrap
     SDL_PutAudioStreamData(stream, buffer, frames * 2 * (int)sizeof *buffer);
     scratch_end(mark);

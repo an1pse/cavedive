@@ -114,6 +114,7 @@ extern int app_run(void) {
     timer timer = { .last_frame = now, .fps_window_start = now };
     while (!window_should_close()) {
         event_poll();
+        pointer_update();
         timer_update(&timer);
         // Captures must not depend on frame timing.
         float dt = capture_active() ? 1.0f / 60.0f : fminf(timer.delta_time, MAX_FRAME_TIME);
@@ -147,6 +148,7 @@ extern int app_run(void) {
     }
 
     save_game(); // however the player quit
+    save_settings();
     audio_stop();
     close_window();
     return 0;

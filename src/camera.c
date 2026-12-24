@@ -22,7 +22,6 @@ extern void camera_init(void) {
     camera.world_up = (vec3s){ 0.0f, 1.0f, 0.0f };
     camera.yaw      = -90.0f;
     camera.pitch    = 0.0f;
-    camera.fovy     = to_radian(50.0f);
 
     update_camera_vectors();
 }

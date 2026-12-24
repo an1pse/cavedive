@@ -18,6 +18,9 @@ static void menu_act(menu_action action) {
     case ACT_SAVE_QUIT:
         window_request_close(); // closing saves
         return; // the screen stays up for the last frame
+    case ACT_SAVE_SETTINGS:
+        save_settings();
+        return; // back on the pause menu
     case ACT_NEW_GAME:
         session_restart();
         in_hand_reset();
@@ -64,6 +67,32 @@ static void debug_key(SDL_Scancode key) {
     }
 }
 
+// The pointer starts on the selected row, so that a hand still on the mouse doesn't select another before Enter.
+// Captures must not depend on the mouse, so they never show it.
+extern void pointer_update(void) {
+    const bool shown = menu.open != MENU_NONE;
+    if (capture_active() || shown == window_pointer_shown()) return;
+    if (shown) {
+        int px_w, px_h;
+        window_pixel_size(&px_w, &px_h);
+        window_show_pointer(menu_spot(&menu, &game, px_w, px_h));
+    } else {
+        window_hide_pointer();
+    }
+}
+
+extern void on_pointer_moved(vec2s at, bool held) {
+    int px_w, px_h;
+    window_pixel_size(&px_w, &px_h);
+    menu_point(&menu, &game, at, held, px_w, px_h);
+}
+
+extern void on_pointer_clicked(vec2s at, bool again) {
+    int px_w, px_h;
+    window_pixel_size(&px_w, &px_h);
+    menu_act(menu_click(&menu, &game, at, again, px_w, px_h));
+}
+
 extern void on_key_down(SDL_Scancode key) {
     if (menu.open != MENU_NONE) {
         menu_act(menu_key(&menu, &game, key));
@@ -76,6 +105,7 @@ extern void on_key_down(SDL_Scancode key) {
     case SDL_SCANCODE_2: hold(HELD_LAMP); break;
     case SDL_SCANCODE_3: hold(HELD_LADDER); break;
     case SDL_SCANCODE_4: hold(HELD_BEACON); break;
+    case SDL_SCANCODE_LSHIFT: player_crouch_pressed(); break;
     case SDL_SCANCODE_F: player_toggle_flying(); break;
     default: debug_key(key); break;
     }

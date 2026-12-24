@@ -54,9 +54,15 @@ extern bool edit_aims_at_machine(void) {
 // before the block behind it. With a ladder or a beacon in hand, the crosshair says instead whether a click would place it,
 // and leaves the digging to be seen in the world.
 extern void edit_update(float dt) {
-    if (menu.open != MENU_NONE) return;
-    combat_step(&game, dt);
+    static bool dig_ready = true; // a press that a menu took must not dig
     bool held = SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK;
+    if (menu.open != MENU_NONE) {
+        dig_ready = false;
+        return;
+    }
+    if (!held) dig_ready = true;
+    held = held && dig_ready;
+    combat_step(&game, dt);
     const bool drill = game.held == HELD_TOOL;
     const bool hot = drill && held && combat.hot > 0; // as of before this frame's kill, which isn't refused
     const int aimed = drill ? specter_aimed(camera.position, camera.front, COMBAT_REACH, combat.target) : -1;

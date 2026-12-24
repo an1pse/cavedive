@@ -51,6 +51,8 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - The order of `app_run` (`app.c`), the frame loop, matters. Edits and losing come before `light_texture_sync`, so that their light shows in the same frame. The HUD, the held item and the menus come after `post_end`, so that the darkness effect doesn't touch them.
 - Time is the frame's `dt` and `game.game_time`, never the wall clock, or captures stop being repeatable.
 - While a menu is open, the world takes no input, and survival and game time stand still. Each input function checks `menu.open` itself.
+- The mouse pointer shows while a menu is open (`pointer_update`, `input.c`), except in captures. Where the rows are is worked out once, in `menu_layout_for` (`menu.c`), for both drawing and clicking.
+- The player's `settings` are in `settings.txt`, never in the save: a new game keeps them. Captures and placed cameras use the defaults.
 
 **Memory.** Only `mem.c` calls `malloc`, `realloc` or `free`. Use the `permanent` arena for what lives as long as the program, and `scratch` within one function, with `scratch_end` on every way out. Growing lists use the `da_*` macros of `mem.h`, which are from tsoding's nob.h: keep the credit there. Allocation never returns NULL.
 
@@ -72,7 +74,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - Two pairs of functions repeat the same maths in C and in the voxel shader, so change both together: `light_tint_at` (`light.c`) and the shader's light formulas, and `light_sample_point` (`model.c`) and `sample_point`. The light constants in `vixx.h` must stay plain literals, because `shaders.c` pastes them into the shader.
 - `LAMP`, `CACHE` and `BEACON` cells are baked into the chunk mesh as models. `MACHINE_*` cells mesh to nothing, and `machine_draw` draws the machine once, near the end of `draw`, followed by `room_lights_draw` for the ceiling fixtures.
 - Specters are drawn last in `draw` (`specter_gl.c`), from the cubes of `specter_shape.c`; all their motion is in the vertex shader. It shares the voxel shader's light formulas through `LIGHT_GLSL` (`shaders.c`) and needs the light texture on unit 1.
-- Keep the near plane at 0.1. At 1.0 the player saw through nearby walls.
+- Keep the near plane at 0.1, or nearer in very wide views (`draw`). At 1.0 the player saw through nearby walls.
 - `chunk_mesh` must stay fast: one dig re-meshes up to 3 whole chunks in a frame. Time it with idle gaps between calls, as in play. A tight loop reads several times too fast.
 - `draw` expects blending to be off, and `ui_end` turns it off again.
 - Every step of the darkness effect must change nothing at 0.

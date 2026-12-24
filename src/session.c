@@ -11,6 +11,8 @@
 #define FLINCH_TIME 0.3f
 
 static char *save_path; // NULL in a run that doesn't save
+static char *settings_path; // the same
+static game_settings saved_settings; // as in the file, or the defaults without one
 static float hurt;      // seconds left of HURT_TIME
 
 // Logs a problem with the save, and shows it too: nobody sees the log of an app opened from the Finder.
@@ -35,7 +37,15 @@ static void find_save_path(void) {
         save_path = NULL;
         warn_player("No folder to save in, so this game won't be saved: %s", SDL_GetError());
     }
+    if (save_path && SDL_asprintf(&settings_path, "%ssettings.txt", folder) < 0) settings_path = NULL;
     SDL_free(folder);
+}
+
+// Losing a preference isn't worth a message that stops the game: settings_write logs why.
+extern void save_settings(void) {
+    if (!settings_path || (settings.volume == saved_settings.volume && settings.fov == saved_settings.fov
+                           && settings.toggle_crouch == saved_settings.toggle_crouch)) return;
+    if (settings_write(settings_path)) saved_settings = settings;
 }
 
 extern void save_game(void) {
@@ -148,6 +158,8 @@ static bool load_game(void) {
 
 extern void session_start(void) {
     find_save_path();
+    if (settings_path) settings_read(settings_path);
+    saved_settings = settings;
     if (!load_game()) new_game();
     begin();
 }
