@@ -6,15 +6,20 @@
 #define MIN_SCALE 2
 #define SCREEN_FONT_PIXELS 270 // screen height in font pixels, above the minimum scale
 #define INSET 6
-#define CELL_W 5
 #define CELL_H 7 // as tall as a glyph
-#define CELL_STEP (CELL_W + 1)
-#define COUNT_GAP 3 // between the fuel bar, the carried count, the lamps, the ladders and the beacons
+#define COUNT_GAP 4 // between the flame, the carried count, the lamps, the ladders and the beacons
+// The plate that they stand on: a dark window in a rim of worn metal, whose ends are wide enough for a screw.
+#define PLATE_H (CELL_H + 6)
+#define PLATE_INSET 4
+#define PLATE_END 5
+#define PLATE_PAD 3
+#define GLASS_W 5 // the lantern's glass
+#define GLASS_H (FUEL_STEPS + 2)
+#define FUEL_STEPS 6 // whole font pixels of flame inside it
 #define ICON_W 4 // the lamp icon, as tall as a glyph
 #define ICON_H CELL_H
 #define ICON_GAP 1 // between an icon and its count
 #define LADDER_ICON_SIZE 6 // square, on the same baseline
-#define DARK_GAP 3 // between DARK and its cells
 // The lamp icon shows only the flame and the post of the lamp's tile, in texels: whole ones at scale 2, two per font pixel.
 #define ICON_TILE_X 4
 #define ICON_TILE_Y 1
@@ -30,10 +35,11 @@
 #define RING_SIZE 15 // the square around the crosshair that fills up while digging
 #define RING_THICKNESS 1
 
-#define FUEL_CELLS 6
-#define DARK_CELLS 5
+#define DARK_SCALE 2 // of its letters, times the HUD's
+#define DARK_LAST 0.25f // the word pulses below this
+#define DARK_PULSE 5.0f // radians per second
 #define DARK_TOP_PERCENT 22 // of the screen height
-#define EMPTY_ALPHA 0.2f
+#define DARK_OUT_ALPHA 0.25f // of a letter that has gone out
 
 // The compass strip, centred at the top. All of it is drawn from compass_marks and compass_heading.
 #define COMPASS_WIDTH_PERCENT 47 // of the screen width
@@ -49,6 +55,11 @@
 
 static const vec4s FUEL_COLOR      = { 255 / 255.0f, 180 / 255.0f, 90 / 255.0f, 1.0f };
 static const vec4s COUNT_COLOR     = { 242 / 255.0f, 234 / 255.0f, 216 / 255.0f, 1.0f };
+static const vec4s FULL_COLOR      = { 255 / 255.0f, 110 / 255.0f, 70 / 255.0f, 1.0f };
+static const vec4s FLAME_TIP       = { 255 / 255.0f, 236 / 255.0f, 170 / 255.0f, 1.0f };
+static const vec4s GLASS           = { 92 / 255.0f, 96 / 255.0f, 100 / 255.0f, 1.0f };
+static const vec4s PLATE           = { 112 / 255.0f, 104 / 255.0f, 85 / 255.0f, 1.0f }; // dim, or it would outshine what it holds
+static const vec4s PLATE_WINDOW    = { 14 / 255.0f, 13 / 255.0f, 12 / 255.0f, 1.0f };
 static const vec4s ICON_TINT       = { 1.0f, 1.0f, 1.0f, 1.0f };
 static const vec4s DARK_COLOR      = { 159 / 255.0f, 199 / 255.0f, 255 / 255.0f, 1.0f };
 static const vec4s CROSSHAIR_COLOR = { 1.0f, 1.0f, 1.0f, 0.8f };
@@ -74,14 +85,6 @@ static int filled_cells(float fraction, int cells) {
     if (!(fraction > 0)) return 0;
     int n = (int)ceilf(fraction * cells - 0.001f);
     return n < 1 ? 1 : n > cells ? cells : n;
-}
-
-static void cells_draw(int x, int y, int s, int cells, float fraction, vec4s color) {
-    int filled = filled_cells(fraction, cells);
-    for (int i = 0; i < cells; ++i) {
-        if (i == filled) color.w = EMPTY_ALPHA;
-        ui_rect(x + i * CELL_STEP * s, y, CELL_W * s, CELL_H * s, color);
-    }
 }
 
 // The part of a square ring between two distances along it, clockwise from its top left corner. No pixel is drawn twice.
@@ -184,55 +187,101 @@ static void compass_draw(int px_w, int s) {
     }
 }
 
+// The lantern's flame in its glass, burning down from the top.
+static void flame_draw(int x, int y, int s, float fuel) {
+    const int rows = filled_cells(fuel, FUEL_STEPS);
+    ui_rect(x, y, GLASS_W * s, s, GLASS);
+    ui_rect(x, y + (GLASS_H - 1) * s, GLASS_W * s, s, GLASS);
+    ui_rect(x, y + s, s, FUEL_STEPS * s, GLASS);
+    ui_rect(x + (GLASS_W - 1) * s, y + s, s, FUEL_STEPS * s, GLASS);
+    if (!rows) return;
+    const int top = y + (1 + FUEL_STEPS - rows) * s;
+    ui_rect(x + s, top, (GLASS_W - 2) * s, rows * s, FUEL_COLOR);
+    ui_rect(x + s, top, (GLASS_W - 2) * s, s, FLAME_TIP);
+}
+
+typedef struct {
+    int icon_w; // font pixels, its gap to the count not included
+    char count[32];
+    vec4s color;
+} hud_item;
+
+static void gear_draw(const game_state *g, int px_h, int s) {
+    enum { PACK, LAMPS, LADDERS, BEACONS, ITEMS };
+    hud_item items[ITEMS] = {
+        [PACK]    = { .icon_w = CELL_H, .color = g->carried >= game_capacity(g) ? FULL_COLOR : COUNT_COLOR },
+        [LAMPS]   = { .icon_w = ICON_W, .color = COUNT_COLOR },
+        [LADDERS] = { .icon_w = LADDER_ICON_SIZE, .color = COUNT_COLOR },
+        [BEACONS] = { .icon_w = BEACON_ICON_W, .color = COUNT_COLOR },
+    };
+    snprintf(items[PACK].count, sizeof items[PACK].count, "%d/%d", g->carried, game_capacity(g));
+    snprintf(items[LAMPS].count, sizeof items[LAMPS].count, "%d", g->lamps);
+    if (g->ladders > 0) snprintf(items[LADDERS].count, sizeof items[LADDERS].count, "%d", g->ladders);
+    if (g->beacons > 0) snprintf(items[BEACONS].count, sizeof items[BEACONS].count, "%d", g->beacons);
+
+    int inner = 2 * PLATE_PAD + (g->has_lantern ? GLASS_W + COUNT_GAP : 0) - COUNT_GAP;
+    for (int i = 0; i < ITEMS; ++i)
+        if (*items[i].count) inner += items[i].icon_w + ICON_GAP + (int)ui_text_width(items[i].count, 1) - 1 + COUNT_GAP;
+
+    const int left = INSET * s, top = px_h - (PLATE_INSET + PLATE_H) * s, y = top + (PLATE_H - CELL_H) / 2 * s;
+    ui_plate(left, top, (inner + 2 * PLATE_END) * s, PLATE_H * s, s, PLATE);
+    ui_screw(left + s, y + 2 * s, s, PLATE);
+    ui_screw(left + (PLATE_END + inner + 1) * s, y + 2 * s, s, PLATE);
+    ui_rect(left + PLATE_END * s, top + s, inner * s, (PLATE_H - 2) * s, PLATE_WINDOW);
+
+    int x = left + (PLATE_END + PLATE_PAD) * s;
+    if (g->has_lantern) {
+        flame_draw(x, y - s, s, g->fuel / game_fuel_max(g));
+        x += (GLASS_W + COUNT_GAP) * s;
+    }
+    for (int i = 0; i < ITEMS; ++i) {
+        const hud_item *it = &items[i];
+        if (!*it->count) continue;
+        const int size = LADDER_ICON_SIZE;
+        switch (i) {
+        case PACK: ui_icon(x, y, s, ICON_AGATE); break;
+        case LAMPS: ui_sprite(x, y, ICON_W * s, ICON_H * s, icon_uv(LAMP, ICON_TILE_X, ICON_TILE_Y, ICON_W, ICON_H), ICON_TINT); break;
+        case LADDERS: ui_sprite(x, y + (CELL_H - size) * s, size * s, size * s,
+                                icon_uv(LADDER_PX, LADDER_ICON_TILE_X, LADDER_ICON_TILE_Y, size, size), ICON_TINT); break;
+        case BEACONS: ui_sprite(x, y, BEACON_ICON_W * s, ICON_H * s,
+                                icon_uv(BEACON, BEACON_ICON_TILE_X, BEACON_ICON_TILE_Y, BEACON_ICON_W, ICON_H), ICON_TINT); break;
+        }
+        x += (it->icon_w + ICON_GAP) * s;
+        ui_text(x, y, s, it->count, it->color);
+        x += (int)ui_text_width(it->count, s) + (COUNT_GAP - 1) * s;
+    }
+}
+
+// The word is the meter: each letter is a quarter, and they go out from the last, from the top down.
+static void dark_draw(const game_state *g, int px_w, int px_h, int s) {
+    static const char WORD[] = "DARK";
+    const int size = DARK_SCALE * s, x = (px_w - (int)ui_text_width(WORD, size)) / 2, y = px_h * DARK_TOP_PERCENT / 100;
+    const vec4s edge = { 0, 0, 0, 0.8f };
+    for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx)
+            if (dx || dy) ui_text(x + dx * s, y + dy * s, size, WORD, edge);
+
+    // At the end the whole word pulses, or the meter would get quieter as the danger grows.
+    const float pulse = g->dark <= DARK_LAST ? 0.5f + 0.5f * sinf(g->game_time * DARK_PULSE) : 0;
+    vec4s out = DARK_COLOR, lit = DARK_COLOR;
+    out.w = DARK_OUT_ALPHA + 0.35f * pulse;
+    lit.x += (1 - lit.x) * pulse;
+    lit.y += (1 - lit.y) * pulse;
+    ui_text(x, y, size, WORD, out);
+    for (int i = 0; WORD[i]; ++i) {
+        const int rows = filled_cells(dark_letter_lit(g->dark, i), CELL_H);
+        ui_glyph_rows(x + i * FONT_CELL * size, y, size, WORD[i], CELL_H - rows, rows, lit);
+    }
+}
+
 extern void hud_draw(const game_state *g, crosshair_state crosshair, int px_w, int px_h) {
     int s = px_h / SCREEN_FONT_PIXELS;
     if (s < MIN_SCALE) s = MIN_SCALE;
 
     ui_begin(px_w, px_h);
-
-    int x = INSET * s, y = px_h - (INSET + CELL_H) * s;
-    if (g->has_lantern) {
-        cells_draw(x, y, s, FUEL_CELLS, g->fuel / game_fuel_max(g), FUEL_COLOR);
-        x += (FUEL_CELLS * CELL_STEP + COUNT_GAP) * s;
-    }
-    char count[32];
-    snprintf(count, sizeof count, "%d/%d", g->carried, game_capacity(g));
-    ui_text(x, y, s, count, COUNT_COLOR);
-    x += (int)ui_text_width(count, s) + COUNT_GAP * s;
-    ui_sprite(x, y, ICON_W * s, ICON_H * s, icon_uv(LAMP, ICON_TILE_X, ICON_TILE_Y, ICON_W, ICON_H), ICON_TINT);
-    x += (ICON_W + ICON_GAP) * s;
-    snprintf(count, sizeof count, "%d", g->lamps);
-    ui_text(x, y, s, count, COUNT_COLOR);
-    if (g->ladders > 0) {
-        const int size = LADDER_ICON_SIZE;
-        x += (int)ui_text_width(count, s) + COUNT_GAP * s;
-        ui_sprite(x, y + (CELL_H - size) * s, size * s, size * s,
-                  icon_uv(LADDER_PX, LADDER_ICON_TILE_X, LADDER_ICON_TILE_Y, size, size), ICON_TINT);
-        x += (size + ICON_GAP) * s;
-        snprintf(count, sizeof count, "%d", g->ladders);
-        ui_text(x, y, s, count, COUNT_COLOR);
-    }
-    if (g->beacons > 0) {
-        x += (int)ui_text_width(count, s) + COUNT_GAP * s;
-        ui_sprite(x, y, BEACON_ICON_W * s, ICON_H * s,
-                  icon_uv(BEACON, BEACON_ICON_TILE_X, BEACON_ICON_TILE_Y, BEACON_ICON_W, ICON_H), ICON_TINT);
-        x += (BEACON_ICON_W + ICON_GAP) * s;
-        snprintf(count, sizeof count, "%d", g->beacons);
-        ui_text(x, y, s, count, COUNT_COLOR);
-    }
-
+    gear_draw(g, px_h, s);
     compass_draw(px_w, s);
     crosshair_draw(crosshair, px_w, px_h, s);
-
-    if (g->dark < 1) {
-        const char *label = "DARK";
-        int label_w = (int)ui_text_width(label, s) + DARK_GAP * s;
-        int width = label_w + (DARK_CELLS * CELL_STEP - 1) * s;
-        x = (px_w - width) / 2;
-        y = px_h * DARK_TOP_PERCENT / 100;
-        ui_text(x, y, s, label, DARK_COLOR);
-        cells_draw(x + label_w, y, s, DARK_CELLS, g->dark, DARK_COLOR);
-    }
-
+    if (g->dark < 1) dark_draw(g, px_w, px_h, s);
     ui_end(0);
 }

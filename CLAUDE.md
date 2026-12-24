@@ -34,6 +34,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - Captures are byte-deterministic. Before a refactoring, take a set with `captures.sh`, then compare after each step. The window must keep its size, so turn off a tiling window manager first.
 - The machine room, spawn point included, is claimed territory, where the dark meter refills. To capture darkness, add `CAVEDIVE_CAMERA="253,45.12,274,90,0"` (a black tunnel; `256,46.12,270,-90,0` looks back at the lit room, where the darkness effect shows), and keep `CAVEDIVE_DARK` well above 0, or the capture ends in a loss.
 - A capture with the eye inside rock is black.
+- `CAVEDIVE_NO_UI=1` leaves out the HUD and the menus. After a change to the interface, two sets taken with it must be identical.
 - In `machine_close`, the machine's hood, keyboard and monitors must show lit.
 
 ## Old saves must keep loading
@@ -51,7 +52,8 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - The order of `app_run` (`app.c`), the frame loop, matters. Edits and losing come before `light_texture_sync`, so that their light shows in the same frame. The HUD, the held item and the menus come after `post_end`, so that the darkness effect doesn't touch them.
 - Time is the frame's `dt` and `game.game_time`, never the wall clock, or captures stop being repeatable.
 - While a menu is open, the world takes no input, and survival and game time stand still. Each input function checks `menu.open` itself.
-- The mouse pointer shows while a menu is open (`pointer_update`, `input.c`), except in captures. Where the rows are is worked out once, in `menu_layout_for` (`menu.c`), for both drawing and clicking.
+- The mouse pointer shows while a menu is open (`pointer_update`, `input.c`), except in captures. Where the rows, keys and sliders are is worked out once, in `menu_layout_for` (`menu.c`), for both drawing and clicking.
+- What the machine says is decided only in `machine_speech` (`menu.c`): the owner plans a story in which the machine is aware, and its lines go there. How it reacts is a `menu_mood`, set by the rules. `menu_step` moves the menus' own clock, because game time stands still in them, and no animation may hold up input.
 - The player's `settings` are in `settings.txt`, never in the save: a new game keeps them. Captures and placed cameras use the defaults.
 
 **Memory.** Only `mem.c` calls `malloc`, `realloc` or `free`. Use the `permanent` arena for what lives as long as the program, and `scratch` within one function, with `scratch_end` on every way out. Growing lists use the `da_*` macros of `mem.h`, which are from tsoding's nob.h: keep the credit there. Allocation never returns NULL.
@@ -81,6 +83,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - Held models: `held_pose.dy` is never negative, because the screen's bottom edge hides the cut-off grip and battery. The owner wants the drills close, low and to the right, with the corner of the screen cutting off their backs.
 - `assets/sev_blade.png`, the Severance Blade, is TheWiseHedgehog's art under CC BY 4.0: not generated and not in the atlas. Keep its credit in `assets/CREDITS.md`, and list there any change to how the game shows it. `blade_gl.c` extrudes it pixel by pixel, and `blade_mvp` stands it up and turns it half round (the owner wants it mirrored), so its tip stays at the picture's top left and its grip at the bottom right.
 - Keep the HUD small. The owner rejected an Infiniminer-style HUD.
+- Green light is the machine's and warm light is the player's, on the machine's screen too. `screen.c` draws its glass twice, the second time warm and cut off with a scissor at the height that the stake has reached. Only that screen is green: the pause menu and the settings are keys, because the player can be far from the machine.
 
 ## Atlas and models
 
@@ -95,7 +98,8 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 | x 0 to 127, y 96 to 191 | Held art |
 | (0, 192) to (95, 195) | The beacon's gems, one 16 px column per colour |
 | x 0 to 127, y 196 to 255 | Held art |
-| x 128 to 255, y 0 to 255 | World model art from the top, then held art in the free rows below it, then the art of `LATE_MODELS` (the ceiling light) |
+| x 128 to 255, y 0 to 247 | World model art from the top, then held art in the free rows below it, then the art of `LATE_MODELS` (the ceiling light) |
+| x 128 to 255, y 248 to 255 | The interface's icons, 8×8, in the order of `ui_icon_name` (`gfx.h`) |
 
 - Alpha 255 is lit, 200 is emissive, and 0 is cut out. Only ladder tiles may have cut-outs: in a solid block the player would see through the rock. Model art has none.
 - The tiles share one random stream. Give new tile art a generator of its own, or every later tile changes. Model patches are already seeded one by one.

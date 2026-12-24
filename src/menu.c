@@ -1,10 +1,10 @@
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "vixx.h"
 #include "sound.h"
 
 #define MINERAL_NAME "RED" // placeholder; in capitals, like every line
-#define SPARED_LINE "THE MACHINE SPARES YOU A LAMP"
 
 enum { SELL, TOOL, LANTERN, PACK, BUY_LAMP, BUY_LADDER, BUY_BEACON, BUY_BLADE, STAKE, CLOSE, MACHINE_ITEMS };
 enum { RESUME, SETTINGS, SAVE_QUIT, NEW_GAME, PAUSE_ITEMS };
@@ -12,16 +12,44 @@ enum { VOLUME, CROUCH, FOV, BACK, SETTINGS_ITEMS };
 
 // Sizes are in font pixels; the scale turns them into whole screen pixels.
 #define SCREEN_FONT_PIXELS 240 // screen height in font pixels, above the minimum scale
-#define MIN_SCALE 2            // unless the lines don't fit
+#define MIN_SCALE 2            // unless the screen doesn't fit
 #define GLYPH_H 7
-#define LINE_H 13
-#define MARGIN 8
-#define OWNED_TITLE_SCALE 2 // the title once the machine is yours, times the text's scale
 #define REST_RADIUS 4 // a pointer this near its last click hasn't moved on
-#define TEXT_W ((MENU_COLS - 1) * FONT_CELL)
 
-#define BAR_COL 16   // where a slider's cells start in its line, after the bracket
-#define BAR_CELLS 20
+// The machine's screen, 224 high in all.
+#define FACE_W 400
+#define FACE_TOP 41  // the eyes, the hood's lip and the glass above the title
+#define FACE_FOOT 11 // the glass under the last line, and the lip
+#define FACE_PAD 7   // beside the lines
+#define ICON_COL 10  // left of the text
+#define ROW_H 12
+#define ROW_TEXT 3
+#define RULE_H 4
+#define PACK_H 8
+
+// The panel of keys. A key's box includes its front edge.
+#define PANEL_W 200
+#define PANEL_MARGIN 16 // from the window's left edge
+#define PANEL_PAD 8
+#define PANEL_TITLE_H 14
+#define KEY_PAD 4
+#define KEY_H 16
+#define KEY_GAP 2
+#define SLIDER_KEY_H 28
+#define SLOT_TOP 14 // from the top of its key
+#define SLOT_H 8
+
+// What the machine's eyes do, in seconds.
+#define EYES_OPEN_TIME 0.2f
+#define EYES_SHUT_TIME 0.15f
+#define GAZE_RATE 30.0f // of the way to the selected row, per second
+#define BLINK_EVERY 4.2f
+#define BLINK_TIME 0.16f
+#define MOOD_TIME 0.6f
+#define MOOD_EASE 0.08f
+#define EMPTYING_TIME 0.4f // of a pack just sold
+#define EYES_NARROW 0.3f
+#define EYES_WIDE 1.35f
 
 static const char *const TOOL_NAME[] = { "DRILL", "BETTER DRILL", "BEST DRILL" };
 _Static_assert(sizeof TOOL_NAME / sizeof *TOOL_NAME == TOOL_TIERS, "one name per tool tier");
@@ -111,12 +139,22 @@ static void adjust(const menu_state *m, int by) {
 }
 
 static menu_action activate(menu_state *m, game_state *g) {
+    const int carried = g->carried;
+    // The purchases come in the order of econ_kind.
+    const bool refused = m->open == MENU_MACHINE && m->selected >= TOOL && m->selected <= STAKE
+                      && econ_next_cost((econ_kind)(m->selected - TOOL), g) > g->credits;
     int credits = g->credits; // a sale raises them, a purchase lowers them, and what can't be afforded leaves them be
     menu_action act = ACT_NONE;
     if (m->open == MENU_MACHINE) act = machine_activate(m->selected, g);
     else if (m->open == MENU_PAUSE) act = pause_activate(m);
     else if (m->selected == BACK) act = settings_leave(m);
     else if (m->selected == CROUCH) settings.toggle_crouch = !settings.toggle_crouch;
+    const bool sold = m->open == MENU_MACHINE && carried > g->carried;
+    if (refused || sold) {
+        m->mood = sold ? MOOD_SOLD : MOOD_REFUSED;
+        m->mood_time = 0;
+        m->sold = carried;
+    }
     sound_menu(g->credits > credits ? MENU_SOUND_SELL : g->credits < credits ? MENU_SOUND_BUY : MENU_SOUND_KEY);
     return act;
 }
@@ -217,23 +255,35 @@ static void pause_item_line(char out[MENU_COLS], int item, bool confirming) {
     const char *text = item == RESUME ? "RESUME"
                      : item == SETTINGS ? "SETTINGS"
                      : item == SAVE_QUIT ? "SAVE AND QUIT"
-                     : confirming ? "NEW GAME? SELECT AGAIN TO CONFIRM" : "NEW GAME";
+                     : confirming ? "NEW GAME? SELECT AGAIN" : "NEW GAME";
     snprintf(out, MENU_COLS, "%s", text);
 }
 
+// The label, and the value at the slot's right end.
 static void settings_item_line(char out[MENU_COLS], int item) {
-    static const char FULL[] = "####################", EMPTY[] = "--------------------";
-    _Static_assert(sizeof FULL == BAR_CELLS + 1 && sizeof EMPTY == BAR_CELLS + 1, "both span the bar");
-    int min, max, *value = slider(item, &min, &max);
-    if (value) {
-        int full = (*value - min) * BAR_CELLS / (max - min);
-        snprintf(out, MENU_COLS, "%-*s[%.*s%s] %d%s", BAR_COL - 1, item == VOLUME ? "SOUND VOLUME" : "FIELD OF VIEW",
-                full, FULL, EMPTY + full, *value, item == VOLUME ? "%" : "");
-    } else if (item == CROUCH) {
-        snprintf(out, MENU_COLS, "%-*s%s", BAR_COL - 1, "CROUCH", settings.toggle_crouch ? "TOGGLE" : "HOLD");
-    } else {
-        snprintf(out, MENU_COLS, "BACK");
-    }
+    static const char *const LABEL[] = { "SOUND VOLUME", "CROUCH", "FIELD OF VIEW", "BACK" };
+    char value[16] = "";
+    if (item == VOLUME) snprintf(value, sizeof value, "%d%%", settings.volume);
+    else if (item == CROUCH) snprintf(value, sizeof value, "%s", settings.toggle_crouch ? "TOGGLE" : "HOLD");
+    else if (item == FOV) snprintf(value, sizeof value, "%d", settings.fov);
+    if (*value) snprintf(out, MENU_COLS, "%s%*s", LABEL[item], MENU_SLOT_CELLS - (int)strlen(LABEL[item]), value);
+    else snprintf(out, MENU_COLS, "%s", LABEL[item]);
+}
+
+// The one place that decides what the machine says. The story's lines belong here.
+static const char *machine_speech(const menu_state *m, const game_state *g) {
+    (void)g; // for the story: the stake, the losses to come
+    if (m->spared) return "THE MACHINE SPARES YOU A LAMP";
+    return "UNSPENT CREDITS ARE AT RISK IN THE DARK";
+}
+
+static void footer_line(char out[MENU_COLS], const game_state *g) {
+    int n = snprintf(out, MENU_COLS, "CREDITS %d  RATE %gCR", g->credits, shown_rate(g));
+    if (!g->has_blade) return;
+    char left[24];
+    int k = snprintf(left, sizeof left, "  SPECTERS LEFT %d", g->specters_left);
+    if (n + k >= MENU_COLS) snprintf(left, sizeof left, "  SPECTERS %d", g->specters_left); // a fortune in credits
+    snprintf(out + n, (size_t)(MENU_COLS - n), "%s", left);
 }
 
 extern int menu_lines(const menu_state *m, const game_state *g, char lines[][MENU_COLS], int max, int *highlight) {
@@ -245,8 +295,7 @@ extern int menu_lines(const menu_state *m, const game_state *g, char lines[][MEN
     if (!machine) snprintf(all[n++], MENU_COLS, m->open == MENU_PAUSE ? "PAUSED" : "SETTINGS");
     else if (g->machine_owned) snprintf(all[n++], MENU_COLS, "THIS MACHINE IS YOURS");
     else snprintf(all[n++], MENU_COLS, "ASSAY & EXCHANGE  STAKE %d%%", g->stake);
-    if (machine && g->has_blade) snprintf(all[n++], MENU_COLS, "SPECTERS LEFT %d", g->specters_left);
-    if (machine && m->spared) snprintf(all[n++], MENU_COLS, "%s", SPARED_LINE);
+    if (machine) snprintf(all[n++], MENU_COLS, "%s", machine_speech(m, g));
     snprintf(all[n++], MENU_COLS, "%s", RULE);
 
     *highlight = n + m->selected;
@@ -258,8 +307,7 @@ extern int menu_lines(const menu_state *m, const game_state *g, char lines[][MEN
 
     if (machine) {
         snprintf(all[n++], MENU_COLS, "%s", RULE);
-        snprintf(all[n++], MENU_COLS, "CREDITS %d   RATE %gCR", g->credits, shown_rate(g));
-        snprintf(all[n++], MENU_COLS, "UNSPENT CREDITS ARE AT RISK IN THE DARK");
+        footer_line(all[n++], g);
     }
 
     if (n > max) n = max;
@@ -267,47 +315,80 @@ extern int menu_lines(const menu_state *m, const game_state *g, char lines[][MEN
     return n;
 }
 
+static menu_box scaled(menu_box b, int s, int x, int y) {
+    return (menu_box){ x + b.x * s, y + b.y * s, b.w * s, b.h * s };
+}
+
 extern menu_layout menu_layout_for(const menu_state *m, const game_state *g, int px_w, int px_h) {
     char lines[MENU_MAX_LINES][MENU_COLS];
-    int highlight, n = menu_lines(m, g, lines, MENU_MAX_LINES, &highlight);
-    int title_scale = m->open == MENU_MACHINE && g->machine_owned ? OWNED_TITLE_SCALE : 1;
-    const int text_height = (n - 1 + title_scale) * LINE_H;
+    int highlight = 0, n = menu_lines(m, g, lines, MENU_MAX_LINES, &highlight);
+    menu_layout l = { .lines = n, .first = highlight - m->selected };
+    const bool machine = m->open == MENU_MACHINE;
+    const int w = machine ? FACE_W : PANEL_W, pad = machine ? FACE_PAD : PANEL_PAD;
+
+    // In font pixels first, from the frame's corner.
+    int y = machine ? FACE_TOP : PANEL_PAD;
+    for (int i = 0; i < n; ++i) {
+        const int item = i - l.first;
+        const bool is_item = item >= 0 && item < item_count(m->open);
+        int min, max;
+        int h = i == 1 + machine || (machine && i == n - 2) ? RULE_H
+              : machine ? ROW_H
+              : !is_item ? PANEL_TITLE_H
+              : m->open == MENU_SETTINGS && slider(item, &min, &max) ? SLIDER_KEY_H : KEY_H;
+        l.line[i] = (menu_box){ pad, y, w - 2 * pad, h };
+        y += h + (is_item && !machine ? KEY_GAP : 0);
+        if (machine && item == SELL) {
+            l.pack = (menu_box){ pad, y, w - 2 * pad, PACK_H };
+            y += PACK_H;
+        }
+    }
+    const int height = y + (machine ? FACE_FOOT : PANEL_PAD - KEY_GAP);
+
     int s = px_h / SCREEN_FONT_PIXELS;
     if (s < MIN_SCALE) s = MIN_SCALE;
-    while (s > 1 && ((TEXT_W + 2 * MARGIN) * s > px_w || (text_height + 2 * MARGIN) * s > px_h)) --s;
-    return (menu_layout){ .scale = s, .title_scale = title_scale, .x = MARGIN * s, .y = (px_h - text_height * s) / 2 };
+    while (s > 1 && ((machine ? FACE_W : PANEL_MARGIN + PANEL_W) * s > px_w || height * s > px_h)) --s;
+    const int left = machine ? (px_w - w * s) / 2 : PANEL_MARGIN * s, top = (px_h - height * s) / 2;
+    for (int i = 0; i < n; ++i) l.line[i] = scaled(l.line[i], s, left, top);
+    l.pack = scaled(l.pack, s, left, top);
+    l.frame = (menu_box){ left, top, w * s, height * s };
+    l.scale = s;
+    l.text_x = left + (pad + (machine ? ICON_COL : KEY_PAD)) * s;
+    l.text_dy = ROW_TEXT * s;
+    return l;
 }
 
-extern int menu_line_top(const menu_layout *l, int line) {
-    return l->y + (line > 0 ? line - 1 + l->title_scale : 0) * LINE_H * l->scale;
-}
-
-// The line of the first item.
-static int first_line(const menu_state *m, const game_state *g) {
-    char lines[MENU_MAX_LINES][MENU_COLS];
-    int highlight = 0;
-    menu_lines(m, g, lines, MENU_MAX_LINES, &highlight);
-    return highlight - m->selected;
+extern menu_box menu_slot(const menu_layout *l, int line) {
+    return (menu_box){ l->text_x, l->line[line].y + SLOT_TOP * l->scale, MENU_SLOT_CELLS * FONT_CELL * l->scale, SLOT_H * l->scale };
 }
 
 extern vec2s menu_spot(const menu_state *m, const game_state *g, int px_w, int px_h) {
     menu_layout l = menu_layout_for(m, g, px_w, px_h);
-    return (vec2s){ l.x + TEXT_W * l.scale / 2.0f, menu_line_top(&l, first_line(m, g) + m->selected) + GLYPH_H * l.scale / 2.0f };
+    menu_box b = l.line[l.first + m->selected];
+    return (vec2s){ b.x + b.w / 2.0f, b.y + l.text_dy + GLYPH_H * l.scale / 2.0f };
 }
 
-// The item whose row is at a pixel, or -1. The rows leave no gaps.
+static bool inside(menu_box b, vec2s at) {
+    return at.x >= b.x && at.x < b.x + b.w && at.y >= b.y && at.y < b.y + b.h;
+}
+
+// The item drawn at a pixel, or -1.
 static int item_at(const menu_state *m, const game_state *g, vec2s at, int px_w, int px_h) {
     menu_layout l = menu_layout_for(m, g, px_w, px_h);
-    float top = menu_line_top(&l, first_line(m, g)) - (LINE_H - GLYPH_H) / 2 * l.scale;
-    if (at.x < 0 || at.x >= (TEXT_W + 2 * MARGIN) * l.scale || at.y < top) return -1;
-    int item = (int)((at.y - top) / (LINE_H * l.scale));
-    return item < item_count(m->open) ? item : -1;
+    for (int i = 0; i < item_count(m->open); ++i)
+        if (inside(l.line[l.first + i], at)) return i;
+    return -1;
 }
 
-// How far along the selected slider's bar a pixel is: 0 to 1 on its cells, and beyond them less or more.
-static float along_bar(const menu_state *m, const game_state *g, float x, int px_w, int px_h) {
+static menu_box selected_slot(const menu_state *m, const game_state *g, int px_w, int px_h) {
     menu_layout l = menu_layout_for(m, g, px_w, px_h);
-    return (x - l.x - BAR_COL * FONT_CELL * l.scale) / (BAR_CELLS * FONT_CELL * l.scale);
+    return menu_slot(&l, l.first + m->selected);
+}
+
+// How far along the selected slider's slot a pixel is: 0 to 1 on it, and beyond its ends less or more.
+static float along_slot(const menu_state *m, const game_state *g, float x, int px_w, int px_h) {
+    menu_box slot = selected_slot(m, g, px_w, px_h);
+    return (x - slot.x) / slot.w;
 }
 
 static void slide(const menu_state *m, float along) {
@@ -321,7 +402,7 @@ extern void menu_point(menu_state *m, const game_state *g, vec2s at, bool held, 
     if (m->open == MENU_NONE) return;
     m->dragging = m->dragging && held;
     if (m->dragging) {
-        slide(m, along_bar(m, g, at.x, px_w, px_h));
+        slide(m, along_slot(m, g, at.x, px_w, px_h));
         return;
     }
     // A purchase can move the rows under a pointer at rest, and the next click must not buy from the one that is then there.
@@ -339,8 +420,8 @@ extern menu_action menu_click(menu_state *m, game_state *g, vec2s at, bool again
     if (item < 0) return ACT_NONE;
     menu_point(m, g, at, false, px_w, px_h);
     if (on_slider(m)) {
-        const float along = along_bar(m, g, at.x, px_w, px_h), bracket = 1.0f / BAR_CELLS;
-        m->dragging = along >= -bracket && along <= 1 + bracket;
+        const float along = along_slot(m, g, at.x, px_w, px_h), end = 1.0f / MENU_SLOT_CELLS;
+        m->dragging = along >= -end && along <= 1 + end && at.y >= selected_slot(m, g, px_w, px_h).y;
         if (m->dragging) slide(m, along);
         return ACT_NONE;
     }
@@ -349,4 +430,35 @@ extern menu_action menu_click(menu_state *m, game_state *g, vec2s at, bool again
     m->clicked = item + 1;
     m->clicked_at = at;
     return rest ? ACT_NONE : activate(m, g);
+}
+
+extern void menu_step(menu_state *m, float dt) {
+    m->shutting = fmaxf(m->shutting - dt, 0);
+    if (m->open == MENU_NONE) return;
+    m->time += dt;
+    m->gaze += (m->selected - m->gaze) * fminf(dt * GAZE_RATE, 1);
+    m->mood_time += dt;
+    if (m->mood_time >= MOOD_TIME) m->mood = MOOD_NONE;
+}
+
+extern void menu_shut(menu_state *m) {
+    m->shut_from = menu_eyes(m);
+    m->shutting = m->open == MENU_MACHINE ? EYES_SHUT_TIME : 0;
+    m->open = MENU_NONE;
+}
+
+extern float menu_eyes(const menu_state *m) {
+    if (m->shutting > 0) return m->shut_from * m->shutting / EYES_SHUT_TIME;
+    if (m->time < EYES_OPEN_TIME) return m->time / EYES_OPEN_TIME;
+    if (m->mood != MOOD_NONE) {
+        float eased = fminf(fminf(m->mood_time, MOOD_TIME - m->mood_time) / MOOD_EASE, 1);
+        return 1 + ((m->mood == MOOD_SOLD ? EYES_WIDE : EYES_NARROW) - 1) * eased;
+    }
+    float blink = fmodf(m->time, BLINK_EVERY) - (BLINK_EVERY - BLINK_TIME);
+    return blink > 0 ? fabsf(blink / BLINK_TIME * 2 - 1) : 1;
+}
+
+extern int menu_pack_shown(const menu_state *m, const game_state *g) {
+    if (m->mood != MOOD_SOLD || m->mood_time >= EMPTYING_TIME) return g->carried;
+    return (int)ceilf(m->sold * (1 - m->mood_time / EMPTYING_TIME) - 0.001f);
 }

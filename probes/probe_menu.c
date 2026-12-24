@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include "probe.h"
@@ -124,13 +125,13 @@ static void test_lines(void) {
     g.stake = 10; g.carried = 12; g.credits = 312;
     CHECK(has_line(&m, &g, "ASSAY & EXCHANGE  STAKE 10%"));
     CHECK(has_line(&m, &g, "SELL 12 RED @ 7CR = 84CR"));
-    CHECK(has_line(&m, &g, "CREDITS 312   RATE 7CR"));
+    CHECK(has_line(&m, &g, "CREDITS 312  RATE 7CR"));
     CHECK(has_line(&m, &g, "UNSPENT CREDITS ARE AT RISK IN THE DARK"));
 
     g.stake = 1; g.carried = 9;
-    CHECK(has_line(&m, &g, "SELL 9 RED @ 5.2CR = 46CR")); CHECK(has_line(&m, &g, "CREDITS 312   RATE 5.2CR"));
+    CHECK(has_line(&m, &g, "SELL 9 RED @ 5.2CR = 46CR")); CHECK(has_line(&m, &g, "CREDITS 312  RATE 5.2CR"));
     g.stake = 0;
-    CHECK(has_line(&m, &g, "SELL 9 RED @ 5CR = 45CR")); CHECK(has_line(&m, &g, "CREDITS 312   RATE 5CR"));
+    CHECK(has_line(&m, &g, "SELL 9 RED @ 5CR = 45CR")); CHECK(has_line(&m, &g, "CREDITS 312  RATE 5CR"));
 
     check_upgrade_lines(&g, "BETTER DRILL .", "LANTERN .", "PACK: CARRY 20 .");
     g.tool_tier = 1;
@@ -148,7 +149,9 @@ static void test_lines(void) {
     }
     // The last state was the longest: everything maxed.
     CHECK(has_line(&m, &g, "SELL 60 RED @ 25CR = 1500CR"));
-    CHECK(has_line(&m, &g, "CREDITS 9999999   RATE 25CR"));
+    CHECK(has_line(&m, &g, "CREDITS 9999999  RATE 25CR  SPECTERS LEFT 60"));
+    g.credits = 2147483647; g.stake = 99; CHECK(has_line(&m, &g, "CREDITS 2147483647  RATE 24.8CR  SPECTERS 60")); // not cut off
+    g.credits = 9999999; g.stake = 100;
     check_upgrade_lines(&g, "BEST DRILL .", "LANTERN: OWNED", "PACK: CARRY 60 .");
 
     menu_open(&m, MENU_PAUSE, &g);
@@ -156,7 +159,7 @@ static void test_lines(void) {
     m.selected = 3;
     CHECK(has_line(&m, &g, "NEW GAME"));
     menu_key(&m, &g, SDL_SCANCODE_RETURN); check_lines(&m, &g);
-    CHECK(has_line(&m, &g, "NEW GAME? SELECT AGAIN TO CONFIRM")); CHECK(!has_line(&m, &g, "NEW GAME"));
+    CHECK(has_line(&m, &g, "NEW GAME? SELECT AGAIN")); CHECK(!has_line(&m, &g, "NEW GAME"));
 
     // Never writes past max lines.
     char L[4][MENU_COLS]; int hl;
@@ -166,7 +169,7 @@ static void test_lines(void) {
     m.open = MENU_NONE; CHECK_INT(menu_lines(&m, &g, L, 3, &hl), 0);
 }
 
-// The blade follows the beacon; once bought, the specters left show under the header.
+// The blade follows the beacon; once bought, the specters left show in the last line.
 static void test_blade_lines(void) {
     game_state g; game_new(&g); menu_state m = {0};
     menu_open(&m, MENU_MACHINE, &g);
@@ -177,12 +180,11 @@ static void test_blade_lines(void) {
     CHECK(!has_line_with(&m, &g, "SPECTERS", "LEFT"));
     g.has_blade = true; g.specters_left = 41;
     menu_lines(&m, &g, L, MAX_LINES, &hl);
-    CHECK(strcmp(L[1], "SPECTERS LEFT 41") == 0); CHECK(strcmp(L[hl + 1], "SEVERANCE BLADE: OWNED") == 0);
+    CHECK(has_line_with(&m, &g, "CREDITS 0", "SPECTERS LEFT 41")); CHECK(strcmp(L[hl + 1], "SEVERANCE BLADE: OWNED") == 0);
     CHECK(strstr(L[hl], "BEACON") != NULL);
-    g.specters_left = 0; CHECK(has_line(&m, &g, "SPECTERS LEFT 0"));
-    // The most lines a screen has: a spared lamp as well.
+    g.specters_left = 0; CHECK(has_line_with(&m, &g, "CREDITS", "SPECTERS LEFT 0"));
     g.lamps = 0; g.held = HELD_TOOL; menu_open(&m, MENU_MACHINE, &g);
-    CHECK_INT(menu_lines(&m, &g, L, MAX_LINES, &hl), 17);
+    CHECK_INT(menu_lines(&m, &g, L, MAX_LINES, &hl), 15);
     for (m.selected = 0; m.selected < 10; ++m.selected) check_lines(&m, &g);
     menu_open(&m, MENU_PAUSE, &g); CHECK(!has_line_with(&m, &g, "SPECTERS", "LEFT"));
 }
@@ -201,7 +203,8 @@ static void test_spared(void) {
     CHECK(L[2][0] == '-'); CHECK(strstr(L[hl], "SELL") != NULL); // under the title, above the rule
     for (m.selected = 0; m.selected < 10; ++m.selected) check_lines(&m, &g);
 
-    // It stays while buying, and for the owned machine, where the title is double size.
+    // It takes the place of the warning. It stays while buying, and for the owned machine.
+    CHECK(!has_line_with(&m, &g, "UNSPENT", "RISK"));
     g.credits = 1000; m.selected = 2; menu_key(&m, &g, SDL_SCANCODE_RETURN);
     CHECK(g.has_lantern); CHECK_NEAR(g.fuel, 300, 1e-4);
     CHECK(m.spared); CHECK(has_line(&m, &g, "THE MACHINE SPARES YOU A LAMP")); CHECK(has_line(&m, &g, "LANTERN: OWNED"));
@@ -283,12 +286,11 @@ static vec2s spot_of(menu_state m, const game_state *g, int item, int w, int h) 
     return menu_spot(&m, g, w, h);
 }
 
-// The pixel at the middle of a cell of the line the item is on.
-static vec2s cell_of(const menu_state *m, const game_state *g, int item, int column) {
-    vec2s at = spot_of(*m, g, item, W, H);
+// The pixel at the middle of a cell of an item's slider. Cells -1 and 20 are just beside it.
+static vec2s cell_of(const menu_state *m, const game_state *g, int item, int cell) {
     menu_layout l = menu_layout_for(m, g, W, H);
-    at.x = l.x + (column + 0.5f) * 8 * l.scale;
-    return at;
+    menu_box slot = menu_slot(&l, l.first + item);
+    return (vec2s){ slot.x + (cell + 0.5f) * slot.w / 20, slot.y + slot.h / 2.0f };
 }
 
 static menu_action click(menu_state *m, game_state *g, int item, bool again) {
@@ -299,7 +301,7 @@ static void test_pointer(void) {
     static const struct { menu_kind kind; int items; } screens[] = { { MENU_MACHINE, 10 }, { MENU_PAUSE, 4 }, { MENU_SETTINGS, 4 } };
     game_state g; game_new(&g); menu_state m = {0};
     CHECK(menu_click(&m, &g, (vec2s){ 5, 5 }, false, W, H) == ACT_NONE); // none is open
-    // Each row is found where it is drawn, at any size, and with the lines and the big title that shift the rows.
+    // Each row is found where it is drawn, at any size, and whatever the machine says.
     for (int owned = 0; owned < 2; ++owned)
         for (int s = 0; s < 3; ++s)
             for (int z = 0; z < 5; ++z)
@@ -325,7 +327,7 @@ static void test_pointer(void) {
     click(&m, &g, 4, true); click(&m, &g, 4, true); CHECK_INT(g.lamps, 4); // fast clicks buy as many
     CHECK(click(&m, &g, 9, false) == ACT_CLOSE);
 
-    // Buying the blade adds a line, which moves the rows: a double-click must not buy from the row that is then there.
+    // Buying the blade must not move the rows: more clicks at the same place buy nothing else.
     menu_open(&m, MENU_MACHINE, &g); g.credits = 3500;
     vec2s at = spot_of(m, &g, 7, W, H); at.y -= 5 * menu_layout_for(&m, &g, W, H).scale;
     menu_click(&m, &g, at, false, W, H); CHECK(g.has_blade);
@@ -366,9 +368,9 @@ static void test_settings(void) {
     game_state g; game_new(&g); menu_state m = {0};
     menu_open(&m, MENU_PAUSE, &g);
     menu_key(&m, &g, SDL_SCANCODE_S); menu_key(&m, &g, SDL_SCANCODE_RETURN); CHECK(m.open == MENU_SETTINGS);
-    CHECK(has_line(&m, &g, "SOUND VOLUME   [####################] 100%"));
-    CHECK(has_line(&m, &g, "CROUCH         HOLD"));
-    CHECK(has_line(&m, &g, "FIELD OF VIEW  [####----------------] 50"));
+    CHECK(has_line(&m, &g, "SOUND VOLUME    100%"));
+    CHECK(has_line(&m, &g, "CROUCH          HOLD"));
+    CHECK(has_line(&m, &g, "FIELD OF VIEW     50"));
     for (m.selected = 0; m.selected < 4; ++m.selected) check_lines(&m, &g);
     m.selected = 0;
 
@@ -377,32 +379,112 @@ static void test_settings(void) {
     menu_key(&m, &g, SDL_SCANCODE_RIGHT); CHECK_INT(settings.volume, 95);
     CHECK(menu_key(&m, &g, SDL_SCANCODE_RETURN) == ACT_NONE); CHECK_INT(settings.volume, 95);
     menu_key(&m, &g, SDL_SCANCODE_S);
-    menu_key(&m, &g, SDL_SCANCODE_RETURN); CHECK(settings.toggle_crouch); CHECK(has_line(&m, &g, "CROUCH         TOGGLE"));
+    menu_key(&m, &g, SDL_SCANCODE_RETURN); CHECK(settings.toggle_crouch); CHECK(has_line(&m, &g, "CROUCH        TOGGLE"));
     menu_key(&m, &g, SDL_SCANCODE_A); CHECK(!settings.toggle_crouch);
     menu_key(&m, &g, SDL_SCANCODE_S);
     for (int i = 0; i < 20; ++i) menu_key(&m, &g, SDL_SCANCODE_D);
-    CHECK_INT(settings.fov, 90); CHECK(has_line(&m, &g, "FIELD OF VIEW  [####################] 90"));
+    CHECK_INT(settings.fov, 90); CHECK(has_line(&m, &g, "FIELD OF VIEW     90"));
     for (int i = 0; i < 20; ++i) menu_key(&m, &g, SDL_SCANCODE_A);
     CHECK_INT(settings.fov, 40);
 
-    // The bar's cells start at column 16. Its label only selects; a drag goes on off the row, until the button is up.
-    CHECK(menu_click(&m, &g, cell_of(&m, &g, 0, 3), false, W, H) == ACT_NONE); CHECK_INT(m.selected, 0); CHECK_INT(settings.volume, 95);
-    menu_click(&m, &g, cell_of(&m, &g, 0, 15), false, W, H); CHECK_INT(settings.volume, 0);
-    vec2s at = cell_of(&m, &g, 2, 26); at.x -= 4 * menu_layout_for(&m, &g, W, H).scale;
+    // The label over the slot only selects; a drag goes on off the row, until the button is up.
+    menu_layout l = menu_layout_for(&m, &g, W, H);
+    vec2s label = { cell_of(&m, &g, 0, 3).x, l.line[l.first].y + 6.0f * l.scale };
+    CHECK(menu_click(&m, &g, label, false, W, H) == ACT_NONE); CHECK_INT(m.selected, 0); CHECK_INT(settings.volume, 95);
+    menu_click(&m, &g, cell_of(&m, &g, 0, -1), false, W, H); CHECK_INT(settings.volume, 0);
+    vec2s at = cell_of(&m, &g, 2, 10); at.x -= 4 * l.scale;
     menu_point(&m, &g, at, true, W, H); CHECK_INT(settings.volume, 50); CHECK_INT(m.selected, 0);
     menu_point(&m, &g, (vec2s){ W - 1.0f, 0 }, true, W, H); CHECK_INT(settings.volume, 100);
     menu_point(&m, &g, (vec2s){ -50, 0 }, true, W, H); CHECK_INT(settings.volume, 0);
     menu_point(&m, &g, at, false, W, H); CHECK_INT(settings.volume, 0); CHECK_INT(m.selected, 2);
     menu_click(&m, &g, at, false, W, H); CHECK_INT(settings.fov, 65);
-    menu_click(&m, &g, cell_of(&m, &g, 2, 36), true, W, H); CHECK_INT(settings.fov, 90); // quick clicks still move a slider
+    menu_click(&m, &g, cell_of(&m, &g, 2, 20), true, W, H); CHECK_INT(settings.fov, 90); // quick clicks still move a slider
     menu_key(&m, &g, SDL_SCANCODE_W); // a key ends the drag, or it would move another slider
-    menu_point(&m, &g, cell_of(&m, &g, 0, 20), true, W, H); CHECK_INT(settings.volume, 0); CHECK_INT(settings.fov, 90);
+    menu_point(&m, &g, cell_of(&m, &g, 0, 4), true, W, H); CHECK_INT(settings.volume, 0); CHECK_INT(settings.fov, 90);
 
     CHECK(menu_key(&m, &g, SDL_SCANCODE_ESCAPE) == ACT_SAVE_SETTINGS); CHECK(m.open == MENU_PAUSE); CHECK_INT(m.selected, 1);
     settings = (game_settings){ .volume = 100, .fov = 50 };
 }
 
+static void pass(menu_state *m, float seconds) {
+    for (int i = 0; i < (int)(seconds * 60 + 0.5f); ++i) menu_step(m, 1 / 60.0f);
+}
+
+// How the machine takes what the player does. It only shows: what is bought or sold is settled at once.
+static void test_moods(void) {
+    game_state g; game_new(&g); menu_state m = {0};
+    menu_open(&m, MENU_MACHINE, &g); CHECK_NEAR(menu_eyes(&m), 0, 1e-6);
+    pass(&m, 0.1f); CHECK(menu_eyes(&m) > 0.3f && menu_eyes(&m) < 0.7f);
+    pass(&m, 0.2f); CHECK_NEAR(menu_eyes(&m), 1, 1e-6);
+
+    menu_key(&m, &g, SDL_SCANCODE_RETURN); CHECK(m.mood == MOOD_NONE); // an empty pack is no failed purchase
+    menu_key(&m, &g, SDL_SCANCODE_S); pass(&m, 0.2f); CHECK_NEAR(m.gaze, 1, 0.05f);
+    menu_key(&m, &g, SDL_SCANCODE_RETURN); CHECK(m.mood == MOOD_REFUSED);
+    pass(&m, 0.3f); CHECK(menu_eyes(&m) < 0.5f && menu_eyes(&m) > 0);
+    pass(&m, 0.5f); CHECK(m.mood == MOOD_NONE); CHECK_NEAR(menu_eyes(&m), 1, 1e-6);
+    g.has_lantern = true; m.selected = 2; menu_key(&m, &g, SDL_SCANCODE_RETURN); CHECK(m.mood == MOOD_NONE); // owned
+    g.tool_tier = 2; m.selected = 1; menu_key(&m, &g, SDL_SCANCODE_RETURN); CHECK(m.mood == MOOD_NONE); // maxed
+    g.credits = 40; m.selected = 4; menu_key(&m, &g, SDL_SCANCODE_RETURN); CHECK_INT(g.lamps, 2); CHECK(m.mood == MOOD_NONE);
+
+    g.carried = 8; m.selected = 0; CHECK_INT(menu_pack_shown(&m, &g), 8);
+    menu_key(&m, &g, SDL_SCANCODE_RETURN); CHECK(m.mood == MOOD_SOLD); CHECK_INT(g.credits, 40);
+    CHECK_INT(g.carried, 0); CHECK_INT(menu_pack_shown(&m, &g), 8);
+    pass(&m, 0.2f); CHECK_INT(menu_pack_shown(&m, &g), 4); CHECK(menu_eyes(&m) > 1.1f);
+    pass(&m, 0.25f); CHECK_INT(menu_pack_shown(&m, &g), 0);
+    pass(&m, 0.3f); CHECK(m.mood == MOOD_NONE);
+
+    float least = 1; // a blink, within 10 seconds
+    for (int i = 0; i < 600; ++i) { menu_step(&m, 1 / 60.0f); least = fminf(least, menu_eyes(&m)); }
+    CHECK(least < 0.3f);
+
+    menu_shut(&m); CHECK(m.open == MENU_NONE); CHECK(m.shutting > 0); CHECK(menu_eyes(&m) > 0.9f);
+    pass(&m, 0.1f); CHECK(menu_eyes(&m) < 0.5f); pass(&m, 0.1f); CHECK(m.shutting <= 0);
+    menu_open(&m, MENU_MACHINE, &g); pass(&m, 0.3f); g.credits = 0; m.selected = 4; menu_key(&m, &g, SDL_SCANCODE_RETURN); pass(&m, 0.2f);
+    menu_shut(&m); CHECK(menu_eyes(&m) < 0.5f); // they don't jump open first
+    menu_open(&m, MENU_PAUSE, &g); menu_shut(&m); CHECK(m.open == MENU_NONE); CHECK(m.shutting <= 0); // only the machine has eyes
+    menu_open(&m, MENU_MACHINE, &g); menu_shut(&m); menu_open(&m, MENU_PAUSE, &g); CHECK(m.shutting <= 0);
+}
+
+// Clicks where nothing is to press.
+static void test_misses(void) {
+    game_state g; game_new(&g); menu_state m = {0};
+    menu_open(&m, MENU_PAUSE, &g); click(&m, &g, 3, false); CHECK(m.confirming);
+    vec2s at = spot_of(m, &g, 3, W, H); at.x = W - 200.0f;
+    CHECK(menu_click(&m, &g, at, false, W, H) == ACT_NONE); CHECK_INT(m.selected, 3);
+    menu_point(&m, &g, at, false, W, H); CHECK(!m.confirming);
+    CHECK(menu_click(&m, &g, at, false, W, H) == ACT_NONE); CHECK(!m.confirming);
+
+    menu_open(&m, MENU_MACHINE, &g); g.credits = 5000; g.carried = 5;
+    menu_layout l = menu_layout_for(&m, &g, W, H);
+    CHECK(l.pack.h > 0); CHECK_INT(l.pack.y, l.line[l.first].y + l.line[l.first].h); CHECK_INT(l.line[l.first + 1].y, l.pack.y + l.pack.h);
+    at = (vec2s){ l.pack.x + l.pack.w / 2.0f, l.pack.y + l.pack.h / 2.0f };
+    CHECK(menu_click(&m, &g, at, false, W, H) == ACT_NONE); CHECK_INT(g.credits, 5000); CHECK_INT(g.carried, 5);
+}
+
+// All of a screen is in the window, at the text size that it had before it got a frame.
+static void test_fits(void) {
+    static const struct { int w, h, scale; } windows[] = {
+        { 800, 600, 2 }, { 1280, 720, 3 }, { 1366, 768, 3 }, { 1920, 1080, 4 }, { 2560, 1440, 6 }, { 2880, 1800, 7 } };
+    game_state g; game_new(&g); menu_state m = {0};
+    for (int i = 0; i < 6; ++i)
+        for (menu_kind k = MENU_MACHINE; k <= MENU_SETTINGS; ++k) {
+            menu_open(&m, k, &g);
+            menu_layout l = menu_layout_for(&m, &g, windows[i].w, windows[i].h);
+            CHECK_INT(l.scale, windows[i].scale);
+            CHECK(l.frame.x >= 0 && l.frame.y >= 0 && l.frame.x + l.frame.w <= windows[i].w && l.frame.y + l.frame.h <= windows[i].h);
+            if (k != MENU_MACHINE) CHECK(l.frame.w <= 200 * l.scale);
+            char L[MAX_LINES][MENU_COLS]; int hl;
+            menu_lines(&m, &g, L, MAX_LINES, &hl);
+            for (int n = 0; n < l.lines; ++n)
+                CHECK(L[n][0] == '-' || l.text_x + (int)strlen(L[n]) * 8 * l.scale <= l.frame.x + l.frame.w);
+            CHECK(l.line[l.lines - 1].y + l.line[l.lines - 1].h <= l.frame.y + l.frame.h);
+        }
+}
+
 int main(void) {
+    test_moods();
+    test_misses();
+    test_fits();
     test_machine_and_pause();
     test_purchases();
     test_navigation();

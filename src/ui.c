@@ -6,6 +6,9 @@
 // The atlas's font, in pixels: ASCII 32-95 in square cells.
 #define FONT_TOP 64
 #define FONT_CELLS_PER_ROW 16
+// The strip of icons: ICON_ORIGIN in gen_atlas.py.
+#define ICONS_LEFT 128
+#define ICONS_TOP 248
 
 typedef struct {
     float x, y, u, v;
@@ -80,6 +83,38 @@ extern void ui_text(float x, float y, float scale, const char *s, vec4s rgba) {
         vec2s uv_end = { uv.x + (float)FONT_CELL / ATLAS_W, uv.y + (float)FONT_CELL / ATLAS_H };
         quad(x, y, size, size, uv, uv_end, rgba);
     }
+}
+
+extern void ui_glyph_rows(float x, float y, float scale, char c, int from, int rows, vec4s rgba) {
+    if (rows <= 0) return;
+    const int cell = c - ' ';
+    const float u = (float)(cell % FONT_CELLS_PER_ROW * FONT_CELL) / ATLAS_W;
+    const float v = (float)(FONT_TOP + cell / FONT_CELLS_PER_ROW * FONT_CELL + from) / ATLAS_H;
+    quad(x, y + from * scale, FONT_CELL * scale, rows * scale, (vec2s){ u, v },
+         (vec2s){ u + (float)FONT_CELL / ATLAS_W, v + (float)rows / ATLAS_H }, rgba);
+}
+
+extern void ui_icon(float x, float y, float scale, ui_icon_name icon) {
+    const float u = (float)(ICONS_LEFT + icon * FONT_CELL) / ATLAS_W, v = (float)ICONS_TOP / ATLAS_H;
+    ui_sprite(x, y, FONT_CELL * scale, FONT_CELL * scale,
+              (vec4s){ u, v, u + (float)FONT_CELL / ATLAS_W, v + (float)FONT_CELL / ATLAS_H }, (vec4s){ 1, 1, 1, 1 });
+}
+
+static vec4s shaded(vec4s c, float k) {
+    return (vec4s){ fminf(c.x * k, 1), fminf(c.y * k, 1), fminf(c.z * k, 1), c.w };
+}
+
+extern void ui_plate(int x, int y, int w, int h, int scale, vec4s paint) {
+    ui_rect(x, y, w, h, paint);
+    ui_rect(x, y, w, scale, shaded(paint, 1.12f));
+    ui_rect(x, y + h - scale, w, scale, shaded(paint, 0.6f));
+    ui_rect(x, y + scale, scale, h - 2 * scale, shaded(paint, 1.06f));
+    ui_rect(x + w - scale, y + scale, scale, h - 2 * scale, shaded(paint, 0.72f));
+}
+
+extern void ui_screw(int x, int y, int scale, vec4s paint) {
+    ui_rect(x, y, 3 * scale, 3 * scale, shaded(paint, 0.55f));
+    ui_rect(x, y + scale, 3 * scale, scale, shaded(paint, 0.3f));
 }
 
 extern float ui_text_width(const char *s, float scale) {

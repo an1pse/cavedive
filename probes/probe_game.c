@@ -231,6 +231,13 @@ int main(void) {
     game_new(&g); g.credits = 39; CHECK(!econ_buy_lamp(&g)); CHECK_INT(g.lamps, 1); CHECK_INT(g.credits, 39);
     g.credits = 49; CHECK(!econ_buy_stake(&g)); CHECK_INT(g.stake, 0); CHECK_INT(g.credits, 49);
 
+    // The word DARK: a hit takes one letter's worth, from the K on.
+    game_new(&g); survival_hit(&g);
+    for (int i = 0; i < 4; ++i) CHECK_NEAR(dark_letter_lit(g.dark, i), i < 3, 1e-5);
+    g.dark = 0.625f; survival_hit(&g);
+    CHECK_NEAR(dark_letter_lit(g.dark, 0), 1, 1e-5); CHECK_NEAR(dark_letter_lit(g.dark, 1), 0.5f, 1e-5);
+    CHECK_NEAR(dark_letter_lit(g.dark, 2), 0, 1e-5); CHECK_NEAR(dark_letter_lit(0, 0), 0, 0); CHECK_NEAR(dark_letter_lit(1, 3), 1, 0);
+
     test_start_and_holding();
     test_ladders();
     test_beacons();

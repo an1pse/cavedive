@@ -42,7 +42,7 @@ WD = (120, 82, 46)
 SCR = (8, 22, 12)
 BEACON_RGB = [(230, 80, 200), (80, 220, 230), (240, 220, 70), (150, 110, 255), (240, 240, 240), (255, 120, 90)]  # BEACON_RGB in vixx.h
 
-REGION = 128, 0, 256, 256  # the model region: x0, y0, x1, y1
+REGION = 128, 0, 256, 248  # the model region: x0, y0, x1, y1. Under it is the strip of icons that gen_atlas.py draws.
 HELD_REGIONS = [(0, 96, 128, 192), (0, 196, 128, 256), (64, 32, 96, 64)]  # where held art may go, besides what the world leaves
 GEM_ORIGIN = 0, 192
 GEM_STRIDE = 16

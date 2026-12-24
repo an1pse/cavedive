@@ -128,6 +128,7 @@ extern int app_run(void) {
             specter_step(walked, dt);
             survival_update(dt);
         }
+        menu_step(&menu, dt);
         carry_lamp(); // after a loss may have moved the player
         light_texture_sync();
 
@@ -137,8 +138,9 @@ extern int app_run(void) {
         window_pixel_size(&px_w, &px_h);
         if (menu.open == MENU_NONE) {
             in_hand_draw(walked, dt, px_w, px_h);
-            hud_draw(&game, edit_crosshair(), px_w, px_h);
-        } else {
+            if (!capture_hides_ui()) hud_draw(&game, edit_crosshair(), px_w, px_h);
+            if (menu.shutting > 0) screen_shut_draw(&menu, &game, px_w, px_h);
+        } else if (!capture_hides_ui()) {
             screen_draw(&menu, &game, px_w, px_h);
         }
         if (capture_frame()) break;

@@ -30,7 +30,7 @@ static void menu_act(menu_action action) {
         if (menu.open == MENU_MACHINE) save_game();
         break;
     }
-    menu.open = MENU_NONE;
+    menu_shut(&menu);
     drop_mouse_motion(); // what arrived this frame, before the key that closed the menu
 }
 
