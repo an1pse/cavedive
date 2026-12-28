@@ -1,0 +1,17 @@
+namespace cave
+
+test "every sound and variant names a file in the tree" {
+    provide { std.sys.Host } {
+        let files: u64 = 0
+        for i in 0..ALL_SOUNDS.len() {
+            let s = ALL_SOUNDS[i]
+            assert s.index() == i
+            for v in 0..s.variants() {
+                let name = sound_file_name(s, v)
+                assert std.sys.Fs.exists("assets/sounds/$name.wav")?
+                files += 1
+            }
+        }
+        assert files == std.sys.Fs.list("assets/sounds")?.len()
+    }
+}

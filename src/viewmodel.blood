@@ -1,0 +1,73 @@
+namespace cave
+
+// How the model of what is in hand moves.
+
+pub const BOB_RATE: f32 = 2.2 // radians of the held item's bob per metre walked
+pub const STRIDE: f32 = PI / BOB_RATE // metres between footsteps: the held item's bob is at its lowest once a stride
+
+// The order of the held models: one drill for each tool tier, then the lamp, the ladder and the beacon.
+priv const SPRITE_LAMP: i32 = 3
+priv const SPRITE_LADDER: i32 = 4
+priv const SPRITE_BEACON: i32 = 5
+
+// Distances are in the pose's units (HELD_OFFSET_NDC of the screen's half height), times in seconds. Nothing lifts the model
+// above its rest, so that the drop of a switch is the only way it leaves the screen: every dy is zero or more, and dy grows
+// downward.
+priv const SWITCH_TIME: f32 = 0.2 // half of it down, half up
+priv const SWITCH_HALF: f32 = SWITCH_TIME / 2.0
+priv const SWITCH_DROP: f32 = 40.0 // out of sight, whatever else moves the model
+priv const BOB_HEIGHT: f32 = 1.5
+priv const SWAY_SIZE: f32 = 1.0
+priv const SWAY_SPEED: f32 = 1.7 // radians per second
+
+/// Where the held model is drawn, in units of HELD_OFFSET_NDC from its rest. dy is never negative: down is positive.
+/// `sprite` is the model: 0 to 2 the drills by tier, 3 the lamp, 4 the ladder, 5 the beacon.
+@derive(Copy, Eq, Show)
+pub struct HeldPose {
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+    pub sprite: i32 = 0
+}
+
+/// At rest, with nothing under way, only `shown` is set: to held_sprite.
+@derive(Copy)
+pub struct HeldAnim {
+    pub shown: i32 = 0 // the model on the screen, the old one until it has dropped out of sight
+    pub switch_t: f32 = 0.0 // seconds left of a switch
+    pub walked: f32 = 0.0 // metres into the current bob
+}
+
+/// What is in hand, as in HeldPose.
+pub fn held_sprite(g: Game) -> i32 {
+    match g.held {
+        .Lamp => SPRITE_LAMP
+        .Ladder => SPRITE_LADDER
+        .Beacon => SPRITE_BEACON
+        .Tool => g.tool_tier
+    }
+}
+
+// Returns how far the model is down. What is held when the old model is out of sight is what comes up.
+priv fn held_switch_step(mut a: HeldAnim, held: i32, dt: f32) -> f32 {
+    // From rest this starts the drop. A model still on its way up turns around at the height it has.
+    if held != a.shown && a.switch_t <= SWITCH_HALF { a.switch_t = SWITCH_TIME - a.switch_t }
+    a.switch_t = std.f32.max(a.switch_t - dt, 0.0)
+    if a.switch_t <= SWITCH_HALF { a.shown = held }
+    let from_rest = if a.switch_t > SWITCH_HALF { SWITCH_TIME - a.switch_t } else { a.switch_t }
+    from_rest / SWITCH_HALF * SWITCH_DROP
+}
+
+/// The walking part of a pose's dy, as of the last step.
+pub fn HeldAnim.bob(a: HeldAnim) -> f32 { BOB_HEIGHT * sin(a.walked * BOB_RATE) }
+
+pub fn HeldAnim.step(mut a: HeldAnim, g: Game, walked: f32, dt: f32) -> HeldPose {
+    let p = HeldPose { dy: held_switch_step(mut a, held_sprite(g), dt) }
+    p.sprite = a.shown
+
+    // Half a wave at a time: it keeps the sine positive, and the sum small enough to stay exact.
+    a.walked = (a.walked + walked) % STRIDE
+    p.dy += a.bob()
+
+    if a.shown >= TOOL_TIERS { p.dx += SWAY_SIZE * sin(g.game_time * SWAY_SPEED) } // a drill is held still
+    p
+}

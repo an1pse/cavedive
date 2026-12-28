@@ -1,0 +1,253 @@
+namespace cave
+
+priv const VIEW_FRAME: f32 = 1.0 / 60.0
+priv const VIEW_DROP: f32 = 40.0 // dy at which nothing of a model is left on the screen
+priv const VIEW_SPEED: f32 = 400.0 // pose units per second, down and up
+
+priv fn view_near(a: f32, e: f64, eps: f64) -> bool { std.f64.abs(a.to_f64() - e) <= eps }
+
+priv fn view_at_rest(g: Game) -> HeldAnim { HeldAnim { shown: held_sprite(g) } }
+
+priv fn view_holding(item: Held, tool_tier: i32) -> Game {
+    let g = Game.fresh()
+    g.held = item
+    g.tool_tier = tool_tier
+    g
+}
+
+test "the sprite for what is in hand" {
+    let g = Game.fresh()
+    assert held_sprite(g) == 3
+    g.tool_tier = 1 // the lamp looks the same beside any tool
+    assert held_sprite(g) == 3
+    g.held = .Tool
+    for tier in 0..TOOL_TIERS {
+        g.tool_tier = tier
+        assert held_sprite(g) == tier
+    }
+    g.ladders = 1
+    let _ = g.select(.Ladder)
+    assert held_sprite(g) == 4
+    g.beacons = 1
+    let _ = g.select(.Beacon)
+    assert held_sprite(g) == 5
+}
+
+test "a drill at rest stays at rest" {
+    for tier in 0..TOOL_TIERS {
+        let g = view_holding(.Tool, tier)
+        let a = view_at_rest(g)
+        for _ in 0..30 {
+            g.game_time += VIEW_FRAME
+            let p = a.step(g, 0.0, VIEW_FRAME)
+            assert p.sprite == tier
+            assert p.dx == 0.0
+            assert p.dy == 0.0
+        }
+    }
+}
+
+test "a switch drops the old model and raises the new one" {
+    let g = Game.fresh()
+    let a = view_at_rest(g)
+    g.held = .Tool
+    g.tool_tier = 2
+    let p = a.step(g, 0.0, 0.05) // the old sprite drops
+    assert p.sprite == 3
+    assert view_near(p.dy, VIEW_DROP.to_f64() / 2.0, 0.001)
+    p = a.step(g, 0.0, 0.07) // swapped after 0.1 s
+    assert p.sprite == 2
+    assert view_near(p.dy, (VIEW_DROP * 0.8).to_f64(), 0.001)
+    for _ in 0..10 { p = a.step(g, 0.0, 0.02) }
+    assert p.sprite == 2
+    assert view_near(p.dy, 0.0, 0.0001)
+
+    // a better tool from the machine comes up the same way
+    g = view_holding(.Tool, 0)
+    a = view_at_rest(g)
+    g.tool_tier = 1
+    p = a.step(g, 0.0, 0.05)
+    assert p.sprite == 0
+    p = a.step(g, 0.0, 0.1)
+    assert p.sprite == 1
+
+    // a frame as long as the whole switch ends it
+    g.tool_tier = 2
+    p = a.step(g, 0.0, 0.5)
+    assert p.sprite == 2
+    assert p.dy == 0.0
+}
+
+test "switching again during a switch" {
+    // back during the drop: the same sprite goes down and comes up again
+    let g = view_holding(.Tool, 0)
+    let a = view_at_rest(g)
+    g.held = .Lamp
+    let _ = a.step(g, 0.0, 0.06)
+    g.held = .Tool
+    let p = a.step(g, 0.0, 0.02)
+    assert p.sprite == 0
+    assert view_near(p.dy, 32.0, 0.001)
+    p = a.step(g, 0.0, 0.04)
+    assert p.sprite == 0
+    assert view_near(p.dy, 32.0, 0.001) // on its way up
+
+    // another one during the drop: it is the one that rises
+    g = view_holding(.Tool, 0)
+    a = view_at_rest(g)
+    g.held = .Lamp
+    let _ = a.step(g, 0.0, 0.06)
+    g.held = .Tool
+    g.tool_tier = 2
+    p = a.step(g, 0.0, 0.06)
+    assert p.sprite == 2
+
+    // during the rise: down again from the height it had, then the other one comes up
+    g = view_holding(.Tool, 0)
+    a = view_at_rest(g)
+    g.held = .Lamp
+    let _ = a.step(g, 0.0, 0.1)
+    p = a.step(g, 0.0, 0.07)
+    assert p.sprite == 3
+    assert view_near(p.dy, 12.0, 0.001)
+    g.held = .Tool
+    p = a.step(g, 0.0, 0.0)
+    assert p.sprite == 3
+    assert view_near(p.dy, 12.0, 0.001)
+    p = a.step(g, 0.0, 0.01)
+    assert p.sprite == 3
+    assert view_near(p.dy, 16.0, 0.001)
+    p = a.step(g, 0.0, 0.06)
+    assert p.sprite == 0 // 0.07 s from 12 down to 40, so it is at the bottom now
+    assert view_near(p.dy, VIEW_DROP.to_f64(), 0.001)
+    p = a.step(g, 0.0, 0.1)
+    assert view_near(p.dy, 0.0, 0.001)
+}
+
+// Switching as fast as the keys allow: the height never jumps, sprites change only out of sight, and it ends at rest.
+test "flicking between models" {
+    let random: u64 = 3 // macOS's rand after srand(3)
+    for every in 1..=14 {
+        let g = view_holding(.Tool, 1)
+        let a = view_at_rest(g)
+        let p = a.step(g, 0.0, 0.0)
+        let last = p
+        let dt: f32 = 1.0 / 240.0
+        let jumps: u64 = 0
+        let visible_swaps: u64 = 0
+        for i in 0..2000 {
+            let flick = if every == 14 {
+                random = random * 16807 % 2147483647
+                random % 9 == 0
+            } else {
+                i % (every * 4) == 0
+            }
+            if flick { g.held = if g.held == .Tool { .Lamp } else { .Tool } }
+            p = a.step(g, 0.0, dt)
+            if std.f32.abs(p.dy - last.dy) > VIEW_SPEED * dt + 0.001 { jumps += 1 }
+            if p.sprite != last.sprite && p.dy < 32.0 { visible_swaps += 1 }
+            last = p
+        }
+        assert jumps == 0
+        assert visible_swaps == 0
+        for _ in 0..50 { p = a.step(g, 0.0, dt) }
+        assert p.sprite == held_sprite(g)
+        assert p.dy == 0.0
+    }
+}
+
+test "walking bobs the model, and stays exact however far" {
+    let g = view_holding(.Tool, 0)
+    let a = view_at_rest(g)
+    let p = a.step(g, 0.3, VIEW_FRAME)
+    assert view_near(p.dy, 1.5 * std.f64.sin(0.3 * 2.2), 0.0001)
+    assert p.dx == 0.0
+    p = a.step(g, 0.0, VIEW_FRAME) // standing still holds the height
+    assert view_near(p.dy, 1.5 * std.f64.sin(0.3 * 2.2), 0.0001)
+    p = a.step(g, 1.7, VIEW_FRAME) // into the second half wave, which also goes down
+    assert view_near(p.dy, 1.5 * std.f64.abs(std.f64.sin(2.0 * 2.2)), 0.0001)
+
+    // 2,250 km on foot later, a step still moves it as much as the first one did
+    for _ in 0..30_000_000 { let _ = a.step(g, 0.075, 0.0) }
+    assert a.walked >= 0.0 && a.walked < 2.0
+    a.walked = a.walked % 0.1
+    let before = a.step(g, 0.0, 0.0).dy
+    assert a.step(g, 0.001, 0.0).dy > before + 0.0025
+}
+
+test "a drill is held still, whatever the time" {
+    for tier in 0..TOOL_TIERS {
+        let g = view_holding(.Tool, tier)
+        let a = view_at_rest(g)
+        for _ in 0..60 {
+            g.game_time += VIEW_FRAME
+            let p = a.step(g, 0.0, VIEW_FRAME)
+            assert p.sprite == tier
+            assert p.dx == 0.0
+            assert p.dy == 0.0
+        }
+    }
+}
+
+test "the lamp, the ladder and the beacon sway" {
+    let items: [Held; 3] = [Held.Lamp, Held.Ladder, Held.Beacon]
+    for item in items {
+        let g = view_holding(item, 0)
+        let a = view_at_rest(g)
+        for _ in 0..300 {
+            g.game_time += VIEW_FRAME
+            let p = a.step(g, 0.0, VIEW_FRAME)
+            assert view_near(p.dx, std.f64.sin(g.game_time.to_f64() * 1.7), 0.0001)
+            assert p.dy == 0.0
+        }
+    }
+}
+
+test "the same steps give the same poses" {
+    let g = view_holding(.Tool, 2)
+    let a1 = view_at_rest(g)
+    let a2 = a1
+    for i in 0..90 {
+        if i % 25 == 0 { g.toggle_held() }
+        g.game_time += VIEW_FRAME
+        let q1 = a1.step(g, 0.05, VIEW_FRAME)
+        let q2 = a2.step(g, 0.05, VIEW_FRAME)
+        assert q1.dx == q2.dx
+        assert q1.dy == q2.dy
+        assert q1.sprite == q2.sprite
+    }
+}
+
+test "nothing lifts the model above its rest" {
+    let steps: [f32; 7] = [0.0, 1.0 / 1000.0, 1.0 / 240.0, 1.0 / 144.0, VIEW_FRAME, 1.0 / 30.0, 0.1]
+    let above: u64 = 0
+    let odd: u64 = 0
+    let frames: u64 = 0
+    for s in 0..7 {
+        for sprite in 0..=TOOL_TIERS + 1 {
+            for walking in 0..2 {
+                for switching in 0..2 {
+                    // The tiers, then the lamp and the ladder, which switching also brings up.
+                    let item: Held = if sprite < TOOL_TIERS { .Tool } else if sprite == TOOL_TIERS { .Lamp } else { .Ladder }
+                    let g = view_holding(item, sprite % TOOL_TIERS)
+                    g.ladders = 1
+                    let a = view_at_rest(g)
+                    for i in 0..2000 {
+                        g.game_time += steps[s]
+                        if switching == 1 && i % 17 == 0 { g.toggle_held() }
+                        let p = a.step(g, if walking == 1 { 4.5 * steps[s] } else { 0.0 }, steps[s])
+                        if !(p.dy >= 0.0) { above += 1 }
+                        if !std.f32.is_finite(p.dx) || !std.f32.is_finite(p.dy) || p.sprite < 0 || p.sprite > TOOL_TIERS + 1
+                            || std.f32.abs(p.dx) > 4.0 || p.dy > VIEW_DROP + 1.5 + 3.0 {
+                            odd += 1
+                        }
+                        frames += 1
+                    }
+                }
+            }
+        }
+    }
+    assert above == 0
+    assert odd == 0
+    assert frames == 7 * 5 * 2 * 2 * 2000
+}
