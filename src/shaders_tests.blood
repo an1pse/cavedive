@@ -1,0 +1,20 @@
+namespace cave
+
+test "every shader source is the C build's, byte for byte" {
+    assert shader_text_hash(voxel_vertex_source()) == 0x972b1cde6002129a
+    assert shader_text_hash(voxel_fragment_source()) == 0x38beb665b86b1661
+    assert shader_text_hash(held_vertex_source()) == 0xf2632308af3286b
+    assert shader_text_hash(held_fragment_source()) == 0x9d0c2741d2cb2c71
+    assert shader_text_hash(specter_vertex_source()) == 0x4dbca0453057e419
+    assert shader_text_hash(specter_fragment_source()) == 0x358afe5aa2a9718d
+    assert shader_text_hash(ui_vertex_source()) == 0x62b508b4fc7f10b7
+    assert shader_text_hash(ui_fragment_source()) == 0xc723493389807125
+    assert shader_text_hash(post_vertex_source()) == 0x92765e52164c07ba
+    assert shader_text_hash(post_fragment_source()) == 0x280bbb1601f407e7
+}
+
+priv fn shader_text_hash(s: str) -> u64 {
+    let h: u64 = 0xCBF29CE484222325
+    for i in 0..s.len() { h = (h ^ s.byte(i).to_u64()).wrapping_mul(0x100000001B3) }
+    h
+}
