@@ -1,0 +1,577 @@
+namespace cave
+
+// The GLSL of every program, byte for byte what the driver is given: each const holds a source's lines, and a newline
+// follows each one.
+
+// The cave's light, for every shader that draws something standing in it. light_tint_at (light.blood) does the same maths as
+// brightness(), warm_light() and cave_light(). The numbers are light.blood's constants as text, spelled as C spelled them.
+priv const LIGHT_GLSL: [str; 14] = [
+    "const float WARM_STRENGTH = 3.5f;",
+    "const vec3 GREEN_LIGHT = vec3(0.65f, 2.1f, 0.95f);",
+    "const vec3 AMBIENT = vec3(0.018f, 0.02f, 0.03f);",
+    "const float FALLOFF = 0.87f;",
+    // Brightness of a light level: 0 at level 0, 1 at level 15.
+    "float brightness(float level) {",
+    "   float darkest = pow(FALLOFF, 15.0f);",
+    "   return max((pow(FALLOFF, 15.0f - level) - darkest) / (1.0f - darkest), 0.0f);",
+    "}",
+    // From deep orange when dim to pale warm white when bright.
+    "vec3 warm_light(float b) {",
+    "   return vec3(1.0f, 0.55f + 0.33f * b * b, 0.25f + 0.45f * b * b) * b * WARM_STRENGTH;",
+    "}",
+    // What falls on a surface, from the levels of the light texture's two channels.
+    "vec3 cave_light(vec2 level, float flame) {",
+    "   return warm_light(brightness(level.r) * flame) + GREEN_LIGHT * brightness(level.g) + AMBIENT;",
+    "}",
+]
+
+priv const VOXEL_VERTEX: [str; 17] = [
+    "#version 410 core",
+    "layout (location = 0) in vec3 vertex_pos;",
+    "layout (location = 1) in vec3 voxel_normal;",
+    "layout (location = 2) in vec2 atlas_uv;",
+    "out vec3 frag_pos;",
+    "out vec3 normal;",
+    "out vec2 uv;",
+    "uniform mat4 view;",
+    "uniform mat4 projection;",
+    "uniform vec3 chunk_offset;",
+    "void main()",
+    "{",
+    "   frag_pos = vertex_pos + chunk_offset;",
+    "   gl_Position = projection * view * vec4(frag_pos, 1.0f);",
+    "   normal = voxel_normal;",
+    "   uv = atlas_uv;",
+    "}",
+]
+
+pub fn voxel_vertex_source() -> str {
+    let text = ""
+    shader_add_lines(mut text, VOXEL_VERTEX)
+    text
+}
+
+priv const VOXEL_FRAGMENT_HEAD: [str; 11] = [
+    "#version 410 core",
+    "out vec4 frag_color;",
+    "in vec3 frag_pos;",
+    "in vec3 normal;",
+    "in vec2 uv;",
+    "uniform sampler2D atlas;",
+    // levels 0-15 as 0-1: red is warm, green the machine
+    "uniform sampler3D light_tex;",
+    "uniform float flicker;",
+    // The machine's cells are solid and hold no light, so faces inside its box take the light of the cell they look out into.
+    // light_sample_point (model.c) does the same.
+    "uniform int light_box_on;",
+    "uniform vec3 light_box_min;",
+    "uniform vec3 light_box_max;",
+]
+
+priv const VOXEL_FRAGMENT_MAIN: [str; 27] = [
+    // Where light is sampled for the point p on a face looking along n.
+    "vec3 sample_point(vec3 p, vec3 n) {",
+    "   const float eps = 0.0001f;",
+    "   if (light_box_on == 0 || any(lessThan(p, light_box_min - eps)) || any(greaterThan(p, light_box_max + eps))) return p;",
+    // the distance to the first face that n leaves the box through
+    "   float t = 1.0e30f;",
+    "   int side = -1;",
+    "   for (int a = 0; a < 3; ++a) {",
+    "       if (n[a] == 0.0f) continue;",
+    "       float d = ((n[a] > 0.0f ? light_box_max[a] : light_box_min[a]) - p[a]) / n[a];",
+    "       if (d < t) { t = d; side = a; }",
+    "   }",
+    "   if (t == 1.0e30f) return p;",
+    // The bottom and the back border rock, so a face that would leave there is lit from the front instead.
+    "   if (n[side] < 0.0f && side != 0) return vec3(p.x, p.y, light_box_max.z);",
+    "   return p + n * t;",
+    "}",
+    "void main() {",
+    "   vec4 texel = texture(atlas, uv);",
+    // The gaps of a ladder. Nearest filtering never mixes their 0 with the alpha beside them.
+    "   if (texel.a == 0.0f) discard;",
+    // Emissive texels have alpha 200 in the atlas, all others 255.
+    "   if (texel.a < 0.9f) {",
+    "       frag_color = vec4(texel.rgb, 1.0f);",
+    "       return;",
+    "   }",
+    // Sampled level with the centre of the cell the face looks into: the next block for a full
+    // face, the block's own cell for a face inside it, like a lamp's or a ladder's front. Along the face, filtering blends in the
+    // blocks beside it, and solid ones hold 0, which darkens corners softly.
+    "   vec3 at = sample_point(frag_pos, normal);",
+    "   vec3 cell = mix(at, floor(at + normal * 0.01f + 0.5f), abs(normal));",
+    "   vec2 level = texture(light_tex, (cell + 0.5f) / vec3(textureSize(light_tex, 0))).rg * 15.0f;",
+    "   vec3 light = cave_light(level, flicker);",
+    "   frag_color = vec4(texel.rgb * light, 1.0f);",
+    "}",
+]
+
+pub fn voxel_fragment_source() -> str {
+    let text = ""
+    shader_add_lines(mut text, VOXEL_FRAGMENT_HEAD)
+    shader_add_lines(mut text, LIGHT_GLSL)
+    shader_add_lines(mut text, VOXEL_FRAGMENT_MAIN)
+    text
+}
+
+// The held models: lit by a fixed factor for each way a face looks, and by the tint of the light at the eye.
+priv const HELD_VERTEX: [str; 13] = [
+    "#version 410 core",
+    "layout (location = 0) in vec3 vertex_pos;",
+    "layout (location = 1) in vec3 model_normal;",
+    "layout (location = 2) in vec2 atlas_uv;",
+    "out vec3 normal;",
+    "out vec2 uv;",
+    "uniform mat4 mvp;",
+    // turns the normals of a turned part, so that its shading stays where the light is
+    "uniform mat3 model_rotation;",
+    "void main() {",
+    "   gl_Position = mvp * vec4(vertex_pos, 1.0f);",
+    "   normal = model_rotation * model_normal;",
+    "   uv = atlas_uv;",
+    "}",
+]
+
+pub fn held_vertex_source() -> str {
+    let text = ""
+    shader_add_lines(mut text, HELD_VERTEX)
+    text
+}
+
+priv const HELD_FRAGMENT: [str; 23] = [
+    "#version 410 core",
+    "out vec4 frag_color;",
+    "in vec3 normal;",
+    "in vec2 uv;",
+    "uniform sampler2D atlas;",
+    "uniform vec3 tint;",
+    // 0-1: an overheated drill's emitter, and the beam; 0 changes nothing
+    "uniform float heat;",
+    "const vec3 HOT = vec3(255.0f, 120.0f, 40.0f) / 255.0f;",
+    // the colour it cools through
+    "const vec3 EMBER = vec3(0.8f, 0.14f, 0.03f);",
+    "const float FACE_UP = 1.0f, FACE_DOWN = 0.45f, FACE_RIGHT = 0.8f, FACE_LEFT = 0.7f, FACE_END = 0.6f;",
+    "void main() {",
+    "   vec4 texel = texture(atlas, uv);",
+    "   if (texel.a == 0.0f) discard;",
+    // Emissive texels have alpha 200 in the atlas, all others 255.
+    "   if (texel.a < 0.9f) {",
+    "       frag_color = vec4(mix(texel.rgb, mix(EMBER, HOT, heat), sqrt(heat)), 1.0f);",
+    "       return;",
+    "   }",
+    // The squares of the normal's parts weigh the factors of the axes: exact on a face that looks along one, smooth on a turned one.
+    "   vec3 w = normal * normal;",
+    "   float face = w.x * (normal.x > 0.0f ? FACE_RIGHT : FACE_LEFT) + w.y * (normal.y > 0.0f ? FACE_UP : FACE_DOWN) + w.z * FACE_END;",
+    // Hot metal glows by itself, whatever the light, but keeps its texture and shading. It takes over early, or half
+    // heat would only look tanned.
+    "   float shade = (0.35f + dot(texel.rgb, vec3(0.3f, 0.6f, 0.1f))) * (0.45f + 0.55f * face);",
+    "   vec3 glow = mix(EMBER, HOT, heat) * shade;",
+    "   frag_color = vec4(mix(texel.rgb * face * tint, glow, sqrt(heat)), 1.0f);",
+    "}",
+]
+
+pub fn held_fragment_source() -> str {
+    let text = ""
+    shader_add_lines(mut text, HELD_FRAGMENT)
+    text
+}
+
+// The specters (specter_gl.c): cubes without vertex data, one for each instance. Mode 0 is the shroud, whose instances are its
+// cubes; mode 1 the orbs, three crossed boxes each; mode 2 their halos, a square facing the camera.
+priv const SPECTER_VERTEX_HEAD: [str; 15] = [
+    "#version 410 core",
+    // xyz, and the size
+    "layout (location = 0) in vec4 cube_at;",
+    // edge, h, k, along (shroud_cube in vixx.h)
+    "layout (location = 1) in vec4 cube_var;",
+    // shroud_part
+    "layout (location = 2) in float cube_part;",
+    "flat out vec3 color;",
+    // within the cube, -0.5 to 0.5
+    "out vec3 local;",
+    "uniform mat4 view;",
+    "uniform mat4 projection;",
+    "uniform sampler3D light_tex;",
+    "uniform float flicker;",
+    "uniform int mode;",
+    "uniform vec3 foot;",
+    // burn and dying 0-1
+    "uniform float yaw, anger, burn, lunge, dying, time;",
+    // in the shroud's space, and the radius
+    "uniform vec4 orbs[13];",
+    "uniform vec3 orb_centre;",
+]
+
+priv const SPECTER_VERTEX_MAIN: [str; 101] = [
+    "const int LEFT_ARM = 1, RIGHT_ARM = 2, HEM = 3, STRAND = 4;",
+    "const vec3 VIOLET = vec3(0.74f, 0.52f, 1.0f);",
+    // of the built shape, so that the hood stays under a ceiling 2 up
+    "const float SIZE = 0.9f, SINK = 0.1f;",
+    // of burn (0-1) past a cube's threshold, over which it breaks loose
+    "const float FRAY_EASE = 0.08f;",
+    // of the cave's light that the cloak gives back: near-black even by a lamp
+    "const float SOAK = 0.3f;",
+    // p of the shroud moved as its limb is (LEFT_ARM, RIGHT_ARM, HEM for the cloak, or 0), then into the world.
+    "vec3 pose(vec3 p, int limb, float along) {",
+    "   if (limb == LEFT_ARM || limb == RIGHT_ARM) {",
+    "       float side = limb == LEFT_ARM ? -1.0f : 1.0f;",
+    "       float a = (limb == RIGHT_ARM ? 1.25f : 1.0f) * anger + 0.35f * lunge + 0.06f * sin(time * 1.3f + float(limb) * 2.0f);",
+    // turned about the shoulder
+    "       vec2 d = vec2(p.y - 1.62f, p.z);",
+    "       p.y = 1.62f + d.x * cos(a) + d.y * sin(a);",
+    "       p.z = -d.x * sin(a) + d.y * cos(a);",
+    "       p.x += -side * 0.1f * anger * along + 0.03f * sin(time * 1.1f + float(limb));",
+    "   } else if (limb == HEM) {",
+    "       float w = max(0.0f, 1.1f - p.y);",
+    "       p.z -= w * w * (0.12f * sin(time * 1.2f) + 0.5f * anger);",
+    "       p.x += w * w * 0.1f * sin(time * 0.9f + 1.0f);",
+    "   }",
+    "   float up = p.y - 0.9f, lean = 0.38f * anger + 0.45f * lunge;",
+    "   p.z += up * lean * 0.7f + 0.3f * lunge;",
+    "   p.y -= max(0.0f, up) * lean * 0.18f;",
+    "   p *= SIZE;",
+    "   p.y += 0.05f * sin(time * 1.1f) + 0.03f * anger * sin(time * 6.0f) - SINK;",
+    "   return foot + vec3(sin(yaw), 0.0f, -cos(yaw)) * p.x + vec3(0.0f, p.y, 0.0f) + vec3(cos(yaw), 0.0f, sin(yaw)) * p.z;",
+    "}",
+    "void main() {",
+    // The corner of the cube: six faces of two triangles, wound to face outward.
+    "   const vec2 corners[6] = vec2[](vec2(-0.5, -0.5), vec2(0.5, -0.5), vec2(0.5, 0.5), vec2(-0.5, -0.5), vec2(0.5, 0.5), vec2(-0.5, 0.5));",
+    "   int face = gl_VertexID / 6, axis = face / 2;",
+    "   float side = face % 2 == 0 ? 1.0f : -1.0f;",
+    "   vec2 corner = corners[gl_VertexID % 6];",
+    "   local = vec3(0.0f);",
+    "   local[axis] = side * 0.5f;",
+    "   local[(axis + 1) % 3] = side > 0.0f ? corner.x : corner.y;",
+    "   local[(axis + 2) % 3] = side > 0.0f ? corner.y : corner.x;",
+    "   vec3 glow = VIOLET * (0.62f + 0.38f * anger);",
+    "   if (mode == 2) {",
+    "       vec4 orb = orbs[gl_InstanceID];",
+    "       vec4 seen = view * vec4(pose(orb.xyz, 0, 0.0f), 1.0f);",
+    "       local = vec3(corner, 0.0f);",
+    "       seen.xy += corner * orb.w * (6.0f + 3.0f * anger);",
+    // in front of its own orb
+    "       seen.z += orb.w;",
+    "       color = glow * (0.34f + 0.3f * anger);",
+    "       gl_Position = projection * seen;",
+    "       return;",
+    "   }",
+    "   vec3 world;",
+    "   if (mode == 1) {",
+    "       vec4 orb = orbs[gl_InstanceID / 3];",
+    "       vec3 size = vec3(1.2f);",
+    "       size[gl_InstanceID % 3] = 2.0f;",
+    "       world = pose(orb.xyz, 0, 0.0f) + local * size * orb.w;",
+    "       color = glow;",
+    "   } else {",
+    "       int part = int(cube_part + 0.5f);",
+    "       vec3 p = cube_at.xyz, size = vec3(cube_at.w);",
+    "       float edge = cube_var.x, h = cube_var.y, k = cube_var.z, along = cube_var.w;",
+    "       int limb = part == LEFT_ARM || part == RIGHT_ARM ? part : HEM;",
+    "       vec3 base = vec3(0.13f + 0.12f * k) * vec3(1.0f, 0.93f, 1.2f);",
+    // k is how far below its root it hangs
+    "       if (part == STRAND) {",
+    "           if (abs(p.x) > 0.4f) limb = p.x < 0.0f ? LEFT_ARM : RIGHT_ARM;",
+    "           float sway = along * along, seed = h * 20.0f;",
+    "           p.x += sway * 0.12f * sin(time * 1.4f + seed * 2.0f + along * 3.0f);",
+    "           if (limb != HEM) p.y += 0.35f * anger * k;",
+    "           p.z += sway * (0.1f * cos(time * 1.1f + seed) - 0.25f * anger);",
+    "           along = 1.0f;",
+    "           size.y *= 1.2f;",
+    "           base = vec3(0.1f, 0.09f, 0.115f);",
+    "       } else {",
+    // Burning loosens more of them as it goes on, each easing in (and out again as it cools).
+    "           float frayed = clamp((burn - fract(h * 7.31f + k * 3.17f)) / FRAY_EASE, 0.0f, 1.0f);",
+    "           bool loose = edge > 0.2f, drifts = loose && h < 0.34f;",
+    "           float drifting = drifts ? 1.0f : frayed;",
+    // shivers
+    "           if (loose && !drifts) {",
+    "               float shake = (0.012f + 0.02f * anger) * (1.0f - frayed);",
+    "               p.x += shake * sin(time * (5.0f + k * 5.0f) + h * 40.0f);",
+    "               p.y += shake * sin(time * (4.0f + h * 5.0f) + k * 40.0f);",
+    "           }",
+    // breaks off, drifts away, and is back
+    "           if (drifting > 0.0f) {",
+    "               float phase = fract(time * 0.2f * (1.0f + k) + h);",
+    "               float away = phase * phase * mix(drifts ? 0.34f : 0.0f, 0.9f, frayed);",
+    "               p.x += sign(p.x) * away * (0.3f + k) * 0.8f + drifting * 0.03f * sin(time * 3.0f + k * 20.0f);",
+    "               p.y += away * (k - 0.15f) * 1.3f;",
+    "               p.z += (k - 0.5f) * away;",
+    "               size *= 1.0f - drifting * phase * 0.8f;",
+    "           }",
+    "       }",
+    // bursts apart and shrinks to nothing
+    "       if (dying > 0.0f) {",
+    "           vec3 out_from = normalize(cube_at.xyz - vec3(0.0f, 1.3f, 0.0f) + vec3(h, k, fract(h * 13.0f)) - 0.5f);",
+    "           p += out_from * (1.0f - (1.0f - dying) * (1.0f - dying)) * (0.5f + k);",
+    "           size *= 1.0f - dying;",
+    "       }",
+    "       vec3 centre = pose(p, limb, along);",
+    "       world = pose(p + local * size, limb, along);",
+    // The cave's light where the cube is, and its own orbs' violet.
+    "       vec2 level = textureLod(light_tex, (centre + 0.5f) / vec3(textureSize(light_tex, 0)), 0.0f).rg * 15.0f;",
+    "       vec3 light = cave_light(level, flicker);",
+    "       float shade = axis == 1 ? (side > 0.0f ? 1.0f : 0.6f) : axis == 0 ? 0.82f : 0.7f;",
+    "       vec3 to_orbs = centre - pose(orb_centre, 0, 0.0f);",
+    "       float shine = (0.8f + 1.2f * anger) * (1.0f - dying) * (0.35f + 0.65f * shade) * 0.16f / (1.0f + 7.0f * dot(to_orbs, to_orbs));",
+    "       color = base * shade * light * SOAK + VIOLET * shine;",
+    "   }",
+    "   gl_Position = projection * view * vec4(world, 1.0f);",
+    "}",
+]
+
+pub fn specter_vertex_source() -> str {
+    let text = ""
+    shader_add_lines(mut text, SPECTER_VERTEX_HEAD)
+    shader_add_lines(mut text, LIGHT_GLSL)
+    shader_add_lines(mut text, SPECTER_VERTEX_MAIN)
+    text
+}
+
+priv const SPECTER_FRAGMENT: [str; 14] = [
+    "#version 410 core",
+    "out vec4 frag_color;",
+    "flat in vec3 color;",
+    "in vec3 local;",
+    "uniform int mode;",
+    "void main() {",
+    "   vec3 rgb = color;",
+    // whiter at the top
+    "   if (mode == 1) rgb = mix(color, vec3(1.0f), 0.35f + 0.4f * dot(local + 0.5f, vec3(0.1f, 0.5f, 0.1f)));",
+    "   if (mode == 2) {",
+    "       float fade = max(0.0f, 1.0f - length(local.xy) * 2.0f);",
+    "       rgb = color * fade * fade;",
+    "   }",
+    "   frag_color = vec4(rgb, 1.0f);",
+    "}",
+]
+
+pub fn specter_fragment_source() -> str {
+    let text = ""
+    shader_add_lines(mut text, SPECTER_FRAGMENT)
+    text
+}
+
+priv const UI_VERTEX: [str; 13] = [
+    "#version 410 core",
+    // origin at the top left, y down
+    "layout (location = 0) in vec2 pixel;",
+    "layout (location = 1) in vec2 atlas_uv;",
+    "layout (location = 2) in vec4 vertex_color;",
+    "out vec2 uv;",
+    "out vec4 color;",
+    "uniform vec2 screen_size;",
+    "void main() {",
+    "   vec2 p = pixel / screen_size * 2.0f - 1.0f;",
+    "   gl_Position = vec4(p.x, -p.y, 0.0f, 1.0f);",
+    "   uv = atlas_uv;",
+    "   color = vertex_color;",
+    "}",
+]
+
+pub fn ui_vertex_source() -> str {
+    let text = ""
+    shader_add_lines(mut text, UI_VERTEX)
+    text
+}
+
+priv const UI_FRAGMENT: [str; 13] = [
+    "#version 410 core",
+    "out vec4 frag_color;",
+    "in vec2 uv;",
+    "in vec4 color;",
+    "uniform sampler2D atlas;",
+    "uniform bool crt;",
+    // brightness of every third pixel row on the CRT screen
+    "const float SCANLINE = 0.6f;",
+    "void main() {",
+    "   vec4 texel = texture(atlas, uv);",
+    "   frag_color = color * texel;",
+    // Emissive texels have alpha 200/255, and no glyph or rect does. They keep their own colour, and only the tint's alpha fades them.
+    // The test relies on the atlas being sampled with nearest filtering: linear would blend edge alphas into the range.
+    "   if (texel.a > 0.5f && texel.a < 0.9f) frag_color = vec4(texel.rgb, color.a);",
+    "   if (crt && int(gl_FragCoord.y) % 3 == 0) frag_color.rgb *= SCANLINE;",
+    "}",
+]
+
+pub fn ui_fragment_source() -> str {
+    let text = ""
+    shader_add_lines(mut text, UI_FRAGMENT)
+    text
+}
+
+// One triangle that covers the screen, without vertex data.
+priv const POST_VERTEX: [str; 4] = [
+    "#version 410 core",
+    "void main() {",
+    "   gl_Position = vec4(gl_VertexID == 1 ? 3.0f : -1.0f, gl_VertexID == 2 ? 3.0f : -1.0f, 0.0f, 1.0f);",
+    "}",
+]
+
+pub fn post_vertex_source() -> str {
+    let text = ""
+    shader_add_lines(mut text, POST_VERTEX)
+    text
+}
+
+priv const POST_FRAGMENT: [str; 20] = [
+    "#version 410 core",
+    "out vec4 frag_color;",
+    "uniform sampler2D scene;",
+    // 0-1; every step below changes nothing at 0
+    "uniform float darkness;",
+    "const vec3 LUMA = vec3(0.2126f, 0.7152f, 0.0722f);",
+    "const float GREY = 0.75f;",
+    "const float DIM = 0.55f;",
+    "const vec3 COLD = vec3(0.85f, 0.95f, 1.15f);",
+    // Where the vignette starts and is black, as distance from the centre: 0 there, 1 in the corners.
+    "const vec2 VIGNETTE_WEAK = vec2(0.55f, 1.0f);",
+    "const vec2 VIGNETTE_FULL = vec2(0.18f, 0.72f);",
+    "void main() {",
+    "   vec3 rgb = texelFetch(scene, ivec2(gl_FragCoord.xy), 0).rgb;",
+    "   rgb = mix(rgb, vec3(dot(rgb, LUMA)), GREY * darkness);",
+    "   rgb *= mix(1.0f, DIM, darkness);",
+    "   rgb *= mix(vec3(1.0f), COLD, darkness);",
+    "   float distance = length(gl_FragCoord.xy / vec2(textureSize(scene, 0)) - 0.5f) * sqrt(2.0f);",
+    "   vec2 edges = mix(VIGNETTE_WEAK, VIGNETTE_FULL, darkness);",
+    "   rgb *= 1.0f - darkness * smoothstep(edges.x, edges.y, distance);",
+    "   frag_color = vec4(rgb, 1.0f);",
+    "}",
+]
+
+pub fn post_fragment_source() -> str {
+    let text = ""
+    shader_add_lines(mut text, POST_FRAGMENT)
+    text
+}
+
+priv fn shader_add_lines(mut text: str, lines: [str]) {
+    for line in lines {
+        text.push(line)
+        text.push("\n")
+    }
+}
+
+priv fn shader_log_text(log: Vec<u8>, length: i32) -> str {
+    let n = if length < 0 { 0 } else { std.num.min(length.to_u64(), log.len()) }
+    std.text.from_utf8_lossy(log.view_of()[0..n])
+}
+
+priv fn shader_stage_compile(stage: u32, source: str) -> Option<u32> needs { Gl, std.sys.Stdio } {
+    let shader = Gl.create_shader(stage)
+    provide { std.mem.Arena } {
+        let text = std.ffi.CStr.from_str(source) ?? c""
+        let strings: [u64; 1] = [text.as_ptr()]
+        Gl.shader_source(shader, 1, strings, 0)
+    }
+    Gl.compile_shader(shader)
+
+    let status: [i32; 1] = [0]
+    Gl.get_shaderiv(shader, GL_COMPILE_STATUS, mut status)
+    if status[0] == 0 {
+        let log: Vec<u8> = Vec.filled(1024, 0)
+        let length: [i32; 1] = [0]
+        Gl.get_shader_info_log(shader, 1024, mut length, mut log)
+        let which = if stage == GL_VERTEX_SHADER { "VERTEX" } else { "FRAGMENT" }
+        let message = shader_log_text(log, length[0])
+        std.sys.Stdio.eprintln("$which SHADER COMPILATION ERROR:\n$message")
+        return .None
+    }
+    .Some(shader)
+}
+
+priv fn shader_program_compile(vertex_source: str, fragment_source: str) -> Option<u32> needs { Gl, std.sys.Stdio } {
+    let vertex_shader = shader_stage_compile(GL_VERTEX_SHADER, vertex_source)?
+    let fragment_shader = shader_stage_compile(GL_FRAGMENT_SHADER, fragment_source)?
+
+    let program = Gl.create_program()
+    Gl.attach_shader(program, vertex_shader)
+    Gl.attach_shader(program, fragment_shader)
+    Gl.link_program(program)
+
+    let status: [i32; 1] = [0]
+    Gl.get_programiv(program, GL_LINK_STATUS, mut status)
+    if status[0] == 0 {
+        let log: Vec<u8> = Vec.filled(1024, 0)
+        let length: [i32; 1] = [0]
+        Gl.get_program_info_log(program, 1024, mut length, mut log)
+        let message = shader_log_text(log, length[0])
+        std.sys.Stdio.eprintln("SHADER PROGRAM LINKING ERROR:\n$message")
+        return .None
+    }
+
+    Gl.delete_shader(vertex_shader)
+    Gl.delete_shader(fragment_shader)
+    .Some(program)
+}
+
+/// A name the shader doesn't have, or doesn't use, would otherwise be ignored without a word; here it is .None, and said.
+pub fn uniform_find(program: u32, name: str) -> Option<i32> needs { Gl, std.sys.Stdio } {
+    provide { std.mem.Arena } {
+        let location = Gl.get_uniform_location(program, std.ffi.CStr.from_str(name) ?? c"")
+        if location < 0 {
+            std.sys.Stdio.eprintln("SHADER ERROR: no uniform $name")
+            return .None
+        }
+        .Some(location)
+    }
+}
+
+priv fn sampler_bind(program: u32, name: str, unit: i32) -> Option<()> needs { Gl, std.sys.Stdio } {
+    Gl.use_program(program)
+    Gl.uniform1i(uniform_find(program, name)?, unit)
+    .Some(())
+}
+
+@derive(Copy)
+pub struct VoxelShader {
+    pub program: u32
+    pub atlas: u32 = 0 // texture, bound to unit 0; the caller sets it
+    pub projection: i32
+    pub view: i32
+    pub chunk_offset: i32
+    pub flicker: i32
+    pub light_box_on: i32
+    pub light_box_min: i32
+    pub light_box_max: i32
+}
+
+// Each of these returns .None, with the reason on stderr, when the game can't go on.
+
+pub fn voxel_shader_create() -> Option<VoxelShader> needs { Gl, std.sys.Stdio } {
+    let program = shader_program_compile(voxel_vertex_source(), voxel_fragment_source())?
+    let shader = VoxelShader {
+        program
+        view: uniform_find(program, "view")?
+        projection: uniform_find(program, "projection")?
+        chunk_offset: uniform_find(program, "chunk_offset")?
+        flicker: uniform_find(program, "flicker")?
+        light_box_on: uniform_find(program, "light_box_on")?
+        light_box_min: uniform_find(program, "light_box_min")?
+        light_box_max: uniform_find(program, "light_box_max")?
+    }
+    sampler_bind(program, "atlas", 0)?
+    sampler_bind(program, "light_tex", 1)?
+    .Some(shader)
+}
+
+priv fn shader_with_sampler(vertex_source: str, fragment_source: str, name: str, unit: i32) -> Option<u32> needs { Gl, std.sys.Stdio } {
+    let program = shader_program_compile(vertex_source, fragment_source)?
+    sampler_bind(program, name, unit)?
+    .Some(program)
+}
+
+pub fn held_shader_create() -> Option<u32> needs { Gl, std.sys.Stdio } {
+    shader_with_sampler(held_vertex_source(), held_fragment_source(), "atlas", 0)
+}
+
+pub fn ui_shader_create() -> Option<u32> needs { Gl, std.sys.Stdio } {
+    shader_with_sampler(ui_vertex_source(), ui_fragment_source(), "atlas", 0)
+}
+
+pub fn post_shader_create() -> Option<u32> needs { Gl, std.sys.Stdio } {
+    shader_with_sampler(post_vertex_source(), post_fragment_source(), "scene", 0)
+}
+
+pub fn specter_shader_create() -> Option<u32> needs { Gl, std.sys.Stdio } {
+    shader_with_sampler(specter_vertex_source(), specter_fragment_source(), "light_tex", 1)
+}

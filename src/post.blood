@@ -1,0 +1,87 @@
+namespace cave
+
+// The world is drawn offscreen between post_begin and post_end, then shown with the darkness effect.
+
+@derive(Copy)
+pub struct Post {
+    pub framebuffer: u32
+    pub color: u32
+    pub depth: u32
+    pub shader: u32
+    pub vao: u32 // empty: the core profile draws nothing without one
+    pub darkness_uniform: i32
+}
+
+/// .None, said on stderr, if the game can't go on.
+pub fn post_init(px_w: i32, px_h: i32) -> Option<Post> needs { Gl, std.sys.Stdio } {
+    let shader = post_shader_create()?
+    let darkness_uniform = uniform_find(shader, "darkness")?
+    let vao = gl_gen_vertex_array()
+
+    let color = gl_gen_texture()
+    Gl.bind_texture(GL_TEXTURE_2D, color)
+    Gl.tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
+    Gl.tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
+    let depth = gl_gen_renderbuffer()
+    let framebuffer = gl_gen_framebuffer()
+    let post = Post { framebuffer, color, depth, shader, vao, darkness_uniform }
+    if !post.resize(px_w, px_h) { return .None }
+    .Some(post)
+}
+
+/// Gives the same texture and renderbuffer new storage; GL frees the old one. A size of zero is fine.
+/// False, said on stderr, if it can't be made: the game must stop.
+pub fn Post.resize(p: Post, px_w: i32, px_h: i32) -> bool needs { Gl, std.sys.Stdio } {
+    // A minimised window can have no pixels, but a framebuffer needs at least one.
+    let w = std.num.max(px_w, 1)
+    let h = std.num.max(px_h, 1)
+
+    while Gl.get_error() != GL_NO_ERROR {} // so that the check below sees only errors from here
+    Gl.active_texture(GL_TEXTURE0)
+    Gl.bind_texture(GL_TEXTURE_2D, p.color)
+    Gl.tex_image_2d(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, .None)
+    Gl.bind_renderbuffer(GL_RENDERBUFFER, p.depth)
+    Gl.renderbuffer_storage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h)
+
+    Gl.bind_framebuffer(GL_FRAMEBUFFER, p.framebuffer)
+    Gl.framebuffer_texture_2d(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, p.color, 0)
+    Gl.framebuffer_renderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, p.depth)
+    // Storage that can't be allocated leaves the old one attached, so the status alone isn't enough.
+    let status = Gl.check_framebuffer_status(GL_FRAMEBUFFER)
+    let error = Gl.get_error()
+    if status != GL_FRAMEBUFFER_COMPLETE || error != GL_NO_ERROR {
+        std.sys.Stdio.eprintln("POST FRAMEBUFFER ERROR: can't create it at ${w}x$h (status 0x${post_hex(status)}, error 0x${post_hex(error)})")
+        return false
+    }
+    Gl.bind_framebuffer(GL_FRAMEBUFFER, 0)
+    true
+}
+
+/// Four hex digits, as %04x of a GL code.
+priv fn post_hex(code: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    for i in 0..4 {
+        let d = (code >> (12 - 4 * i.to_u32()) & 15).to_u64()
+        out.push(digits[d..d + 1])
+    }
+    out
+}
+
+pub fn Post.begin(p: Post) needs { Gl } {
+    Gl.bind_framebuffer(GL_FRAMEBUFFER, p.framebuffer)
+}
+
+/// darkness 0 shows the world unchanged, 1 is the strongest.
+pub fn Post.end(p: Post, darkness: f32) needs { Gl } {
+    Gl.bind_framebuffer(GL_FRAMEBUFFER, 0)
+    Gl.use_program(p.shader)
+    Gl.uniform1f(p.darkness_uniform, darkness)
+    Gl.active_texture(GL_TEXTURE0)
+    Gl.bind_texture(GL_TEXTURE_2D, p.color)
+
+    Gl.disable(GL_DEPTH_TEST)
+    Gl.disable(GL_CULL_FACE)
+    Gl.bind_vertex_array(p.vao)
+    Gl.draw_arrays(GL_TRIANGLES, 0, 3)
+}

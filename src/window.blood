@@ -1,0 +1,219 @@
+namespace cave
+
+// The window, its GL context and its events.
+
+pub const WINDOW_WIDTH: i32 = 1366
+pub const WINDOW_HEIGHT: i32 = 768
+
+priv const WHEEL_BURST_GAP: u64 = 150_000_000 // ns; wheel events closer together than this are one burst
+
+/// What the frame loop answers to, in the order it arrived. Places are in pixels.
+@derive(Copy, Eq, Show)
+pub enum WindowEvent {
+    KeyDown { scancode: i32 } // not the repeats of a held key
+    FocusLost
+    FocusGained
+    Resized { px_w: i32, px_h: i32 } // the viewport is already set
+    MouseButton { button: u8 } // only with the pointer captured
+    Clicked { at: V2, again: bool } // the left button with the pointer shown. again: the rest of a double-click
+    Wheel { y: f32 } // once per burst of scrolling, with its first step (with Shift held, maybe a sideways one); never 0
+    PointerMoved { at: V2, held: bool } // with the pointer shown. held: with the left button down
+    Look { dx: f32, dy: f32 } // relative motion, with the pointer captured
+}
+
+@derive(Copy)
+pub struct WheelBurst {
+    pub last: u64 = 0
+    pub passed_on: bool = false
+}
+
+pub struct Window {
+    pub handle: SdlWindow
+    pub context: SdlGlContext
+    pub pixel_width: i32 = 0
+    pub pixel_height: i32 = 0
+    pub closing: bool = false
+    pub wheel: WheelBurst = WheelBurst {}
+}
+
+priv fn window_say(line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("$line\n") ?? ()
+}
+
+/// .None, with the reason logged, if the game can't run.
+pub fn window_open() -> Option<Window> needs { Sdl, Gl, std.sys.Stdio } {
+    if !Sdl.init(SDL_INIT_VIDEO) {
+        sdl_log("Couldn't initialize SDL: ${sdl_error()}\n")
+        return .None
+    }
+
+    let _ = Sdl.gl_set_attribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4)
+    let _ = Sdl.gl_set_attribute(SDL_GL_CONTEXT_MINOR_VERSION, 1)
+    let _ = Sdl.gl_set_attribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE)
+    let _ = Sdl.gl_set_attribute(SDL_GL_DEPTH_SIZE, 24) // the held models are drawn into the window's own framebuffer
+    if std.os.target() is .MacOs {
+        let _ = Sdl.gl_set_attribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG)
+    }
+
+    let made = sdl_create_window("cavedive", WINDOW_WIDTH, WINDOW_HEIGHT,
+        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY)
+    let .Some(handle) = made else {
+        sdl_log("Couldn't create context: ${sdl_error()}\n")
+        return .None
+    }
+    let .Some(context) = Sdl.gl_create_context(handle) else {
+        sdl_log("Couldn't create context: ${sdl_error()}\n")
+        return .None
+    }
+
+    if !Sdl.set_window_relative_mouse_mode(handle, true) {
+        sdl_log("Couldn't capture mouse: ${sdl_error()}\n")
+        return .None
+    }
+
+    let major = gl_get_integer(GL_MAJOR_VERSION)
+    let minor = gl_get_integer(GL_MINOR_VERSION)
+    window_say("Loaded OpenGL $major.$minor")
+
+    if !Sdl.gl_set_swap_interval(1) { sdl_log("Couldn't enable vsync: ${sdl_error()}\n") }
+    let window = Window { handle, context }
+    window.viewport_update()
+    .Some(window)
+}
+
+priv fn Window.viewport_update(mut w: Window) needs { Sdl, Gl } {
+    let (px_w, px_h) = sdl_window_pixel_size(w.handle)
+    w.pixel_width = px_w
+    w.pixel_height = px_h
+    Gl.viewport(0, 0, px_w, px_h)
+}
+
+pub fn Window.request_close(mut w: Window) {
+    w.closing = true
+}
+
+pub fn Window.should_close(w: Window) -> bool { w.closing }
+
+pub fn Window.aspect(w: Window) -> f32 {
+    if w.pixel_height > 0 { w.pixel_width.to_f32() / w.pixel_height.to_f32() } else { 1.0 }
+}
+
+/// Not captured for looking around.
+pub fn Window.pointer_shown(w: Window) -> bool needs { Sdl } {
+    !Sdl.get_window_relative_mouse_mode(w.handle)
+}
+
+/// Shows the pointer at that pixel, if the window has the focus.
+pub fn Window.show_pointer(w: Window, at: V2) needs { Sdl } {
+    let _ = Sdl.set_window_relative_mouse_mode(w.handle, false)
+    if Sdl.get_window_flags(w.handle) & SDL_WINDOW_INPUT_FOCUS == 0 { return } // the pointer is another app's
+    let density = Sdl.get_window_pixel_density(w.handle)
+    Sdl.warp_mouse_in_window(w.handle, at.x / density, at.y / density)
+}
+
+pub fn Window.hide_pointer(w: Window) needs { Sdl } {
+    let _ = Sdl.set_window_relative_mouse_mode(w.handle, true)
+}
+
+// One swipe on a trackpad, or one spin of a smooth wheel, sends dozens of events and goes on by momentum.
+// Such a burst is passed on once. Event times tell bursts apart, so a slow frame can't split or join them.
+priv fn wheel_step(mut burst: WheelBurst, timestamp: u64, x: f32, y: f32, shift: bool) -> Option<f32> {
+    if timestamp >= burst.last.saturating_add(WHEEL_BURST_GAP) { burst.passed_on = false }
+    burst.last = timestamp
+    let step = y
+    // macOS turns Shift + wheel into sideways scrolling, and crouching is Shift.
+    if step == 0.0 && shift { step = x }
+    if burst.passed_on || step == 0.0 { return .None }
+    burst.passed_on = true
+    .Some(step)
+}
+
+/// What an input event means: .None for nothing. shown: the pointer is; density: its pixels per window unit.
+priv fn window_input(event: SdlEvent, shown: bool, density: f32, shift: bool, mut burst: WheelBurst) -> Option<WindowEvent> {
+    match event {
+        .KeyDown { scancode, repeat } => if repeat { .None } else { .Some(.KeyDown { scancode }) }
+        .FocusLost => .Some(.FocusLost)
+        .FocusGained => .Some(.FocusGained)
+        .ButtonDown { button, clicks, x, y } => {
+            if !shown {
+                .Some(.MouseButton { button })
+            } else if button == SDL_BUTTON_LEFT {
+                .Some(.Clicked { at: v2(x * density, y * density), again: clicks > 1 })
+            } else {
+                .None
+            }
+        }
+        .Wheel { timestamp, x, y } => {
+            let step = wheel_step(mut burst, timestamp, x, y, shift)
+            if step is .Some(by) { .Some(.Wheel { y: by }) } else { .None }
+        }
+        .Motion { buttons, x, y, xrel, yrel } => {
+            if shown {
+                .Some(.PointerMoved { at: v2(x * density, y * density), held: buttons & SDL_BUTTON_LMASK != 0 })
+            } else {
+                .Some(.Look { dx: xrel, dy: yrel })
+            }
+        }
+        .Quit | .PixelSizeChanged | .Other => .None
+    }
+}
+
+/// Takes every waiting event. A request to quit sets `closing`; a new size sets the viewport.
+pub fn Window.poll(mut w: Window) -> Vec<WindowEvent> needs { Sdl, Gl } {
+    let out: Vec<WindowEvent> = []
+    while sdl_poll() is .Some(event) {
+        match event {
+            .Quit => w.request_close()
+            .PixelSizeChanged => {
+                w.viewport_update()
+                out.push(.Resized { px_w: w.pixel_width, px_h: w.pixel_height })
+            }
+            _ => {
+                let shown = w.pointer_shown()
+                let density = Sdl.get_window_pixel_density(w.handle)
+                let shift = Sdl.get_mod_state() & SDL_KMOD_SHIFT != 0
+                let input = window_input(event, shown, density, shift, mut w.wheel)
+                if input is .Some(meant) { out.push(meant) }
+            }
+        }
+    }
+    out
+}
+
+pub fn Window.swap(w: Window) needs { Sdl } {
+    let _ = Sdl.gl_swap_window(w.handle)
+}
+
+pub fn Window.close(move w: Window) needs { Sdl } {
+    let _ = Sdl.gl_destroy_context(w.context)
+    Sdl.destroy_window(w.handle)
+    Sdl.quit()
+}
+
+// Times are SDL_GetTicksNS(), and only their differences become float seconds: a float that holds the seconds since
+// launch is exact to only 1 to 2 ms after 4.5 hours, which makes motion uneven.
+@derive(Copy)
+pub struct FrameTimer {
+    pub last_frame: u64 = 0
+    pub fps_window_start: u64 = 0 // fps is counted over one-second windows
+    pub delta_time: f32 = 0.0 // seconds
+    pub fps_frames: i32 = 0
+}
+
+pub fn FrameTimer.start(now: u64) -> FrameTimer { FrameTimer { last_frame: now, fps_window_start: now } }
+
+/// Takes the time of this frame, and shows the frame rate in the title once a second.
+pub fn Window.timer_update(w: Window, mut t: FrameTimer) needs { Sdl } {
+    let now = Sdl.get_ticks_ns()
+    t.delta_time = now.wrapping_sub(t.last_frame).to_f32() / SDL_NS_PER_SECOND.to_f32()
+    t.last_frame = now
+
+    t.fps_frames += 1
+    let elapsed = now.wrapping_sub(t.fps_window_start)
+    if elapsed >= SDL_NS_PER_SECOND {
+        let fps = t.fps_frames.to_f32() / (elapsed.to_f32() / SDL_NS_PER_SECOND.to_f32())
+        sdl_set_window_title(w.handle, "cavedive - ${std.f32.round_ties_even(fps).to_i64()} fps")
+        t.fps_window_start = now
+        t.fps_frames = 0
+    }
+}
