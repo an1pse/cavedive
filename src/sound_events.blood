@@ -1,0 +1,440 @@
+namespace cave
+
+// What plays when. The mixer owns how it sounds; this file owns when, how loud and from where.
+
+// How loud each sound is next to the others. The files are all normalised to the same peak. The beam hums clearly, but well
+// under what a motor would, and rock crumbles softly. The cave tone sits low under everything, and the distant sounds are
+// quiet: they are placed 12 to 20 blocks away, where distance takes most of their level, so theirs is higher than it looks.
+priv fn sound_event_volume(s: Sound) -> f32 {
+    match s {
+        .CaveTone => 0.20
+        .Drip => 2.2
+        .Settle => 2.4
+        .Gust => 2.0
+        .StepSoft => 0.35
+        .StepStone => 0.35
+        .StepHard => 0.38
+        .Climb => 0.4
+        .Beam => 0.4
+        .Break => 0.3
+        .Refused => 0.6
+        .PickupAgate => 0.6
+        .PickupItem => 0.6
+        .PlaceLamp => 0.55
+        .PlaceLadder => 0.55
+        .PlaceBeacon => 0.45
+        .MachineHum => 0.45
+        .CrtWhine => 0.05
+        .KeyClick => 0.4
+        .Sell => 0.5
+        .Buy => 0.5
+        .Flame => 0.45
+        .Breath => 0.4
+        .Lose => 1.0
+        .SpecterWhisper => 0.8
+        .SpecterHunt => 1.2
+        .SpecterHit => 0.9
+        .SpecterDie => 1.2
+        .Overheat => 0.7
+        .BladeSwing => 0.35
+        .BladeKill => 0.12
+    }
+}
+
+priv const MAX_DISTANT: f32 = 24.0
+priv const MAX_MACHINE: f32 = 20.0
+priv const MAX_FLAME: f32 = 6.0
+priv const MAX_WHISPER: f32 = 14.0
+priv const MAX_HUNT: f32 = 24.0 // and how far a death is heard
+priv const MAX_OTHER: f32 = 16.0
+
+priv const DISTANT_MIN_WAIT: f32 = 8.0 // seconds between distant sounds
+priv const DISTANT_MAX_WAIT: f32 = 25.0
+priv const DISTANT_MIN_AT: f32 = 12.0 // blocks away
+priv const DISTANT_MAX_AT: f32 = 20.0
+priv const DARK_FLOOR: f32 = 0.3 // what the cave and its distant sounds keep of their level in the dark
+priv const CLIMB_RUNG: f32 = 0.7 // blocks climbed between two sounds
+priv const CROUCH_STEP_GAIN: f32 = 0.3 // what steps and rungs keep of their level crouched
+priv const BEAM_RELEASE: f32 = 0.15 // seconds the beam's hum takes to fade out
+priv const LOST_HOLD: f32 = 2.0 // seconds of silence after losing: the thud, then about a second of nothing
+
+pub const SPECTER_VOICES: u64 = 3 // specters that have a voice at once
+
+/// One sound the rules start (started), or one volume they set on a loop. gain is the rule's own, before the volumes table.
+@derive(Copy)
+pub struct SoundTrace {
+    pub id: Sound
+    pub variant: i32
+    pub gain: f32
+    pub started: bool
+    pub at: Option<V3> // None for an unplaced sound
+}
+
+/// A specter with a voice.
+@derive(Copy)
+pub struct NearSpecter {
+    pub at: V3 = V3 {}
+    pub anger: f32 = 0.0
+    pub seed: u32 = 0
+}
+
+pub struct SoundFrame {
+    pub dt: f32
+    pub on_ground: bool = false
+    pub on_ladder: bool = false
+    pub in_menu: bool = false
+    pub crouched: bool = false // quiets the steps and rungs
+    pub walked: f32 = 0.0 // horizontal blocks this frame
+    pub climbed: f32 = 0.0 // vertical blocks this frame, on a ladder
+    pub floor_tier: i32 = 0 // block_rock_tier under the feet; -1 counts as stone
+    pub drill_in_hand: bool = false
+    pub dig_held: bool = false
+    pub in_reach: bool = false // the crosshair is on a block within reach
+    pub fight: Fight = .Nothing // the beam on a specter
+    pub refused: bool = false // red with the drill in hand (hot included), or on a guarded block with anything in hand
+    pub dark: f32 = 0.0 // the dark meter, 1 full .. 0 lost
+    pub listener: V3 = V3 {}
+    pub nearest_lamp: Option<V3> = .None // within 6 blocks
+    pub near: Vec<NearSpecter> = [] // the living ones with a voice, nearest first; at most SPECTER_VOICES
+}
+
+@derive(Copy)
+priv struct SoundLoop {
+    id: Option<VoiceId> = .None
+    on: bool = false // wanted: kept on while the sound exists, restarted if the mixer gave it up
+    from: f32 = 0.0 // where in its file it starts, 0 .. 1
+}
+
+@derive(Copy)
+priv struct SpecterVoice {
+    seed: u32 = 0 // 0: free
+    whisper: SoundLoop = SoundLoop {}
+    hunt: SoundLoop = SoundLoop {}
+}
+
+/// The state of the rules. Its methods take the loaded sounds, none while audio is off: the rules run on all the same.
+pub struct SoundRules {
+    pub mixer: Mixer
+    pub tracing: bool = false // for tests: fill `trace`
+    pub trace: Vec<SoundTrace> = []
+    priv rng: Rng = Rng { state: 1 }
+    priv cave: SoundLoop = SoundLoop {}
+    priv breath: SoundLoop = SoundLoop {}
+    priv hum: SoundLoop = SoundLoop {}
+    priv whine: SoundLoop = SoundLoop {}
+    priv flame: SoundLoop = SoundLoop {}
+    priv beam: SoundLoop = SoundLoop {}
+    priv voices: [SpecterVoice; 3] = [SpecterVoice {}; 3]
+    priv beam_left: f32 = 0.0 // seconds of the hum left once the beam stops
+    priv refused_latch: bool = false
+    priv time: f32 = 0.0
+    priv next_distant: f32 = 0.0
+    priv step_acc: f32 = 0.0
+    priv climb_acc: f32 = 0.0
+    priv lost_hold: f32 = 0.0
+    priv machine_at: Option<V3> = .None
+}
+
+pub fn SoundRules.new() -> SoundRules { SoundRules { mixer: Mixer.new() } }
+
+// In [0, 1).
+priv fn SoundRules.random(mut r: SoundRules) -> f32 { (r.rng.next() >> 8).to_f32() / 16777216.0 }
+
+priv fn sound_event_range(id: Sound) -> f32 {
+    match id {
+        .Drip | .Settle | .Gust => MAX_DISTANT
+        .MachineHum | .CrtWhine => MAX_MACHINE
+        .Flame => MAX_FLAME
+        .SpecterWhisper => MAX_WHISPER
+        .SpecterHunt | .SpecterDie => MAX_HUNT
+        _ => MAX_OTHER
+    }
+}
+
+priv fn sound_event_loaded(bank: SoundBank, id: Sound, variant: i32) -> bool {
+    let i = id.index()
+    variant >= 0 && i < bank.sounds.len() && variant.to_u64() < bank.sounds[i].len()
+}
+
+priv fn SoundRules.start(mut r: SoundRules, bank: SoundBank, id: Sound, variant: i32, gain: f32, at: Option<V3>) -> Option<VoiceId> {
+    if r.tracing { r.trace.push(SoundTrace { id, variant, gain, started: true, at }) }
+    r.mixer.play(bank, id, variant, gain * sound_event_volume(id), at, sound_event_range(id))
+}
+
+priv fn SoundRules.silenced(r: SoundRules) -> bool { r.lost_hold > 0.0 }
+
+// A variant of None is drawn at random.
+priv fn SoundRules.one_shot(mut r: SoundRules, bank: SoundBank, id: Sound, variant: Option<i32>, gain: f32, at: Option<V3>) {
+    if r.silenced() { return }
+    let chosen: i32 = 0
+    if variant is .Some(v) {
+        chosen = v
+    } else {
+        chosen = (r.random() * id.variants().to_f32()).to_i32() % id.variants()
+    }
+    let _ = r.start(bank, id, chosen, gain, at)
+}
+
+// Keeps a loop playing at this volume: starts it, or sets its volume and place.
+priv fn SoundRules.keep_loop(mut r: SoundRules, bank: SoundBank, mut l: SoundLoop, id: Sound, gain: f32, at: Option<V3>) {
+    let given_up = l.on && sound_event_loaded(bank, id, 0) // stolen by a louder sound
+    if given_up && l.id is .Some(v) { given_up = !r.mixer.playing(v) }
+    if !l.on || given_up {
+        l.id = r.start(bank, id, 0, gain, at)
+        if l.id is .Some(v) { r.mixer.offset(v, l.from) }
+        l.on = true
+        return
+    }
+    if r.tracing { r.trace.push(SoundTrace { id, variant: 0, gain, started: false, at }) }
+    let .Some(v) = l.id else { return }
+    r.mixer.set_gain(v, gain * sound_event_volume(id))
+    if at is .Some(p) { r.mixer.move_to(v, p) }
+}
+
+priv fn SoundRules.stop_loop(mut r: SoundRules, mut l: SoundLoop) {
+    if l.on && l.id is .Some(v) { r.mixer.stop(v) }
+    l.on = false
+}
+
+/// A new session: silences everything, restarts the loops and the distant sounds. The trace goes on.
+pub fn SoundRules.reset(mut r: SoundRules, w: World, seed: u32) {
+    r.mixer.reset()
+    r.rng = Rng { state: if seed == 0 { 1 } else { seed } }
+    r.cave = SoundLoop {}
+    r.breath = SoundLoop {}
+    r.hum = SoundLoop {}
+    r.whine = SoundLoop {}
+    r.flame = SoundLoop {}
+    r.beam = SoundLoop {}
+    r.voices = [SpecterVoice {}; 3]
+    r.beam_left = 0.0
+    r.refused_latch = false
+    r.time = 0.0
+    r.step_acc = 0.0
+    r.climb_acc = 0.0
+    r.lost_hold = 0.0
+    r.next_distant = fma(DISTANT_MAX_WAIT - DISTANT_MIN_WAIT, r.random(), DISTANT_MIN_WAIT)
+    r.machine_at = if w.has_machine { .Some(w.machine_light.to_v3()) } else { .None }
+}
+
+priv fn sound_event_step(tier: i32) -> Sound {
+    if tier == 0 { .StepSoft } else if tier == 2 { .StepHard } else { .StepStone } // machine and boundary rock count as stone
+}
+
+priv fn SoundRules.distant(mut r: SoundRules, bank: SoundBank, listener: V3, level: f32) {
+    let roll = r.random()
+    let id: Sound = if roll < 0.5 { .Drip } else if roll < 0.8 { .Settle } else { .Gust }
+    let angle = r.random() * 2.0 * PI
+    let d = fma(DISTANT_MAX_AT - DISTANT_MIN_AT, r.random(), DISTANT_MIN_AT)
+    let at = v3(fma(cos(angle), d, listener.x), listener.y, fma(sin(angle), d, listener.z))
+    r.one_shot(bank, id, .None, level, .Some(at))
+}
+
+/// Whether the drill's beam is on, outside a menu: it hums to the player and is drawn, and specters don't hear it.
+pub fn beam_running(drill_in_hand: bool, dig_held: bool, in_reach: bool, refused: bool, fight: Fight) -> bool {
+    if !drill_in_hand || !dig_held || fight == .Overheated { return false } // the hiss says why
+    fight != .Nothing || (in_reach && !refused) // refused: the clunk alone
+}
+
+priv fn SoundRules.beam_update(mut r: SoundRules, bank: SoundBank, f: SoundFrame, q: f32) {
+    // Let go, it fades out, so that the aim slipping past a block's edge doesn't start it again.
+    if beam_running(f.drill_in_hand, f.dig_held, f.in_reach, f.refused, f.fight) && !f.in_menu {
+        r.beam_left = BEAM_RELEASE
+    } else {
+        r.beam_left = std.f32.max(r.beam_left - f.dt, 0.0)
+    }
+    let l = r.beam
+    if r.beam_left > 0.0 { r.keep_loop(bank, mut l, .Beam, q * r.beam_left / BEAM_RELEASE, .None) } else { r.stop_loop(mut l) }
+    r.beam = l
+
+    // One clunk for a press, however the aim moves while the button stays down, and none after the hiss.
+    if f.fight == .Overheated { r.refused_latch = true }
+    if !f.dig_held || f.in_menu { r.refused_latch = false }
+    if f.refused && !f.in_menu && !r.refused_latch {
+        r.refused_latch = true
+        r.one_shot(bank, .Refused, .Some(0), 1.0, .None)
+    }
+}
+
+priv fn SoundRules.voice_of(r: SoundRules, seed: u32) -> Option<u64> {
+    for k in 0..SPECTER_VOICES {
+        if r.voices[k].seed == seed { return .Some(k) }
+    }
+    .None
+}
+
+priv fn sound_event_has_near(near: Vec<NearSpecter>, seed: u32) -> bool {
+    for n in near {
+        if n.seed == seed { return true }
+    }
+    false
+}
+
+// A voice keeps its specter for as long as that one is among the near. Both loops run, cross-faded at equal power by its anger.
+priv fn SoundRules.specter_voices(mut r: SoundRules, bank: SoundBank, near: Vec<NearSpecter>, q: f32) {
+    for k in 0..SPECTER_VOICES {
+        let voice = r.voices[k]
+        if sound_event_has_near(near, voice.seed) { continue }
+        r.stop_loop(mut voice.whisper)
+        r.stop_loop(mut voice.hunt)
+        voice.seed = 0
+        r.voices[k] = voice
+    }
+    for n in near {
+        // There is a free one: at most SPECTER_VOICES are near, and the others have theirs.
+        let found = r.voice_of(n.seed)
+        if found.is_none() { found = r.voice_of(0) }
+        let .Some(k) = found else { continue }
+        let voice = r.voices[k]
+        voice.seed = n.seed
+        // Each from a place of its own in the file: from the same one, voices add up into one louder voice that clips.
+        voice.whisper.from = (n.seed.to_f32() * 0.618034) % 1.0
+        voice.hunt.from = voice.whisper.from
+        let turn = n.anger * PI / 2.0
+        r.keep_loop(bank, mut voice.whisper, .SpecterWhisper, cos(turn) * q, .Some(n.at))
+        r.keep_loop(bank, mut voice.hunt, .SpecterHunt, sin(turn) * q, .Some(n.at))
+        r.voices[k] = voice
+    }
+}
+
+@derive(Copy)
+priv struct SoundHeard {
+    away: f32
+    near: NearSpecter
+}
+
+// Puts one into the nearest few found so far, which are in order of distance.
+priv fn sound_keep_nearest(mut found: Vec<SoundHeard>, move h: SoundHeard) {
+    let i = found.len()
+    while i > 0 && found[i - 1].away > h.away { i -= 1 }
+    if i == SPECTER_VOICES { return }
+    let _ = try found.insert(i, move h)
+    found.truncate(SPECTER_VOICES)
+}
+
+/// Once a frame, before update: fills in the near ones from f.listener, and plays the deaths since the last call, only the
+/// nearest SPECTER_VOICES of them.
+pub fn SoundRules.hear_specters(mut r: SoundRules, bank: SoundBank, mut s: Specters, mut f: SoundFrame) {
+    let live: Vec<SoundHeard> = []
+    let dead: Vec<SoundHeard> = []
+    for p in mut s.list {
+        let at = v3(p.position.x, p.position.y + SPECTER_HEIGHT / 2.0, p.position.z)
+        let d = at.distance(f.listener)
+        let heard = SoundHeard { away: d, near: NearSpecter { at, anger: p.anger, seed: p.seed } }
+        if p.mood != .Dying {
+            if d < MAX_HUNT { sound_keep_nearest(mut live, move heard) }
+        } else if !p.death_heard {
+            p.death_heard = true
+            if d < MAX_HUNT { sound_keep_nearest(mut dead, move heard) }
+        }
+    }
+    f.near.clear()
+    for h in live { f.near.push(h.near) }
+    for h in dead { r.specter_died(bank, h.near.at) }
+}
+
+pub fn SoundRules.update(mut r: SoundRules, bank: SoundBank, f: SoundFrame) {
+    if r.lost_hold > 0.0 { r.lost_hold -= f.dt }
+    let q: f32 = if r.silenced() { 0.0 } else { 1.0 } // the volume of everything that goes on, after losing
+    let dark = std.f32.max(0.0, std.f32.min(1.0, f.dark))
+    let faint = fma(1.0 - DARK_FLOOR, dark, DARK_FLOOR)
+
+    let cave = r.cave
+    r.keep_loop(bank, mut cave, .CaveTone, faint * q, .None)
+    r.cave = cave
+    let breath = r.breath
+    if 1.0 - dark > 0.01 { r.keep_loop(bank, mut breath, .Breath, (1.0 - dark) * q, .None) } else { r.stop_loop(mut breath) }
+    r.breath = breath
+    if r.machine_at is .Some(at) {
+        let hum = r.hum
+        r.keep_loop(bank, mut hum, .MachineHum, q, .Some(at))
+        r.hum = hum
+        let whine = r.whine
+        r.keep_loop(bank, mut whine, .CrtWhine, q, .Some(at))
+        r.whine = whine
+    }
+    let flame = r.flame
+    if f.nearest_lamp is .Some(lamp) { r.keep_loop(bank, mut flame, .Flame, q, .Some(lamp)) } else { r.stop_loop(mut flame) }
+    r.flame = flame
+
+    r.time += f.dt
+    if r.time >= r.next_distant {
+        r.next_distant = fma(DISTANT_MAX_WAIT - DISTANT_MIN_WAIT, r.random(), r.time + DISTANT_MIN_WAIT)
+        r.distant(bank, f.listener, faint)
+    }
+
+    let tread: f32 = if f.crouched { CROUCH_STEP_GAIN } else { 1.0 }
+    // The held item's bob is lowest half a stride in, and it keeps counting in the air and on ladders: so does this.
+    if !f.in_menu {
+        let total = r.step_acc + f.walked
+        // passed this frame
+        let lowest = (r.step_acc < STRIDE / 2.0 && total >= STRIDE / 2.0) || total >= STRIDE * 1.5
+        r.step_acc = total % STRIDE
+        if lowest && f.on_ground && !f.on_ladder { r.one_shot(bank, sound_event_step(f.floor_tier), .None, tread, .None) }
+    }
+    if f.on_ladder && !f.in_menu {
+        r.climb_acc += f.climbed
+        if r.climb_acc >= CLIMB_RUNG {
+            r.climb_acc %= CLIMB_RUNG
+            r.one_shot(bank, .Climb, .None, tread, .None)
+        }
+    }
+    r.beam_update(bank, f, q)
+    r.specter_voices(bank, f.near, q)
+}
+
+/// `what` is the block that was there.
+pub fn SoundRules.broke(mut r: SoundRules, bank: SoundBank, at: Cell, what: u8) {
+    let spot: Option<V3> = .Some(at.to_v3())
+    if block_rock_tier(what) < 0 { // a lamp, a ladder, a beacon or a cache comes up whole
+        r.one_shot(bank, .PickupItem, .Some(0), 1.0, spot)
+        return
+    }
+    r.one_shot(bank, .Break, .None, 1.0, spot)
+    if block_is_agate(what) { r.one_shot(bank, .PickupAgate, .Some(0), 1.0, spot) }
+}
+
+pub fn SoundRules.placed(mut r: SoundRules, bank: SoundBank, at: Cell, what: u8, beacon_colour: i32) {
+    let spot: Option<V3> = .Some(at.to_v3())
+    if what == LAMP {
+        r.one_shot(bank, .PlaceLamp, .Some(0), 1.0, spot)
+    } else if what == BEACON {
+        let colour = if beacon_colour < 0 { 0 } else { beacon_colour % Sound.PlaceBeacon.variants() }
+        r.one_shot(bank, .PlaceBeacon, .Some(colour), 1.0, spot)
+    } else if block_is_ladder(what) {
+        r.one_shot(bank, .PlaceLadder, .Some(0), 1.0, spot)
+    }
+}
+
+pub fn SoundRules.menu(mut r: SoundRules, bank: SoundBank, kind: MenuSound) {
+    let id: Sound = match kind {
+        .Sell => .Sell
+        .Buy => .Buy
+        .Key => .KeyClick
+    }
+    r.one_shot(bank, id, .Some(0), 1.0, .None)
+}
+
+pub fn SoundRules.specter_hit(mut r: SoundRules, bank: SoundBank) { r.one_shot(bank, .SpecterHit, .Some(0), 1.0, .None) }
+
+pub fn SoundRules.specter_died(mut r: SoundRules, bank: SoundBank, at: V3) {
+    r.one_shot(bank, .SpecterDie, .Some(0), 1.0, .Some(at))
+}
+
+pub fn SoundRules.overheated(mut r: SoundRules, bank: SoundBank) { r.one_shot(bank, .Overheat, .Some(0), 1.0, .None) }
+
+/// One swing.
+pub fn SoundRules.blade(mut r: SoundRules, bank: SoundBank, killed: bool) {
+    r.one_shot(bank, if killed { .BladeKill } else { .BladeSwing }, .Some(0), 1.0, .None)
+}
+
+/// The thud, then about a second with all else silent.
+pub fn SoundRules.lost(mut r: SoundRules, bank: SoundBank) {
+    let beam = r.beam
+    r.stop_loop(mut beam)
+    r.beam = beam
+    r.beam_left = 0.0
+    r.lost_hold = 0.0 // so that the thud itself isn't held back
+    let _ = r.start(bank, .Lose, 0, 1.0, .None)
+    r.lost_hold = LOST_HOLD
+}

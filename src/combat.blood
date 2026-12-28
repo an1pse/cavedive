@@ -1,0 +1,109 @@
+namespace cave
+
+// Killing specters: the drill, which overheats, and the blade, which doesn't and pays. The rules only.
+
+priv const DRILL_KILL_TIME: f32 = 1.5 // on target, at every tier
+priv const OFF_TARGET_TIME: f32 = 0.3 // looking away this long keeps the progress
+priv const STREAK_TIME: f32 = 20.0 // kills this close together are in a row
+
+/// The living specter under the look within `reach`, the one with seed `keep` before any nearer one.
+pub fn specter_aimed(s: Sim, eye: V3, front: V3, reach: f32, keep: u32) -> Option<u64> {
+    let found: Option<u64> = .None
+    let best = reach
+    for i in 0..s.specters.list.len() {
+        let p = s.specters.list[i]
+        if p.mood == .Dying { continue }
+        let enter: f32 = 0.0 // the stretch of the look inside the body's box
+        let leave = reach
+        for a in 0..3 {
+            let lo = p.position.at(a) - (if a == 1 { 0.0 } else { SPECTER_HALF_WIDTH }) - eye.at(a)
+            let hi = p.position.at(a) + (if a == 1 { SPECTER_HEIGHT } else { SPECTER_HALF_WIDTH }) - eye.at(a)
+            if std.f32.abs(front.at(a)) < 0.000001 {
+                if lo > 0.0 || hi < 0.0 { leave = -1.0 }
+                continue
+            }
+            let t0 = lo / front.at(a)
+            let t1 = hi / front.at(a)
+            enter = std.f32.max(enter, std.f32.min(t0, t1))
+            leave = std.f32.min(leave, std.f32.max(t0, t1))
+        }
+        if enter > leave || (enter > 0.0 && s.world.raycast_solid(eye, front, enter).is_some()) { continue }
+        if p.seed == keep { return .Some(i) }
+        if enter > best { continue }
+        best = enter
+        found = .Some(i)
+    }
+    found
+}
+
+pub fn Combat.reset(mut c: Combat) { c = Combat {} }
+
+/// Time passing: heat, streak, swing; a new tool tier cools it.
+pub fn Combat.step(mut c: Combat, g: Game, dt: f32) {
+    c.since_kill += dt
+    if !c.swing_held { c.swing = std.f32.max(c.swing - dt, 0.0) }
+    if c.tier != g.tool_tier { // a new drill comes cool
+        c.tier = g.tool_tier
+        c.hot = 0.0
+        c.streak = 0
+    } else if c.hot > 0.0 {
+        c.hot -= dt
+        if c.hot <= 0.0 {
+            c.hot = 0.0
+            c.streak = 0
+        }
+    }
+}
+
+/// A part-done fight starts over.
+pub fn Combat.cancel_fight(mut c: Combat) {
+    c.target = 0
+    c.progress = 0.0
+}
+
+/// The seed of the specter the drill is on, 0 for none or in the grace of a slip.
+pub fn Combat.drilled(c: Combat) -> u32 { if c.off_target != 0.0 { 0 } else { c.target } }
+
+/// `aimed` as from specter_aimed. Drilling also while the aim is off the target within its grace.
+pub fn drill_fight(mut s: Sim, aimed: Option<u64>, held: bool, dt: f32) -> Fight {
+    if s.game.held != .Tool || !held || s.combat.hot > 0.0 {
+        s.combat.cancel_fight()
+        return .Nothing
+    }
+    let .Some(i) = aimed else {
+        if s.combat.target == 0 { return .Nothing }
+        s.combat.off_target += dt
+        if s.combat.off_target <= OFF_TARGET_TIME { return .Drilling } // a slip: the beam stays on
+        s.combat.cancel_fight()
+        return .Nothing
+    }
+    let seed = s.specters.list[i].seed
+    if s.combat.target != seed {
+        s.combat.target = seed
+        s.combat.progress = 0.0
+    }
+    s.combat.off_target = 0.0
+    s.combat.progress += dt / DRILL_KILL_TIME
+    if s.combat.progress < 1.0 - 0.0001 { return .Drilling } // the sum of many steps falls a little short
+
+    s.combat.target = 0
+    s.combat.progress = 0.0
+    s.combat.streak = if s.combat.streak != 0 && s.combat.since_kill <= STREAK_TIME { s.combat.streak + 1 } else { 1 }
+    s.combat.since_kill = 0.0
+    specter_kill(mut s, i, .Drill)
+    if s.combat.streak <= s.game.tool_tier { return .Killed }
+    s.combat.hot = OVERHEAT_TIME
+    .Overheated // overheating kills too
+}
+
+/// The agate paid, or None if nothing was struck; starts the swing unless one is under way.
+pub fn blade_strike(mut s: Sim, aimed: Option<u64>) -> Option<i32> {
+    if s.combat.swing > 0.0 { return .None }
+    s.combat.swing = SWING_TIME
+    let .Some(i) = aimed else { return .None }
+    if s.specters.list[i].mood == .Dying { return .None }
+    specter_kill(mut s, i, .Blade)
+    let pay = std.num.min(stake_bonus(s.game.stake), s.game.capacity() - s.game.carried)
+    s.game.carried += pay
+    .Some(pay)
+}
