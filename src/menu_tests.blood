@@ -758,3 +758,52 @@ test "a key or a click makes the sound of what it did" {
     assert menu_key(mut m, mut g, mut s, .A) == (MenuAction.Nothing, Option.Some(MenuSound.Key))
     assert menu_key(mut m, mut g, mut s, .Other) == (MenuAction.Nothing, Option<MenuSound>.None)
 }
+
+priv fn menu_player_frames(mut s: Sim, keys: Keys, mut jump_ready: bool, n: u64) {
+    for _ in 0..n { player_update(mut s, keys, mut jump_ready, 1.0 / 60.0) }
+}
+
+test "the player ignores the keyboard while a menu is open, but still falls" {
+    let s = Sim.new()
+    for z in 20i32..=40 {
+        for x in 20i32..=40 { assert s.world.write(x, 20, z, STONE) }
+    }
+    let floor: f32 = 20.5
+    Camera.init(mut s.camera)
+    let jump_ready = true
+    let keys = Keys { forward: true, jump: true }
+
+    player_spawn(mut s.player, mut s.camera, v3(30.0, 24.0, 30.0))
+    menu_do_open(mut s.menu, .Pause, mut s.game)
+    menu_player_frames(mut s, keys, mut jump_ready, 60)
+    assert menu_near(s.player.position.x, 30.0, 0.000001)
+    assert menu_near(s.player.position.z, 30.0, 0.000001)
+    assert menu_near(s.player.position.y, floor, 0.01)
+    assert s.player.on_ground
+
+    // Space may have closed the menu: it jumps only once pressed again. W walks on at once.
+    s.menu.open = .Closed
+    menu_player_frames(mut s, keys, mut jump_ready, 10)
+    assert menu_near(s.player.position.y, floor, 0.01)
+    assert s.player.position.z < 29.9
+    keys.jump = false
+    menu_player_frames(mut s, keys, mut jump_ready, 1)
+    keys.jump = true
+    menu_player_frames(mut s, keys, mut jump_ready, 5)
+    assert s.player.position.y > floor + 0.3
+
+    // Opened in the middle of a jump: no drifting, and down again.
+    menu_do_open(mut s.menu, .Pause, mut s.game)
+    let at = s.player.position
+    menu_player_frames(mut s, keys, mut jump_ready, 60)
+    assert menu_near(s.player.position.x, at.x, 0.000001)
+    assert menu_near(s.player.position.z, at.z, 0.000001)
+    assert menu_near(s.player.position.y, floor, 0.01)
+
+    // Flying, it hangs still.
+    player_place_eye(mut s.player, mut s.camera, v3(30.0, 30.0, 30.0))
+    at = s.player.position
+    s.player.velocity = v3(5.0, 5.0, 5.0)
+    menu_player_frames(mut s, keys, mut jump_ready, 10)
+    assert menu_near(s.player.position.distance(at), 0.0, 0.000001)
+}

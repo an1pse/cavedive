@@ -1,0 +1,306 @@
+namespace cave
+
+// The menus' pictures: the machine's face and screen, and the panel of keys of the other menus.
+
+// Sizes are in font pixels. Where the lines and keys are is worked out in menu_layout_for.
+priv const SCREEN_TEXT_W: i32 = (MENU_COLS - 1) * FONT_CELL
+priv const SCREEN_ROW_PAD: i32 = 2 // beside a highlighted line's text
+
+// The machine's face, from the top of the layout's frame.
+priv const SCREEN_LIP: i32 = 8 // the hood around the glass
+priv const SCREEN_HOOD_TOP: i32 = 30
+priv const SCREEN_EYE_W: i32 = 72
+priv const SCREEN_EYE_H: i32 = 28
+priv const SCREEN_EYE_RIM: i32 = 4
+priv const SCREEN_EYE_FROM_MIDDLE: i32 = 14 // half the gap between the two
+priv const SCREEN_PUPIL_W: i32 = 22
+priv const SCREEN_PUPIL_H: i32 = 9 // at an openness of 1
+priv const SCREEN_PUPIL_TRAVEL: i32 = 4 // up or down from the middle, following the selected row
+priv const SCREEN_UNIT_STEP: i32 = 6 // between the units in the pack
+
+// The keys of the other menus.
+priv const SCREEN_KEY_EDGE: i32 = 3 // the front of a key that is up
+priv const SCREEN_KEY_EDGE_DOWN: i32 = 1
+priv const SCREEN_KNOB_W: i32 = 6
+
+priv const SCREEN_BEIGE: V4 = V4 { x: 196.0 / 255.0, y: 183.0 / 255.0, z: 150.0 / 255.0, w: 1.0 }
+priv const SCREEN_STRIPE: V4 = V4 { x: 196.0 / 255.0, y: 69.0 / 255.0, z: 44.0 / 255.0, w: 1.0 }
+// what keys and screens sit in
+priv const SCREEN_WELL: V4 = V4 { x: 38.0 / 255.0, y: 35.0 / 255.0, z: 32.0 / 255.0, w: 1.0 }
+priv const SCREEN_KEY: V4 = V4 { x: 236.0 / 255.0, y: 226.0 / 255.0, z: 198.0 / 255.0, w: 1.0 }
+priv const SCREEN_KEY_INK: V4 = V4 { x: 46.0 / 255.0, y: 44.0 / 255.0, z: 42.0 / 255.0, w: 1.0 }
+priv const SCREEN_RED_KEY: V4 = V4 { x: 186.0 / 255.0, y: 62.0 / 255.0, z: 40.0 / 255.0, w: 1.0 }
+// every other moment, while it asks
+priv const SCREEN_RED_KEY_DIM: V4 = V4 { x: 116.0 / 255.0, y: 34.0 / 255.0, z: 22.0 / 255.0, w: 1.0 }
+priv const SCREEN_OUTLINE: V4 = V4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
+// the mark at the edge of the warm light
+priv const SCREEN_LEVEL: V4 = V4 { x: 255.0 / 255.0, y: 244.0 / 255.0, z: 214.0 / 255.0, w: 1.0 }
+priv const SCREEN_SHADE: V4 = V4 { x: 0.0, y: 0.0, z: 0.0, w: 0.72 } // over the world, behind the machine's face
+priv const SCREEN_SHADE_PAUSE: V4 = V4 { x: 0.0, y: 0.0, z: 0.0, w: 0.35 }
+priv const SCREEN_SHADE_SETTINGS: V4 = V4 { x: 0.0, y: 0.0, z: 0.0, w: 0.1 } // the field of view is judged by what shows
+priv const SCREEN_SEAM: V4 = V4 { x: 0.0, y: 0.0, z: 0.0, w: 0.28 }
+priv const SCREEN_SCUFF: V4 = V4 { x: 0.0, y: 0.0, z: 0.0, w: 0.14 }
+
+// What glows on the machine's glass: green while it is the machine's, warm as far as the stake reaches.
+@derive(Copy)
+priv struct Phosphor {
+    light: V4
+    glow: V4
+    dim: V4
+    glass: V4
+}
+
+priv const SCREEN_GREEN: Phosphor = Phosphor {
+    light: V4 { x: 93.0 / 255.0, y: 255.0 / 255.0, z: 154.0 / 255.0, w: 1.0 }
+    glow: V4 { x: 93.0 / 255.0, y: 255.0 / 255.0, z: 154.0 / 255.0, w: 0.25 }
+    dim: V4 { x: 93.0 / 255.0, y: 255.0 / 255.0, z: 154.0 / 255.0, w: 0.18 }
+    glass: V4 { x: 4.0 / 255.0, y: 17.0 / 255.0, z: 10.0 / 255.0, w: 1.0 }
+}
+priv const SCREEN_WARM: Phosphor = Phosphor {
+    light: V4 { x: 255.0 / 255.0, y: 180.0 / 255.0, z: 90.0 / 255.0, w: 1.0 }
+    glow: V4 { x: 255.0 / 255.0, y: 180.0 / 255.0, z: 90.0 / 255.0, w: 0.25 }
+    dim: V4 { x: 255.0 / 255.0, y: 180.0 / 255.0, z: 90.0 / 255.0, w: 0.18 }
+    glass: V4 { x: 30.0 / 255.0, y: 15.0 / 255.0, z: 4.0 / 255.0, w: 1.0 }
+}
+
+priv fn screen_text(mut ui: Ui, x: i32, y: i32, s: i32, text: str, ink: V4) {
+    ui.text(x.to_f32(), y.to_f32(), s.to_f32(), text, ink)
+}
+
+priv fn screen_icon(mut ui: Ui, x: i32, y: i32, s: i32, icon: UiIcon) {
+    ui.icon(x.to_f32(), y.to_f32(), s.to_f32(), icon)
+}
+
+priv fn screen_glowing_text(mut ui: Ui, x: i32, y: i32, s: i32, text: str, p: Phosphor) {
+    screen_text(mut ui, x - 1, y, s, text, p.glow)
+    screen_text(mut ui, x + 1, y, s, text, p.glow)
+    screen_text(mut ui, x, y - 1, s, text, p.glow)
+    screen_text(mut ui, x, y + 1, s, text, p.glow)
+    screen_text(mut ui, x, y, s, text, p.light)
+}
+
+priv fn screen_eye_box(frame: MenuBox, s: i32, side: i32) -> MenuBox {
+    let middle = frame.x + frame.w / 2
+    let x = if side != 0 { middle + SCREEN_EYE_FROM_MIDDLE * s } else { middle - (SCREEN_EYE_FROM_MIDDLE + SCREEN_EYE_W) * s }
+    MenuBox { x, y: frame.y, w: SCREEN_EYE_W * s, h: SCREEN_EYE_H * s }
+}
+
+priv fn screen_eye_casings(mut ui: Ui, frame: MenuBox, s: i32) {
+    for side in 0i32..2 {
+        let b = screen_eye_box(frame, s, side)
+        ui.plate(b.x, b.y, b.w, b.h, s, SCREEN_BEIGE)
+        ui_int_rect(mut ui, b.x + b.w / 4, b.y + b.h, b.w / 2, (SCREEN_HOOD_TOP - SCREEN_EYE_H) * s, SCREEN_WELL) // its foot
+    }
+}
+
+priv fn screen_eyes_draw(mut ui: Ui, m: Menu, g: Game, items: i32, frame: MenuBox, s: i32) {
+    let p = if g.machine_owned { SCREEN_WARM } else { SCREEN_GREEN } // the last part of it to change hands
+    let open = menu_eyes(m)
+    let at = if items > 1 { fma(m.gaze / (items - 1).to_f32(), 2.0, -1.0) } else { 0.0 }
+    let h = std.f32.round(SCREEN_PUPIL_H.to_f32() * open).to_i32() * s
+    if h < s { h = s } // a line, when all but shut
+    for side in 0i32..2 {
+        let b = screen_eye_box(frame, s, side)
+        ui_int_rect(mut ui, b.x + SCREEN_EYE_RIM * s, b.y + SCREEN_EYE_RIM * s, b.w - 2 * SCREEN_EYE_RIM * s,
+            b.h - 2 * SCREEN_EYE_RIM * s, p.glass)
+        let x = b.x + (b.w - SCREEN_PUPIL_W * s) / 2
+        let room = (b.h - h) / 2 - (SCREEN_EYE_RIM + 1) * s // the glow stays inside the rim
+        let travel = std.f32.round(at * SCREEN_PUPIL_TRAVEL.to_f32() * s.to_f32()).to_i32()
+        travel = if travel < -room { -room } else if travel > room { room } else { travel }
+        let y = b.y + (b.h - h) / 2 + travel
+        ui_int_rect(mut ui, x - s, y - s, (SCREEN_PUPIL_W + 2) * s, h + 2 * s, p.glow)
+        ui_int_rect(mut ui, x, y, SCREEN_PUPIL_W * s, h, p.light)
+    }
+}
+
+priv fn screen_hood_draw(mut ui: Ui, frame: MenuBox, s: i32) {
+    let x = frame.x - SCREEN_LIP * s
+    let y = frame.y + SCREEN_HOOD_TOP * s
+    let w = frame.w + 2 * SCREEN_LIP * s
+    let h = frame.h - SCREEN_HOOD_TOP * s
+    ui.plate(x, y, w, h, s, SCREEN_BEIGE)
+    for i in 1i32..4 {
+        ui_int_rect(mut ui, x + w * i / 4, y + s, s, (SCREEN_LIP - 2) * s, SCREEN_SEAM)
+        ui_int_rect(mut ui, x + w * i / 4, y + h - (SCREEN_LIP - 1) * s, s, (SCREEN_LIP - 2) * s, SCREEN_SEAM)
+    }
+    for i in 0i32..26 { // worn paint, more of it low down
+        let at_y = if i % 3 != 0 { y + h - (2 + i % 5) * s } else { y + (2 + i % 4) * s }
+        ui_int_rect(mut ui, x + (SCREEN_LIP + i * 89 % (frame.w / s)) * s, at_y, (1 + i % 3) * s, s, SCREEN_SCUFF)
+    }
+    for i in 0i32..4 { // the machine's dashes, along its foot
+        ui_int_rect(mut ui, x + w * (2 * i + 1) / 8 - 12 * s, y + h - 5 * s, 24 * s, 2 * s, SCREEN_STRIPE)
+    }
+    // Inside the frame, so that a narrow window shows them too.
+    ui.screw(frame.x + 2 * s, y + 3 * s, s, SCREEN_BEIGE)
+    ui.screw(frame.x + frame.w - 5 * s, y + 3 * s, s, SCREEN_BEIGE)
+    ui.screw(frame.x + 2 * s, y + h - 6 * s, s, SCREEN_BEIGE)
+    ui.screw(frame.x + frame.w - 5 * s, y + h - 6 * s, s, SCREEN_BEIGE)
+    ui_int_rect(mut ui, frame.x - s, y + (SCREEN_LIP - 1) * s, frame.w + 2 * s, h - (2 * SCREEN_LIP - 2) * s, SCREEN_WELL)
+}
+
+// The icon of an item of the machine's, if it has one. A tool shows the tier on sale.
+priv fn screen_item_icon(item: i32, g: Game) -> Option<UiIcon> {
+    match item {
+        1 => {
+            let tier = g.tool_tier + (if g.next_cost(.Tool).is_some() { 1 } else { 0 })
+            .Some(if tier == 0 { .Drill } else if tier == 1 { .BetterDrill } else { .BestDrill })
+        }
+        2 => .Some(.Lantern)
+        3 => .Some(.Pack)
+        4 => .Some(.Lamp)
+        5 => .Some(.Ladder)
+        6 => .Some(.Beacon)
+        7 => .Some(.Blade)
+        8 => .Some(.Stake)
+        _ => .None
+    }
+}
+
+priv fn screen_glass_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: MenuLines, p: Phosphor) {
+    let s = l.scale
+    let top = l.frame.y + (SCREEN_HOOD_TOP + SCREEN_LIP) * s
+    ui_int_rect(mut ui, l.frame.x, top, l.frame.w, l.frame.y + l.frame.h - SCREEN_LIP * s - top, p.glass)
+    for i in 0..l.lines {
+        let b = l.line[i.to_u64()]
+        let y = b.y + l.text_dy
+        let item = i - l.first
+        if text.lines[i.to_u64()].starts_with("-") { // a rule
+            ui_int_rect(mut ui, l.text_x, b.y + s, SCREEN_TEXT_W * s, s, p.dim)
+            continue
+        }
+        if i == text.highlight {
+            ui_int_rect(mut ui, l.text_x - SCREEN_ROW_PAD * s, b.y + s / 2, (SCREEN_TEXT_W + 2 * SCREEN_ROW_PAD) * s, b.h - s,
+                p.light)
+            screen_text(mut ui, l.text_x, y, s, text.lines[i.to_u64()], p.glass)
+        } else {
+            screen_glowing_text(mut ui, l.text_x, y, s, text.lines[i.to_u64()], p)
+        }
+        if item >= 0 && i < l.lines - 2 && screen_item_icon(item, g) is .Some(icon) {
+            screen_icon(mut ui, b.x - 2 * s, b.y + 2 * s, s, icon)
+        }
+    }
+    let full = menu_pack_shown(m, g)
+    for i in 0..g.capacity() {
+        let x = l.text_x + i * SCREEN_UNIT_STEP * s
+        let y = l.pack.y + s
+        if i < full {
+            screen_icon(mut ui, x, y, s, .Unit)
+        } else {
+            ui_int_rect(mut ui, x + s, y + 2 * s, 3 * s, 2 * s, p.dim)
+        }
+    }
+}
+
+priv fn screen_machine_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: MenuLines, px_w: i32, px_h: i32) needs { Gl } {
+    let s = l.scale
+    ui.begin(px_w, px_h)
+    ui_int_rect(mut ui, 0, 0, px_w, px_h, SCREEN_SHADE)
+    screen_eye_casings(mut ui, l.frame, s)
+    screen_hood_draw(mut ui, l.frame, s)
+    ui.end(false)
+
+    ui.begin(px_w, px_h)
+    screen_eyes_draw(mut ui, m, g, l.lines - 2 - l.first, l.frame, s)
+    screen_glass_draw(mut ui, m, g, l, text, SCREEN_GREEN)
+    ui.end(true)
+
+    // The player's share, from the bottom up: the same glass again in warm light, as far as the stake reaches. It is measured
+    // on the text, so that the first percent already colours some.
+    if g.stake <= 0 { return }
+    let title = l.line[0].y + l.text_dy
+    let foot = l.line[(l.lines - 1).to_u64()].y + l.text_dy + (FONT_CELL - 1) * s
+    let edge = if g.stake >= 100 {
+        l.frame.y + (SCREEN_HOOD_TOP + SCREEN_LIP) * s
+    } else {
+        foot - (foot - title) * g.stake / 100
+    }
+    ui.begin(px_w, px_h)
+    screen_glass_draw(mut ui, m, g, l, text, SCREEN_WARM)
+    if g.stake < 100 { // in the margins, clear of the text
+        ui_int_rect(mut ui, l.frame.x, edge, 4 * s, s, SCREEN_LEVEL)
+        ui_int_rect(mut ui, l.frame.x + l.frame.w - 4 * s, edge, 4 * s, s, SCREEN_LEVEL)
+    }
+    Gl.enable(GL_SCISSOR_TEST)
+    Gl.scissor(0, 0, px_w, px_h - edge)
+    ui.end(true)
+    Gl.disable(GL_SCISSOR_TEST)
+}
+
+priv fn screen_key_draw(mut ui: Ui, b: MenuBox, s: i32, down: bool, paint: V4) {
+    let edge = (if down { SCREEN_KEY_EDGE_DOWN } else { SCREEN_KEY_EDGE }) * s
+    let sunk = SCREEN_KEY_EDGE * s - edge
+    let front = v4(paint.x * 0.55, paint.y * 0.55, paint.z * 0.55, 1.0)
+    if down { ui_int_rect(mut ui, b.x - s, b.y + sunk - s, b.w + 2 * s, b.h - sunk + 2 * s, SCREEN_OUTLINE) }
+    ui_int_rect(mut ui, b.x, b.y + sunk, b.w, b.h - sunk, front)
+    ui.plate(b.x, b.y + sunk, b.w, b.h - sunk - edge, s, paint)
+}
+
+priv fn screen_slot_draw(mut ui: Ui, slot: MenuBox, s: i32, at: f32) {
+    let x = slot.x + std.f32.round(at * (slot.w - SCREEN_KNOB_W * s).to_f32()).to_i32()
+    ui_int_rect(mut ui, slot.x, slot.y + 2 * s, slot.w, slot.h - 4 * s, SCREEN_WELL)
+    ui_int_rect(mut ui, slot.x + s, slot.y + 3 * s, x - slot.x, slot.h - 6 * s, SCREEN_WARM.light)
+    ui_int_rect(mut ui, x, slot.y, SCREEN_KNOB_W * s, slot.h, SCREEN_KEY_INK)
+    ui.plate(x + s, slot.y + s, (SCREEN_KNOB_W - 2) * s, slot.h - 2 * s, s, SCREEN_STRIPE)
+}
+
+priv fn screen_keys_draw(mut ui: Ui, m: Menu, settings: Settings, l: MenuLayout, text: MenuLines, px_w: i32, px_h: i32) needs { Gl } {
+    let s = l.scale
+    let last = l.lines - 1
+    let f = l.frame
+    let first = l.line[l.first.to_u64()]
+    let pause = m.open == .Pause
+    ui.begin(px_w, px_h)
+    ui_int_rect(mut ui, 0, 0, px_w, px_h, if pause { SCREEN_SHADE_PAUSE } else { SCREEN_SHADE_SETTINGS })
+    ui.plate(f.x, f.y, f.w, f.h, s, SCREEN_BEIGE)
+    for i in 0i32..4 {
+        ui.screw(if i % 2 != 0 { f.x + f.w - 5 * s } else { f.x + 2 * s }, if i / 2 != 0 { f.y + f.h - 5 * s } else { f.y + 2 * s },
+            s, SCREEN_BEIGE)
+    }
+    screen_text(mut ui, l.text_x, l.line[0].y + l.text_dy, s, text.lines[0], SCREEN_KEY_INK)
+    let foot = l.line[last.to_u64()]
+    ui_int_rect(mut ui, first.x - 2 * s, first.y - 2 * s, first.w + 4 * s, foot.y + foot.h - first.y + 4 * s, SCREEN_WELL)
+
+    for i in l.first..l.lines {
+        let b = l.line[i.to_u64()]
+        let down = i == text.highlight
+        let red = pause && i == last // NEW GAME, which deletes the save
+        let dim = red && m.confirming && m.time % 0.6 >= 0.3
+        let sunk = if down { (SCREEN_KEY_EDGE - SCREEN_KEY_EDGE_DOWN) * s } else { 0 }
+        screen_key_draw(mut ui, b, s, down, if dim { SCREEN_RED_KEY_DIM } else if red { SCREEN_RED_KEY } else { SCREEN_KEY })
+        screen_text(mut ui, l.text_x, b.y + l.text_dy + sunk, s, text.lines[i.to_u64()], if red { SCREEN_KEY } else { SCREEN_KEY_INK })
+        if pause || b.h <= foot.h { continue } // only sliders have taller keys, and there are two
+        let slot = menu_slot(l, i)
+        slot.y += sunk
+        let at = if i == l.first {
+            settings.volume.to_f32() / 100.0
+        } else {
+            (settings.fov - FOV_MIN).to_f32() / (FOV_MAX - FOV_MIN).to_f32()
+        }
+        screen_slot_draw(mut ui, slot, s, at)
+    }
+    ui.end(false)
+}
+
+/// The open menu. Nothing may call it while none is.
+pub fn screen_draw(mut ui: Ui, m: Menu, g: Game, settings: Settings, px_w: i32, px_h: i32) needs { Gl } {
+    let text = menu_lines(m, g, settings)
+    let l = menu_layout_for(m, g, settings, px_w, px_h)
+    if m.open == .Machine {
+        screen_machine_draw(mut ui, m, g, l, text, px_w, px_h)
+    } else {
+        screen_keys_draw(mut ui, m, settings, l, text, px_w, px_h)
+    }
+}
+
+/// The machine's eyes falling shut, once its screen has closed.
+pub fn screen_shut_draw(mut ui: Ui, m: Menu, g: Game, settings: Settings, px_w: i32, px_h: i32) needs { Gl } {
+    let was = m
+    was.open = .Machine
+    let l = menu_layout_for(was, g, settings, px_w, px_h)
+    ui.begin(px_w, px_h)
+    screen_eye_casings(mut ui, l.frame, l.scale)
+    ui.end(false)
+    ui.begin(px_w, px_h)
+    screen_eyes_draw(mut ui, m, g, l.lines - 2 - l.first, l.frame, l.scale)
+    ui.end(true)
+}
