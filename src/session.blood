@@ -27,7 +27,7 @@ priv fn App.warn_player(mut a: App, text: str) needs { Sdl } {
 priv fn App.find_save_path(mut a: App) needs { Sdl } {
     if !a.capture.may_save() { return }
     // On macOS the path comes back even if the folder couldn't be created.
-    let folder = sdl_pref_path("an1pse", "cavedive-blood") // its own, so that it can never damage a save of the C game
+    let folder = sdl_pref_path("an1pse", "cavedive-blood") // apart from the saves of the game's C version
     if folder is .Some(path) {
         if sdl_path_exists(path) {
             a.session.save_path = .Some("${path}save.bin")

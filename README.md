@@ -1,6 +1,6 @@
 # cavedive
 
-A first-person mining game in a dark voxel cave, written in C and OpenGL. Dig up agate, sell it to the machine, and spend the credits on better gear or on a stake in the machine itself, until you own it. You see only by the light you bring, so don't get caught in the dark without any.
+A first-person mining game in a dark voxel cave, written in [Blood](https://github.com/anomalyco/blood) and OpenGL. Dig up agate, sell it to the machine, and spend the credits on better gear or on a stake in the machine itself, until you own it. You see only by the light you bring, so don't get caught in the dark without any.
 
 <div align="center">
     <img src="assets/gamescreenshot.png" alt="Gameplay of cavedive" />
@@ -8,15 +8,14 @@ A first-person mining game in a dark voxel cave, written in C and OpenGL. Dig up
 
 ## Build and run
 
-You need CMake 3.16 or later, a C11 compiler such as Clang or GCC, and OpenGL 4.1 or later. SDL3 and the other libraries are in the repository.
+You need macOS 15 or later on Apple silicon, Blood 0.0.25, Clang 16 or later, and CMake 3.16 or later. SDL3 is in the repository, and CMake builds it once, which takes minutes.
 
 ```console
-cmake -S . -B build
-cmake --build build
+tools/bundle.sh
 open build/cavedive.app
 ```
 
-The game is developed and tested on an Apple M2. Other platforms are untested.
+The game is developed and tested on an Apple M2. There is no build for other platforms.
 
 ## Controls
 
@@ -83,16 +82,16 @@ The machine sells beacons for 50CR. You can place up to six, and each takes the 
 
 ## Saves
 
-The game saves when you close the machine's screen and when you quit. There is one save, `save.bin`, which is in `~/Library/Application Support/an1pse/cavedive/` on macOS.
+The game saves when you close the machine's screen and when you quit. There is one save, `save.bin`, which is in `~/Library/Application Support/an1pse/cavedive-blood/`. The game's earlier version in C kept its save in `an1pse/cavedive/`; copy its `save.bin` over to go on with it.
 
 To start over, press Escape and choose **New game** twice (a double-click counts once). This deletes the save, but keeps your settings, which are in `settings.txt` beside it. If the game can't read a save, it renames the file to `save.bad` and starts a new game.
 
 ## Development
 
-Run the tests after a build:
+Run the tests, once `tools/bundle.sh` has built SDL3:
 
 ```console
-ctest --test-dir build --output-on-failure
+blood test --release
 ```
 
-Set `CAVEDIVE_DEBUG=1` to fly with F (Space goes up, Left Ctrl goes down) and to place stone with middle click. With it, K also puts a calm specter 12 steps away (not one of those the machine counts, and not saved), B gives the Severance Blade, C gives 5000CR, and T sets your stake to 100%, or back to 0; what B, C and T give is saved, so use a scratch save. `CAVEDIVE_MUTE=1` starts without sound. `CAVEDIVE_SHOT=out.ppm` renders a repeatable screenshot and exits. The comment at the top of [`src/capture.c`](src/capture.c) lists the other variables for screenshots, and [CLAUDE.md](CLAUDE.md) has the rules for changing the code.
+Set `CAVEDIVE_DEBUG=1` to fly with F (Space goes up, Left Ctrl goes down) and to place stone with middle click. With it, K also puts a calm specter 12 steps away (not one of those the machine counts, and not saved), B gives the Severance Blade, C gives 5000CR, and T sets your stake to 100%, or back to 0; what B, C and T give is saved, so use a scratch save. `CAVEDIVE_MUTE=1` starts without sound. `CAVEDIVE_SHOT=out.ppm` renders a repeatable screenshot and exits. The comment at the top of [`src/capture.blood`](src/capture.blood) lists the other variables for screenshots, and [CLAUDE.md](CLAUDE.md) has the rules for changing the code.

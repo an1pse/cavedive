@@ -465,9 +465,9 @@ priv fn meshtest_hash(w: World, beacons: Vec<PlacedBeacon>) -> (u64, u64) {
     (h, total)
 }
 
-// The numbers are those of the C game's chunk_mesh: first over its generated world, then with 40000 blocks of every type
+// The numbers are of chunk_mesh: first over the generated world, then with 40000 blocks of every type
 // strewn over the first chunks, ladders, bridges and listed beacons among them.
-test "the meshes of WORLD_SEED are the C game's, to the bit" {
+test "the meshes of WORLD_SEED are pinned, to the bit" {
     let w = World.new()
     w.generate(WORLD_SEED)
     let (hash, total) = meshtest_hash(w, [])

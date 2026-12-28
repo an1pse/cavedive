@@ -1,7 +1,7 @@
 namespace cave
 
-// 4 by 4 matrices by columns. Every operation rounds as cglm did on arm64: its NEON paths fused the multiply-adds, and its
-// plain ones fused what one C expression held.
+// 4 by 4 matrices by columns, after cglm by Recep Aslantas (MIT, see assets/CREDITS.md). Every operation rounds as cglm
+// does on arm64, which the tests pin.
 
 @derive(Copy, Eq, Show)
 pub struct Mat4 {

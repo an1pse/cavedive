@@ -1,6 +1,6 @@
 namespace cave
 
-/// 64-bit FNV-1a over the blocks, chunk by chunk, as the C game's probe hashed them.
+/// 64-bit FNV-1a over the blocks, chunk by chunk.
 fn world_hash(w: World) -> u64 {
     let h: u64 = 1469598103934665603
     for cz in 0..8 {

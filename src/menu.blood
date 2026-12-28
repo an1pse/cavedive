@@ -282,7 +282,7 @@ priv fn menu_priced_line(label: str, cost: Option<i32>) -> str {
     "$label ${MENU_DOTS[0..dots]} $price"
 }
 
-// In credits, as C's %g writes hundredths of them: 5, 5.2 or 25.
+// In credits, without zeros at the end: 5, 5.2 or 25.
 priv fn menu_rate(g: Game) -> str {
     let h = rate_hundredths(g.stake)
     let whole = h / 100

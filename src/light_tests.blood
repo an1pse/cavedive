@@ -1,6 +1,6 @@
 namespace cave
 
-// The C probe's rand(), as macOS has it, so that the random series is the same.
+// macOS's rand(), whose series the pinned counts come from.
 @derive(Copy)
 priv struct LightDice { state: u64 }
 

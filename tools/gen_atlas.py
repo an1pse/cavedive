@@ -22,7 +22,7 @@ BEACON_COLOUR_TILE = 22
 LIT = 255
 EMISSIVE = 200
 EDGE_SHADE = 0.8
-WHITE_TEXEL = 127, 63  # for drawing untextured shapes; ATLAS_WHITE_UV in gfx.h
+WHITE_TEXEL = 127, 63  # for drawing untextured shapes; ATLAS_WHITE_UV in ui.blood
 
 # 16 glyphs per row, 5x7 each, in ASCII order from the space (32) to the underscore (95).
 FONT = [
@@ -205,7 +205,7 @@ def machine_keys(x, y):
     return (224, 110, 60) if x > 12 and y < 6 else (235, 225, 200)
 
 
-BEACON_RGB = [(230, 80, 200), (80, 220, 230), (240, 220, 70), (150, 110, 255), (240, 240, 240), (255, 120, 90)]  # BEACON_RGB in vixx.h
+BEACON_RGB = [(230, 80, 200), (80, 220, 230), (240, 220, 70), (150, 110, 255), (240, 240, 240), (255, 120, 90)]  # BEACON_RGB in state.blood
 LADDER_RAIL = (217, 203, 168), (180, 166, 134)  # lit and shaded
 LADDER_RUNG = (196, 69, 44), (150, 48, 30)
 
@@ -261,7 +261,7 @@ TILES = [
 ]
 
 
-# The interface's icons, 8 x 8 each, side by side in the order of ui_icon in gfx.h. gen_models.py keeps their strip free.
+# The interface's icons, 8 x 8 each, side by side in the order of UiIcon in ui.blood. gen_models.py keeps their strip free.
 ICON_ORIGIN = 128, 248
 ICON_COLOURS = {
     "b": (217, 203, 168), "e": (160, 146, 116), "d": (74, 70, 66), "s": (150, 156, 164), "S": (206, 212, 220),
@@ -346,7 +346,7 @@ def main():
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     write_png(os.path.join(root, "assets", "atlas.png"), WIDTH, HEIGHT, bytes(pixels))
-    gen_models.write_headers(root)
+    gen_models.write_blood(root)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ namespace cave
 // follows each one.
 
 // The cave's light, for every shader that draws something standing in it. light_tint_at (light.blood) does the same maths as
-// brightness(), warm_light() and cave_light(). The numbers are light.blood's constants as text, spelled as C spelled them.
+// brightness(), warm_light() and cave_light(). The numbers are light.blood's constants as text.
 priv const LIGHT_GLSL: [str; 14] = [
     "const float WARM_STRENGTH = 3.5f;",
     "const vec3 GREEN_LIGHT = vec3(0.65f, 2.1f, 0.95f);",
@@ -62,7 +62,7 @@ priv const VOXEL_FRAGMENT_HEAD: [str; 11] = [
     "uniform sampler3D light_tex;",
     "uniform float flicker;",
     // The machine's cells are solid and hold no light, so faces inside its box take the light of the cell they look out into.
-    // light_sample_point (model.c) does the same.
+    // light_sample_point (model.blood) does the same.
     "uniform int light_box_on;",
     "uniform vec3 light_box_min;",
     "uniform vec3 light_box_max;",
@@ -176,13 +176,13 @@ pub fn held_fragment_source() -> str {
     text
 }
 
-// The specters (specter_gl.c): cubes without vertex data, one for each instance. Mode 0 is the shroud, whose instances are its
+// The specters (specter_gl.blood): cubes without vertex data, one for each instance. Mode 0 is the shroud, whose instances are its
 // cubes; mode 1 the orbs, three crossed boxes each; mode 2 their halos, a square facing the camera.
 priv const SPECTER_VERTEX_HEAD: [str; 15] = [
     "#version 410 core",
     // xyz, and the size
     "layout (location = 0) in vec4 cube_at;",
-    // edge, h, k, along (shroud_cube in vixx.h)
+    // edge, h, k, along (ShroudCube in specter_shape.blood)
     "layout (location = 1) in vec4 cube_var;",
     // shroud_part
     "layout (location = 2) in float cube_part;",

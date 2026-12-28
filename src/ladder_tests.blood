@@ -451,7 +451,7 @@ test "random cave: every planned ladder fits, and comes back" {
     }
     assert ladders_consistent(s)
     for n in placed { assert n > 10 }
-    // up, down, across: the plans that the C rules make of the same cave
+    // up, down, across: how many plans of each form the cave allows
     assert placed[0] == 938 && placed[1] == 300 && placed[2] == 301
 }
 
@@ -568,7 +568,7 @@ priv const LADT_FRAME_TIMES: [f32; 6] = [1.0 / 10.0, 1.0 / 30.0, 1.0 / 60.0, 1.0
 
 priv fn ladt_near(a: f32, b: f32, eps: f32) -> bool { (a - b).abs() <= eps }
 
-// How many frames a time takes, as C's (int)(seconds / dt) counts them.
+// How many frames a time takes, rounded down.
 priv fn ladt_frames(seconds: f32, dt: f32) -> i32 { (seconds / dt).to_i32() }
 
 // A ladder on the wall at x = 9, from the floor of an open room up; the player at its foot, facing it.

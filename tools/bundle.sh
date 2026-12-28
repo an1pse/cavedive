@@ -1,5 +1,5 @@
 #!/bin/sh
-# Assembles the Blood build of the game as build/cavedive.app: SDL if it is out of date, then the program, then its files.
+# Assembles the game as build/cavedive.app: SDL if it is out of date, then the program, then its files.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 app=$root/build/cavedive.app/Contents

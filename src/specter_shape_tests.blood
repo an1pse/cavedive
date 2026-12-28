@@ -42,8 +42,8 @@ test "the inner orbs stay in the split, and the ring widens with anger and circl
     assert back < -0.3 && front > 0.3
 }
 
-// The C game's cubes, which hold no rounding of the maths library.
-test "the shroud is the C game's, to the bit" {
+// The cubes hold no rounding of the maths library.
+test "the shroud is pinned, to the bit" {
     let h: u64 = 1469598103934665603
     let cubes = shroud_build()
     for c in cubes {

@@ -1,7 +1,7 @@
 namespace cave
 
-// Ken Perlin's noise, after stb_perlin.h v0.5 by Sean Barrett (public domain), with the same tables. It must round as the C
-// compiler did: the caves of old saves depend on every bit.
+// Ken Perlin's noise, after stb_perlin.h v0.5 by Sean Barrett (public domain), with the same tables. It must round as it
+// does: the caves of old saves depend on every bit.
 
 priv const NOISE_ORDER: [u8; 512] = [
     23, 125, 161, 52, 103, 117, 70, 37, 247, 101, 203, 169, 124, 126, 44, 123,

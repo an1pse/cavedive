@@ -1,6 +1,6 @@
 namespace cave
 
-// The menu's own state: what the C probe held in its globals.
+// The menu's own state: all that these tests need.
 priv const MENU_W: i32 = 1280
 priv const MENU_H: i32 = 720
 

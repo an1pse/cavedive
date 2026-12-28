@@ -1,7 +1,8 @@
 namespace cave
 
-// Numbers and vectors. The C game was built with fused multiply-adds, and generation must round exactly as it did, so
-// `fma` stands wherever the C compiler fused a product into a sum. The trigonometry works in 64 bits and rounds once.
+// Numbers and vectors. How each sum rounds must never change: the caves that old saves were dug in depend on every bit.
+// `fma` rounds a product and a sum once, and is written out wherever that is meant. The trigonometry works in 64 bits and
+// rounds once.
 
 pub const PI: f32 = 3.141592
 pub const TAU_QUARTER: f32 = 1.5707964
@@ -58,7 +59,7 @@ pub fn V3.normalize(a: V3) -> V3 {
     if n < std.f32.EPSILON { V3 {} } else { a.scale(1.0 / n) }
 }
 
-/// Unlike `norm`, this sums the squares without fusing them, as the C game did.
+/// Unlike `norm`, this sums the squares without fusing them.
 pub fn V3.distance(a: V3, b: V3) -> f32 {
     let d = b.sub(a)
     std.f32.sqrt(d.x * d.x + d.y * d.y + d.z * d.z)

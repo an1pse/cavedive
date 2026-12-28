@@ -413,7 +413,7 @@ priv fn specter_live(mut s: Sim, mut p: Specter, i: u64, f: SpecterFrame, dt: f3
     SpecterStep {}
 }
 
-/// A wild one, for probes and captures; its index in the list, until the next update.
+/// A wild one, for tests and captures; its index in the list, until the next update.
 pub fn specter_add(mut s: Sim, at: V3, mood: Mood) -> u64 {
     s.specters.next_seed = s.specters.next_seed.wrapping_add(1)
     let home = specter_cell_of(at)

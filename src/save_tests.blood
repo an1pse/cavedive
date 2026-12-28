@@ -588,7 +588,7 @@ test "a version 5 save loads, saves as it was, and is refused cut short" {
     }
 }
 
-// The C game wrote the fixture from this state: playing it here and saving must give the same bytes.
+// The fixture was written from this state: playing it here and saving must give the same bytes.
 test "a game played here saves byte for byte as the version 5 fixture" {
     provide { std.sys.Host } {
         let dir = std.test.TempDir.with_prefix("cavedive-save")?

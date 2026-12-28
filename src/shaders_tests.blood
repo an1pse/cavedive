@@ -1,6 +1,6 @@
 namespace cave
 
-test "every shader source is the C build's, byte for byte" {
+test "every shader source is pinned, byte for byte" {
     assert shader_text_hash(voxel_vertex_source()) == 0x972b1cde6002129a
     assert shader_text_hash(voxel_fragment_source()) == 0x38beb665b86b1661
     assert shader_text_hash(held_vertex_source()) == 0xf2632308af3286b

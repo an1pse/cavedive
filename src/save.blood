@@ -446,7 +446,7 @@ pub fn save_read(mut s: Sim, path: str) -> Option<SavedPlace> needs { std.sys.Fs
 // removed, unless it couldn't be opened.
 priv fn save_write_file(path: str, bytes: [u8]) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     let ok = try {
-        // Mode 0666 less the umask, as the C library's fopen gives.
+        // Mode 0666 less the umask.
         let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, 0o666)?
         let written = try {
             std.sys.Fs.write_all(fd, bytes)?

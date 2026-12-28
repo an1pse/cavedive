@@ -11,8 +11,8 @@ priv fn matrixtest_mix(h: u64, m: Mat4) -> u64 {
 
 priv const MATRIXTEST_ASPECTS: [f32; 8] = [0.5, 1.0, 1.3333334, 1.6, 1.7777778, 1.7786459, 2.3333333, 3.5]
 
-// The hashes are of the C game's matrices, over the same arguments.
-test "projections and the blade's matrices are the C game's, to the bit" {
+// The hashes were taken from cglm's matrices, over the same arguments.
+test "projections and the blade's matrices are pinned, to the bit" {
     let persp: u64 = 1469598103934665603
     let blade: u64 = 1469598103934665603
     for i in 0..8 {
