@@ -487,13 +487,6 @@ priv fn specter_place_wild(mut s: Sim, player_feet: V3, player_gap: f32) -> bool
     false
 }
 
-priv fn specter_cache_at(caches: Vec<MineralCache>, at: Cell) -> Option<u64> {
-    for i in 0..caches.len() {
-        if caches[i].pos == at { return .Some(i) }
-    }
-    .None
-}
-
 // Each cache's own, in the nearest dark cells, made while the player is away.
 priv fn specter_gather(mut s: Sim, player_feet: V3) {
     for k in 0..s.caches.len() {
@@ -540,7 +533,7 @@ priv fn specter_sweep(mut s: Sim, player_feet: V3) {
         let done = if p.mood == .Dying {
             p.dying >= (if p.burn >= BURN_TIME { BURNT_SHOWN } else { DYING_SHOWN })
         } else {
-            !p.wild && p.mood == .Calm && specter_cache_at(s.caches, p.home).is_none()
+            !p.wild && p.mood == .Calm && cache_at(s, p.home).is_none()
                 && p.position.distance(player_feet) >= ORPHAN_RANGE
         }
         if done { let _ = try s.specters.list.swap_remove(i) }
@@ -634,7 +627,7 @@ pub fn specter_kill(mut s: Sim, i: u64, by: KilledBy) {
     specter_die(mut s.specters.list[i])
     let p = s.specters.list[i]
     if !p.wild {
-        if specter_cache_at(s.caches, p.home) is .Some(k) && s.caches[k].specters > 0 { s.caches[k].specters -= 1 }
+        if cache_at(s, p.home) is .Some(k) && s.caches[k].specters > 0 { s.caches[k].specters -= 1 }
     } else if by == .Blade {
         if s.game.specters_left > 0 {
             s.game.specters_left -= 1

@@ -1,0 +1,165 @@
+namespace cave
+
+// What the keys and the mouse do.
+
+priv const DEBUG_CREDITS: i32 = 5000
+
+priv fn keys_now() -> Keys needs { Sdl } {
+    Keys {
+        forward: sdl_key_down(SDL_SCANCODE_W)
+        back: sdl_key_down(SDL_SCANCODE_S)
+        left: sdl_key_down(SDL_SCANCODE_A)
+        right: sdl_key_down(SDL_SCANCODE_D)
+        jump: sdl_key_down(SDL_SCANCODE_SPACE)
+        down: sdl_key_down(SDL_SCANCODE_LCTRL)
+        crouch: sdl_key_down(SDL_SCANCODE_LSHIFT)
+    }
+}
+
+priv fn menu_key_of(scancode: i32) -> MenuKey {
+    if scancode == SDL_SCANCODE_W { return .W }
+    if scancode == SDL_SCANCODE_UP { return .Up }
+    if scancode == SDL_SCANCODE_S { return .S }
+    if scancode == SDL_SCANCODE_DOWN { return .Down }
+    if scancode == SDL_SCANCODE_A { return .A }
+    if scancode == SDL_SCANCODE_LEFT { return .Left }
+    if scancode == SDL_SCANCODE_D { return .D }
+    if scancode == SDL_SCANCODE_RIGHT { return .Right }
+    if scancode == SDL_SCANCODE_RETURN { return .Return }
+    if scancode == SDL_SCANCODE_SPACE { return .Space }
+    if scancode == SDL_SCANCODE_E { return .E }
+    if scancode == SDL_SCANCODE_ESCAPE { return .Escape }
+    .Other
+}
+
+pub fn Camera.drop_motion(mut c: Camera) {
+    c.mouse_dx = 0.0
+    c.mouse_dy = 0.0
+}
+
+pub fn App.open_menu(mut a: App, kind: MenuKind) {
+    a.edit.cancel(mut a.sim.combat)
+    let sound = menu_open(mut a.sim.menu, kind, mut a.sim.game)
+    a.rules.menu(a.audio.bank, sound)
+}
+
+// Everything that the menus ask for, beyond buying and selling.
+priv fn App.menu_act(mut a: App, did: (MenuAction, Option<MenuSound>)) needs { Sdl, Gl, std.sys.Fs, std.sys.Stdio } {
+    let (action, sound) = did
+    if sound is .Some(heard) { a.rules.menu(a.audio.bank, heard) }
+    match action {
+        .Nothing => return
+        .SaveQuit => {
+            a.window.request_close() // closing saves
+            return // the screen stays up for the last frame
+        }
+        .SaveSettings => {
+            a.save_settings()
+            return // back on the pause menu
+        }
+        .NewGame => {
+            a.session_restart()
+            a.hand_reset()
+            a.upload_world()
+        }
+        .Close => if a.sim.menu.open == .Machine { a.save_game() }
+    }
+    menu_shut(mut a.sim.menu)
+    a.sim.camera.drop_motion() // what arrived this frame, before the key that closed the menu
+}
+
+// What is in hand decides what can be dug, so a switch ends the dig in progress. Keeping the same item doesn't.
+priv fn App.hold(mut a: App, item: Held) {
+    if item != a.sim.game.held && a.sim.game.select(item) { a.edit.cancel(mut a.sim.combat) }
+}
+
+// Both directions go on to the next item.
+priv fn App.on_wheel(mut a: App) {
+    if a.sim.menu.open != .Closed { return }
+    let before = a.sim.game.held
+    a.sim.game.toggle_held()
+    if a.sim.game.held != before { a.edit.cancel(mut a.sim.combat) }
+}
+
+// The play session's aid. Whatever it does, the state can still be saved (Game.valid).
+priv fn App.debug_key(mut a: App, key: i32) needs { std.sys.Stdio } {
+    if !a.debug { return }
+    if key == SDL_SCANCODE_K {
+        if !specter_debug_place(mut a.sim, a.sim.player.position, a.sim.camera.front) {
+            std.sys.Stdio.eprintln("K: no free dark cell with room for a body is 12 steps away")
+        }
+    } else if key == SDL_SCANCODE_B {
+        a.sim.game.has_blade = true
+    } else if key == SDL_SCANCODE_C {
+        a.sim.game.credits = std.i32.saturating_add(a.sim.game.credits, DEBUG_CREDITS)
+    } else if key == SDL_SCANCODE_T {
+        a.sim.game.stake = if a.sim.game.stake == 100 { 0 } else { 100 }
+        a.sim.game.machine_owned = a.sim.game.stake == 100
+    }
+}
+
+/// Shows the mouse pointer while a menu is open. It starts on the selected row, so that a hand still on the mouse doesn't
+/// select another before Enter. Captures must not depend on the mouse, so they never show it.
+pub fn App.pointer_update(mut a: App) needs { Sdl } {
+    let shown = a.sim.menu.open != .Closed
+    if a.capture.active() || shown == a.window.pointer_shown() { return }
+    if shown {
+        a.window.show_pointer(menu_spot(a.sim.menu, a.sim.game, a.sim.settings, a.window.pixel_width, a.window.pixel_height))
+    } else {
+        a.window.hide_pointer()
+    }
+}
+
+priv fn App.on_key_down(mut a: App, key: i32) needs { Sdl, Gl, std.sys.Fs, std.sys.Stdio } {
+    if a.sim.menu.open != .Closed {
+        a.menu_act(menu_key(mut a.sim.menu, mut a.sim.game, mut a.sim.settings, menu_key_of(key)))
+    } else if key == SDL_SCANCODE_ESCAPE {
+        a.open_menu(.Pause)
+    } else if key == SDL_SCANCODE_E {
+        if aims_at_machine(a.sim) { a.open_menu(.Machine) }
+    } else if key == SDL_SCANCODE_1 {
+        a.hold(.Tool)
+    } else if key == SDL_SCANCODE_2 {
+        a.hold(.Lamp)
+    } else if key == SDL_SCANCODE_3 {
+        a.hold(.Ladder)
+    } else if key == SDL_SCANCODE_4 {
+        a.hold(.Beacon)
+    } else if key == SDL_SCANCODE_LSHIFT {
+        a.sim.player.crouch_pressed(a.sim.settings)
+    } else if key == SDL_SCANCODE_F {
+        if a.debug { a.sim.player.toggle_flying() }
+    } else {
+        a.debug_key(key)
+    }
+}
+
+/// False if the game can't go on.
+pub fn App.on_event(mut a: App, event: WindowEvent) -> bool needs { Sdl, Gl, std.sys.Fs, std.sys.Stdio } {
+    let w = a.window.pixel_width
+    let h = a.window.pixel_height
+    match event {
+        .KeyDown { scancode } => a.on_key_down(scancode)
+        .FocusLost => {
+            // Nobody is watching the fuel while another window has the focus. Captures go on: they must not depend on focus.
+            a.audio.fade_to(0.0, 0.2) // no cave humming behind other apps
+            if a.sim.menu.open == .Closed && !a.capture.active() { a.open_menu(.Pause) }
+        }
+        .FocusGained => a.audio.fade_to(1.0, 0.2)
+        .Resized { px_w, px_h } => return a.post.resize(px_w, px_h)
+        .MouseButton { button } => a.on_mouse_button(button)
+        .Clicked { at, again } => {
+            a.menu_act(menu_click(mut a.sim.menu, mut a.sim.game, mut a.sim.settings, at, again, w, h))
+        }
+        .Wheel { y: _ } => a.on_wheel()
+        .PointerMoved { at, held } => {
+            let sound = menu_point(mut a.sim.menu, a.sim.game, mut a.sim.settings, at, held, w, h)
+            if sound is .Some(heard) { a.rules.menu(a.audio.bank, heard) }
+        }
+        .Look { dx, dy } => {
+            a.sim.camera.mouse_dx += dx
+            a.sim.camera.mouse_dy += dy
+        }
+    }
+    true
+}

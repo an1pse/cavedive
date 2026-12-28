@@ -361,12 +361,11 @@ test "the last wild one takes every other with it, and none come back" {
     s.specters.clear_all()
     s.combat.reset()
     let spawn_at = spawn_point()
-    let at = cell(block_coord(spawn_at.x), block_coord(spawn_at.y + 0.5), block_coord(spawn_at.z))
-    // The cache block and its entry, as a drop into a free cell leaves them.
-    assert s.world.free(at.x, at.y, at.z)
-    s.caches.push(MineralCache { pos: at, units: 3, specters: stake_bonus(30) })
-    assert s.world.edit(at.x, at.y, at.z, CACHE)
-    light_block_changed(mut s.light, s.world, at)
+    let feet = cell(block_coord(spawn_at.x), block_coord(spawn_at.y + 0.5), block_coord(spawn_at.z))
+    let .Some(at) = cache_drop(mut s, feet, 3) else {
+        assert false // no room for the cache
+        return
+    }
     combat_test_spawn(mut s, 102.5)
     for i in 0i32..2 {
         let k = specter_add(mut s, v3(120.0 + i.to_f32(), 29.55, 100.0), .Hunting)
@@ -379,6 +378,14 @@ test "the last wild one takes every other with it, and none come back" {
     for p in s.specters.list { assert p.mood == .Dying }
     assert s.caches[0].specters == 0
 
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-combat")?
+        let path = "${dir.path()}/save.bin"
+        assert save_write(s, path, spawn_at, 0.0, 0.0)
+        assert save_read(mut s, path).is_some()
+        std.test.TempDir.close_quiet(move dir)
+    }
+    assert s.game.specters_left == 0
     specters_reset(mut s, 9, spawn_at)
     for _ in 0..600 {
         s.game.game_time += 1.0

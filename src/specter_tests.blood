@@ -446,8 +446,21 @@ test "a living one guards the blocks within 4 of its body's centre" {
     s.specters.list[0].position.y = 30.0 - 0.95 // centre at y 30
     assert s.specters.guard(cell(114, 30, 100))
     assert !s.specters.guard(cell(115, 30, 100))
+    let _ = s.game.select(.Tool)
+    s.game.tool_tier = 2
+    let near: Option<Hit> = .Some(Hit { block: cell(113, 29, 100), normal: cell(0, 1, 0) })
+    let far: Option<Hit> = .Some(Hit { block: cell(115, 29, 100), normal: cell(0, 1, 0) })
+    let d = Dig {}
+    assert dig_step(mut s, mut d, near, true, 0.1) == .Nothing
+    assert dig_crosshair(s, near, true) == .Blocked
+    assert dig_crosshair(s, near, false) == .Idle
+    assert dig_step(mut s, mut d, far, true, 0.1) == .Progress
+    let _ = s.game.select(.Lamp)
+    assert dig_crosshair(s, near, true) == .Blocked
     specter_kill(mut s, 0, .Drill)
     assert !s.specters.guard(cell(113, 29, 100))
+    let _ = s.game.select(.Tool)
+    assert dig_step(mut s, mut d, near, true, 0.1) == .Progress
 }
 
 // Review focus 2. With the values as they are, one 2 blocks from the lamp has 4.5 blocks to go at 1 a second and burns first,
@@ -497,8 +510,10 @@ test "after a loss they calm down, and a cache's own gather and leave" {
     for i in 0..3 { assert s.specters.list[i].mood == .Hunting }
     s.specters.list.truncate(3)
     let units = s.game.apply_loss()
-    let at = cell(130, 30, 100)
-    specter_test_cache(mut s, at, units)
+    let .Some(at) = cache_drop(mut s, cell(130, 30, 100), units) else {
+        assert false // no room for the cache
+        return
+    }
     specters_calm(mut s.specters)
     for i in 0..3 { assert s.specters.list[i].mood == .Calm }
     assert s.specters.list.len() == 3
@@ -530,9 +545,7 @@ test "after a loss they calm down, and a cache's own gather and leave" {
     let _ = specter_test_run(mut s, specter_test_feet(at.x - 30, 30, 100), 0.0, 3.0)
     assert s.specters.list.len() == 1
     // With the cache gone, the rest leave once the player is 48 away.
-    assert s.caches[0].units == 5
-    s.caches.clear()
-    specter_test_put(mut s, at.x, at.y, at.z, AIR)
+    assert cache_take(mut s, at, 10) == 5
     let _ = specter_test_run(mut s, specter_test_feet(at.x - 30, 30, 100), 0.0, 0.5)
     assert s.specters.list.len() == 1
     let _ = specter_test_run(mut s, specter_test_feet(at.x - 60, 30, 100), 0.0, 0.5)

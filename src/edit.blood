@@ -1,0 +1,139 @@
+namespace cave
+
+// The player's edits of the world: the rules decide what changes, and what changed is meshed again.
+
+/// What the dig button did in the last edit_update. The sound rules and the beam read it.
+@derive(Copy)
+pub struct DigReport {
+    pub result: DigResult = .Nothing
+    pub button: bool = false // held, and not left over from a menu
+    pub in_reach: bool = false // something is
+    pub refused: bool = false
+    pub fight: Fight = .Nothing
+}
+
+@derive(Copy)
+pub struct Edit {
+    pub dig: Dig = Dig {}
+    pub crosshair: Crosshair = .Idle
+    pub report: DigReport = DigReport {}
+    pub dig_ready: bool = true // a press that a menu took must not dig
+}
+
+pub fn Edit.cancel(mut e: Edit, mut c: Combat) {
+    c.cancel_fight()
+    e.dig = Dig {}
+    e.crosshair = .Idle
+    e.report = DigReport {}
+}
+
+/// How far the ring around the crosshair is filled.
+pub fn Edit.progress(e: Edit, c: Combat) -> f32 { if e.report.fight != .Nothing { c.progress } else { e.dig.progress } }
+
+priv fn edit_aim(s: Sim) -> Option<Hit> { s.world.raycast(s.camera.position, s.camera.front, REACH) }
+
+pub fn aims_at_machine(s: Sim) -> bool {
+    let hit = s.world.raycast_solid(s.camera.position, s.camera.front, REACH)
+    if hit is .Some(h) { block_is_machine(s.world.at(h.block)) } else { false }
+}
+
+pub fn App.rebuild_around(mut a: App, c: Cell) needs { Gl } {
+    for chunk in affected_chunks(c.x, c.z) { a.chunks.rebuild(a.sim.world, a.sim.beacons, chunk) }
+}
+
+priv fn App.rebuild_ladder(mut a: App, l: Ladder) needs { Gl } {
+    for chunk in ladder_affected_chunks(l) { a.chunks.rebuild(a.sim.world, a.sim.beacons, chunk) }
+}
+
+/// Holding the left button digs the block under the crosshair, or with the drill in hand fights the specter there, which
+/// comes before the block behind it. With a ladder or a beacon in hand, the crosshair says instead whether a click would
+/// place it, and leaves the digging to be seen in the world.
+pub fn App.edit_update(mut a: App, dt: f32) needs { Sdl, Gl } {
+    let (buttons, _, _) = sdl_mouse_state()
+    let pressed = buttons & SDL_BUTTON_LMASK != 0
+    if a.sim.menu.open != .Closed {
+        a.edit.dig_ready = false
+        return
+    }
+    if !pressed { a.edit.dig_ready = true }
+    let held = pressed && a.edit.dig_ready
+    a.sim.combat.step(a.sim.game, dt)
+    let eye = a.sim.camera.position
+    let front = a.sim.camera.front
+    let drill = a.sim.game.held == .Tool
+    let hot = drill && held && a.sim.combat.hot > 0.0 // as of before this frame's kill, which isn't refused
+    let aimed: Option<u64> = if drill { specter_aimed(a.sim, eye, front, COMBAT_REACH, a.sim.combat.target) } else { .None }
+    let fight = drill_fight(mut a.sim, aimed, held, dt)
+    if fight == .Overheated { a.rules.overheated(a.audio.bank) }
+    let fights = fight != .Nothing
+    let digs = held && !hot && !fights
+
+    let hit = edit_aim(a.sim)
+    let crosshair = match a.sim.game.held {
+        .Ladder => if ladder_plan_for(a.sim, eye, front, a.sim.player.position).is_some() { Crosshair.Idle } else { Crosshair.Blocked }
+        .Beacon => if beacon_can_place(a.sim, hit) { Crosshair.Idle } else { Crosshair.Blocked }
+        .Tool | .Lamp => dig_crosshair(a.sim, hit, held)
+    }
+    let guarded = if hit is .Some(h) { digs && a.sim.specters.guard(h.block) } else { false }
+    if guarded { crosshair = .Blocked } // a ladder or beacon in hand included
+    if fights { crosshair = .Digging }
+    if hot { crosshair = .Blocked }
+    a.edit.crosshair = crosshair
+
+    // Digging one cell of a ladder removes all of it, and its record.
+    let ladder: Option<Ladder> = if hit is .Some(h) { ladder_at(a.sim, h.block) } else { .None }
+    let before = if hit is .Some(h) { a.sim.world.at(h.block) } else { AIR }
+    let result = dig_step(mut a.sim, mut a.edit.dig, hit, digs, dt)
+    let refused = guarded || (drill && crosshair == .Blocked)
+    a.edit.report = DigReport { result, button: held, in_reach: hit.is_some(), refused, fight }
+    if result != .Broke { return }
+    let .Some(broken) = hit else { return }
+    a.rules.broke(a.audio.bank, broken.block, before)
+    if ladder is .Some(l) { a.rebuild_ladder(l) } else { a.rebuild_around(broken.block) }
+}
+
+// Planned afresh at the click: ladder_place trusts the plan to fit the world as it is.
+priv fn App.place_ladder_in_hand(mut a: App) needs { Gl } {
+    let .Some(plan) = ladder_plan_for(a.sim, a.sim.camera.position, a.sim.camera.front, a.sim.player.position) else { return }
+    if !ladder_place(mut a.sim, plan) { return }
+    a.rules.placed(a.audio.bank, plan.ladder.start, plan.ladder.kind, 0)
+    a.rebuild_ladder(plan.ladder)
+}
+
+/// Right click places what is in hand, a lamp against the face under the crosshair, a ladder or a beacon, and does nothing
+/// with the tool. Once owned, the blade strikes instead at a specter, and swings at nothing with the tool in hand.
+/// With the debug switch, middle click places stone.
+pub fn App.on_mouse_button(mut a: App, button: u8) needs { Gl } {
+    if a.sim.menu.open != .Closed { return }
+    let right = button == SDL_BUTTON_RIGHT
+    if right && a.sim.game.has_blade {
+        let aimed = specter_aimed(a.sim, a.sim.camera.position, a.sim.camera.front, COMBAT_REACH, 0)
+        if aimed.is_some() || a.sim.game.held == .Tool {
+            let swings = a.sim.combat.swing <= 0.0 // none starts while one is under way
+            let paid = blade_strike(mut a.sim, aimed)
+            if swings { a.rules.blade(a.audio.bank, paid.is_some()) }
+            return
+        }
+    }
+    if right && a.sim.game.held == .Ladder {
+        a.place_ladder_in_hand()
+        return
+    }
+    let hit = edit_aim(a.sim)
+    let placed = false
+    let kind = STONE // what was placed, for its sound
+    if right && a.sim.game.held == .Lamp {
+        placed = place_lamp(mut a.sim, hit)
+        kind = LAMP
+    } else if right && a.sim.game.held == .Beacon {
+        placed = beacon_place(mut a.sim, hit)
+        kind = BEACON
+    } else if button == SDL_BUTTON_MIDDLE && a.debug {
+        placed = place_block(mut a.sim, hit, STONE)
+    }
+    if !placed { return }
+    let .Some(h) = hit else { return }
+    let at = h.block.add(h.normal)
+    if kind != STONE { a.rules.placed(a.audio.bank, at, kind, beacon_colour_at(a.sim.beacons, at) ?? 0) }
+    a.rebuild_around(at)
+}
