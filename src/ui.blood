@@ -3,9 +3,8 @@ namespace cave
 // 2D drawing in one batch: Ui.begin, then rects, text and sprites in back-to-front order, then Ui.end.
 // Units are screen pixels from the top left, rounded to whole ones. Colours are 0-1, alpha not premultiplied.
 
-priv const UI_ATLAS_W: f32 = 256.0
-priv const UI_ATLAS_H: f32 = 256.0
-priv const UI_FONT_CELL: i32 = 8 // atlas pixels, and the width and height of a character at scale 1
+priv const UI_ATLAS_W: f32 = ATLAS_W.to_f32()
+priv const UI_ATLAS_H: f32 = ATLAS_H.to_f32()
 
 // The atlas's font, in pixels: ASCII 32-95 in square cells.
 priv const UI_FONT_TOP: i32 = 64
@@ -123,12 +122,12 @@ pub fn Ui.sprite(mut ui: Ui, x: f32, y: f32, w: f32, h: f32, uv: V4, tint: V4) {
 /// The top left of a character's cell in the font, in atlas pixels. c is from ' ' to '_'.
 priv fn ui_font_cell(c: u8) -> (i32, i32) {
     let index = c.to_i32() - 32
-    (index % UI_FONT_CELLS_PER_ROW * UI_FONT_CELL, UI_FONT_TOP + index / UI_FONT_CELLS_PER_ROW * UI_FONT_CELL)
+    (index % UI_FONT_CELLS_PER_ROW * FONT_CELL, UI_FONT_TOP + index / UI_FONT_CELLS_PER_ROW * FONT_CELL)
 }
 
 /// 8 px cells times scale. Small letters show as capitals.
 pub fn Ui.text(mut ui: Ui, x: f32, y: f32, scale: f32, s: str, rgba: V4) {
-    let size = UI_FONT_CELL.to_f32() * scale
+    let size = FONT_CELL.to_f32() * scale
     let left = x
     for i in 0..s.len() {
         let byte = s.byte(i)
@@ -136,7 +135,7 @@ pub fn Ui.text(mut ui: Ui, x: f32, y: f32, scale: f32, s: str, rgba: V4) {
         if c > ' ' && c <= '_' { // else a space, or not in the font
             let (cell_x, cell_y) = ui_font_cell(c)
             let uv = v2(cell_x.to_f32() / UI_ATLAS_W, cell_y.to_f32() / UI_ATLAS_H)
-            let uv_end = v2(uv.x + UI_FONT_CELL.to_f32() / UI_ATLAS_W, uv.y + UI_FONT_CELL.to_f32() / UI_ATLAS_H)
+            let uv_end = v2(uv.x + FONT_CELL.to_f32() / UI_ATLAS_W, uv.y + FONT_CELL.to_f32() / UI_ATLAS_H)
             ui_quad(mut ui, left, y, size, size, uv, uv_end, rgba)
         }
         left += size
@@ -149,16 +148,16 @@ pub fn Ui.glyph_rows(mut ui: Ui, x: f32, y: f32, scale: f32, c: u8, from: i32, r
     let (cell_x, cell_y) = ui_font_cell(c)
     let u = cell_x.to_f32() / UI_ATLAS_W
     let v = (cell_y + from).to_f32() / UI_ATLAS_H
-    ui_quad(mut ui, x, fma(from.to_f32(), scale, y), UI_FONT_CELL.to_f32() * scale, rows.to_f32() * scale, v2(u, v),
-        v2(u + UI_FONT_CELL.to_f32() / UI_ATLAS_W, v + rows.to_f32() / UI_ATLAS_H), rgba)
+    ui_quad(mut ui, x, fma(from.to_f32(), scale, y), FONT_CELL.to_f32() * scale, rows.to_f32() * scale, v2(u, v),
+        v2(u + FONT_CELL.to_f32() / UI_ATLAS_W, v + rows.to_f32() / UI_ATLAS_H), rgba)
 }
 
 pub fn Ui.icon(mut ui: Ui, x: f32, y: f32, scale: f32, icon: UiIcon) {
-    let u = (UI_ICONS_LEFT + icon.index() * UI_FONT_CELL).to_f32() / UI_ATLAS_W
+    let u = (UI_ICONS_LEFT + icon.index() * FONT_CELL).to_f32() / UI_ATLAS_W
     let v = UI_ICONS_TOP.to_f32() / UI_ATLAS_H
-    let side = UI_FONT_CELL.to_f32() * scale
+    let side = FONT_CELL.to_f32() * scale
     ui.sprite(x, y, side, side,
-        v4(u, v, u + UI_FONT_CELL.to_f32() / UI_ATLAS_W, v + UI_FONT_CELL.to_f32() / UI_ATLAS_H), v4(1.0, 1.0, 1.0, 1.0))
+        v4(u, v, u + FONT_CELL.to_f32() / UI_ATLAS_W, v + FONT_CELL.to_f32() / UI_ATLAS_H), v4(1.0, 1.0, 1.0, 1.0))
 }
 
 priv fn ui_shaded(c: V4, k: f32) -> V4 {
@@ -185,7 +184,7 @@ pub fn Ui.screw(mut ui: Ui, x: i32, y: i32, scale: i32, paint: V4) {
 }
 
 pub fn ui_text_width(s: str, scale: f32) -> f32 {
-    (s.len() * UI_FONT_CELL.to_u64()).to_f32() * scale
+    (s.len() * FONT_CELL.to_u64()).to_f32() * scale
 }
 
 /// Draws the batch; crt darkens every third pixel row.

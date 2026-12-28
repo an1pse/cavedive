@@ -35,7 +35,7 @@ priv const CUBE: f32 = 0.056 // the lattice step, and about a cube's size
 priv const SHELL_SEED: u32 = 5
 priv const RAGGED: f32 = 0.42 // how readily cubes are torn out
 priv const STRAND_STEP: f32 = 0.036 // between a strand's cubes, and the size of its first
-priv const CLIMB_SPEED: f32 = 0.07 // of the inner orbs, climbs/s
+priv const ORB_CLIMB_SPEED: f32 = 0.07 // of the inner orbs, climbs/s
 priv const RING_SPEED_CALM: f32 = 0.5 // radians/s
 priv const RING_SPEED_HUNT: f32 = 2.5
 priv const RING_RADIUS: f32 = 0.62
@@ -75,14 +75,6 @@ priv const ARM_CAPSULES: [ShroudCapsule; 4] = [
     ShroudCapsule { a: V3 { x: 0.52, y: 1.15, z: 0.12 }, b: V3 { x: 0.5, y: 0.6, z: 0.2 }, ra: 0.055, rb: 0.03, part: SHROUD_RIGHT_ARM }
 ]
 
-// cglm's distance summed the squares unfused, unlike its dot.
-priv fn shroud_distance(a: V3, b: V3) -> f32 {
-    let dx = a.x - b.x
-    let dy = a.y - b.y
-    let dz = a.z - b.z
-    std.f32.sqrt(dx * dx + dy * dy + dz * dz)
-}
-
 /// The nearest of the arms' capsules.
 priv fn shroud_arms(p: V3) -> ShroudSurface {
     let best = ShroudSurface { dist: std.f32.INFINITY, t: 0.0, part: SHROUD_BODY }
@@ -91,7 +83,7 @@ priv fn shroud_arms(p: V3) -> ShroudSurface {
         let d = c.b.sub(c.a)
         let q = p.sub(c.a)
         let t = std.f32.min(std.f32.max(q.dot(d) / d.norm2(), 0.0), 1.0)
-        let dist = shroud_distance(q, d.scale(t)) - fma(c.rb - c.ra, t, c.ra)
+        let dist = q.distance(d.scale(t)) - fma(c.rb - c.ra, t, c.ra)
         if dist < best.dist { best = ShroudSurface { dist, t, part: c.part } }
     }
     best
@@ -212,7 +204,7 @@ pub fn shroud_orbs(time: f32, anger: f32, seed: u32) -> [ShroudOrb; 13] {
         let radius: f32 = 0.0
         if i < 5 { // climbing inside the split, fading in at the bottom and out at the top
             let n = i.to_f32()
-            let u = fma(now, CLIMB_SPEED, n / 5.0)
+            let u = fma(now, ORB_CLIMB_SPEED, n / 5.0)
             u -= std.f32.floor(u)
             at = v3(0.05 * sin(fma(n, 2.3, now * 0.7)), fma(1.15, u, 0.75), fma(0.04, cos(n * 3.0), 0.12))
             radius = (0.05 + 0.035 * ((i * 2) % 3).to_f32() / 2.0) * std.f32.min(1.0, std.f32.min(6.0 * u, 6.0 * (1.0 - u)))

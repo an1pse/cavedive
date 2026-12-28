@@ -2,8 +2,6 @@ namespace cave
 
 // Pictures, and the textures made of them.
 
-priv const LOADED_ATLAS_W: i32 = 256
-priv const LOADED_ATLAS_H: i32 = 256
 
 /// A PNG from the app bundle's Resources folder (elsewhere, from beside the program). .None, said on stderr, on failure.
 pub fn picture_load(name: str) -> Option<Picture> needs { Sdl, std.sys.Fs, std.sys.Stdio } {
@@ -41,8 +39,8 @@ pub fn atlas_load() -> Option<u32> needs { Sdl, Gl, std.sys.Fs, std.sys.Stdio } 
     let picture = picture_load("atlas.png")?
     let w = picture.width
     let h = picture.height
-    if w != LOADED_ATLAS_W || h != LOADED_ATLAS_H {
-        std.sys.Stdio.eprintln("The texture atlas atlas.png is ${w}x$h, expected ${LOADED_ATLAS_W}x$LOADED_ATLAS_H")
+    if w != ATLAS_W || h != ATLAS_H {
+        std.sys.Stdio.eprintln("The texture atlas atlas.png is ${w}x$h, expected ${ATLAS_W}x$ATLAS_H")
         return .None
     }
     .Some(texture_create(picture.rgba, w, h))
