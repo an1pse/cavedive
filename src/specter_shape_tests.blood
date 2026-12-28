@@ -1,0 +1,56 @@
+namespace cave
+
+test "the shroud's cubes are the same every time, within its bounds, split down the front" {
+    let a = shroud_build()
+    let n = a.len()
+    assert n > 800 && n < SHROUD_MAX_CUBES
+    let b = shroud_build()
+    assert b.len() == n
+    for i in 0..n { assert a[i] == b[i] }
+    let parts: [i32; 5] = [0; 5]
+    for c in a {
+        assert std.f32.hypot(c.at.x, c.at.z) <= 0.95 && c.at.y >= 0.0 && c.at.y <= 2.4
+        assert c.part <= SHROUD_STRAND && c.size > 0.0 && c.edge >= 0.0 && c.edge <= 1.0
+        if c.part <= SHROUD_STRAND { parts[c.part.to_u64()] += 1 }
+        // The split down the front.
+        assert !(c.part == SHROUD_BODY && c.at.x.abs() < 0.03 && (c.at.y - 1.4).abs() < 0.06 && c.at.z > 0.2)
+    }
+    for i in 0..5 { assert parts[i] > 0 }
+}
+
+test "the inner orbs stay in the split, and the ring widens with anger and circles the body" {
+    let out_calm: f32 = 0.0
+    let out_angry: f32 = 0.0
+    let back: f32 = 0.0
+    let front: f32 = 0.0
+    for step in 0..100 {
+        let calm = shroud_orbs(step.to_f32() * 0.37, 0.0, 7)
+        let angry = shroud_orbs(step.to_f32() * 0.37, 1.0, 7)
+        for i in 0..SHROUD_ORBS {
+            assert calm[i].radius >= 0.0 && calm[i].radius <= 0.1 && angry[i].radius >= 0.0 && angry[i].radius <= 0.1
+            if i < 5 {
+                assert calm[i].at.x.abs() <= 0.15 && angry[i].at.x.abs() <= 0.15
+                continue
+            }
+            out_calm += std.f32.hypot(calm[i].at.x, calm[i].at.z)
+            out_angry += std.f32.hypot(angry[i].at.x, angry[i].at.z)
+            back = std.f32.min(back, calm[i].at.z)
+            front = std.f32.max(front, calm[i].at.z)
+        }
+    }
+    assert out_angry > out_calm
+    assert back < -0.3 && front > 0.3
+}
+
+// The C game's cubes, which hold no rounding of the maths library.
+test "the shroud is the C game's, to the bit" {
+    let h: u64 = 1469598103934665603
+    let cubes = shroud_build()
+    for c in cubes {
+        for f in [c.at.x, c.at.y, c.at.z, c.size, c.edge, c.h, c.k, c.along, c.part.to_f32()] {
+            h = (h ^ f.to_bits().to_u64()).wrapping_mul(1099511628211)
+        }
+    }
+    assert cubes.len() == 969
+    assert h == 0xb1f987e632a90158
+}

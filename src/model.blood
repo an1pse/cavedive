@@ -1,0 +1,303 @@
+namespace cave
+
+// Box models, drawn from the generated data in models_data.blood (tools/gen_models.py). Coordinates are in blocks. World models
+// are relative to their cell's centre, with the floor at y = -0.5; the machine to the centre of the cell at the world's
+// machine_origin, spanning -0.5 to 2.5; held models stand in their own space, the body's back at the origin, pointing -z.
+
+/// Position in the chunk or model (3), normal (3), atlas UV (2).
+pub const VERTEX_FLOATS: u64 = 8
+
+// UV (0, 0) is the PNG's top-left corner, and v grows downward. Every u divides by ATLAS_W and every v by ATLAS_H.
+pub const ATLAS_W: i32 = 256 // pixels
+pub const ATLAS_H: i32 = 256
+pub const ATLAS_TILES_PER_ROW: i32 = 8
+pub const ATLAS_TILE_TEXELS: i32 = 16
+pub const ATLAS_TILE_U: f32 = 0.0625 // a tile's size in UV units
+pub const ATLAS_TILE_V: f32 = 0.0625
+
+pub fn atlas_tile_origin(tile: i32) -> V2 {
+    v2((tile % ATLAS_TILES_PER_ROW).to_f32() * ATLAS_TILE_U, (tile / ATLAS_TILES_PER_ROW).to_f32() * ATLAS_TILE_V)
+}
+
+/// A face of a cube. `right` and `up` are the texture's axes as seen from outside the cube, and right x up = normal.
+@derive(Copy)
+pub struct CubeFace {
+    pub normal: Cell
+    pub right: Cell
+    pub up: Cell
+}
+
+/// In the order that meshes and models list them.
+pub const CUBE_FACES: [CubeFace; 6] = [
+    CubeFace { normal: Cell { x: 0, y: 0, z: -1 }, right: Cell { x: -1, y: 0, z: 0 }, up: Cell { x: 0, y: 1, z: 0 } }
+    CubeFace { normal: Cell { x: 0, y: 0, z: 1 }, right: Cell { x: 1, y: 0, z: 0 }, up: Cell { x: 0, y: 1, z: 0 } }
+    CubeFace { normal: Cell { x: -1, y: 0, z: 0 }, right: Cell { x: 0, y: 0, z: 1 }, up: Cell { x: 0, y: 1, z: 0 } }
+    CubeFace { normal: Cell { x: 1, y: 0, z: 0 }, right: Cell { x: 0, y: 0, z: -1 }, up: Cell { x: 0, y: 1, z: 0 } }
+    CubeFace { normal: Cell { x: 0, y: -1, z: 0 }, right: Cell { x: 1, y: 0, z: 0 }, up: Cell { x: 0, y: 0, z: 1 } }
+    CubeFace { normal: Cell { x: 0, y: 1, z: 0 }, right: Cell { x: 1, y: 0, z: 0 }, up: Cell { x: 0, y: 0, z: -1 } }
+]
+
+/// Two counter-clockwise triangles, as positions along (right, up).
+priv const FACE_CORNERS: [[i32; 2]; 6] = [[-1, -1], [1, -1], [1, 1], [1, 1], [-1, 1], [-1, -1]]
+
+/// The held ones stay last and in order.
+@derive(Copy, Eq, Show)
+pub enum ModelId { Lamp, Cache, Beacon, Machine, RoomLight, Drill0, Drill1, Drill2, HeldLamp, HeldLadder, HeldBeacon }
+
+pub const ALL_MODELS: [ModelId; 11] = [.Lamp, .Cache, .Beacon, .Machine, .RoomLight, .Drill0, .Drill1, .Drill2, .HeldLamp, .HeldLadder, .HeldBeacon]
+
+@derive(Copy, Eq)
+pub enum ModelPart { Body, Emitter, Gem }
+
+/// The faces are in the order of CUBE_FACES; uv is in atlas pixels (x0, y0, x1, y1).
+@derive(Copy)
+pub struct ModelBox {
+    pub lo: V3
+    pub hi: V3
+    pub uv: [[u16; 4]; 6]
+    pub part: ModelPart
+}
+
+/// A model's boxes are MODEL_BOXES[first .. first + count], and lo and hi bound them.
+@derive(Copy)
+pub struct ModelDef {
+    pub first: u64
+    pub count: u64
+    pub lo: V3
+    pub hi: V3
+}
+
+pub fn model_def(id: ModelId) -> ModelDef {
+    match id {
+        .Lamp => ModelDef { first: MODEL_LAMP_FIRST, count: MODEL_LAMP_COUNT, lo: MODEL_LAMP_LO, hi: MODEL_LAMP_HI }
+        .Cache => ModelDef { first: MODEL_CACHE_FIRST, count: MODEL_CACHE_COUNT, lo: MODEL_CACHE_LO, hi: MODEL_CACHE_HI }
+        .Beacon => ModelDef { first: MODEL_BEACON_FIRST, count: MODEL_BEACON_COUNT, lo: MODEL_BEACON_LO, hi: MODEL_BEACON_HI }
+        .Machine => ModelDef { first: MODEL_MACHINE_FIRST, count: MODEL_MACHINE_COUNT, lo: MODEL_MACHINE_LO, hi: MODEL_MACHINE_HI }
+        .RoomLight => ModelDef {
+            first: MODEL_ROOM_LIGHT_FIRST, count: MODEL_ROOM_LIGHT_COUNT, lo: MODEL_ROOM_LIGHT_LO, hi: MODEL_ROOM_LIGHT_HI
+        }
+        .Drill0 => ModelDef { first: MODEL_DRILL0_FIRST, count: MODEL_DRILL0_COUNT, lo: MODEL_DRILL0_LO, hi: MODEL_DRILL0_HI }
+        .Drill1 => ModelDef { first: MODEL_DRILL1_FIRST, count: MODEL_DRILL1_COUNT, lo: MODEL_DRILL1_LO, hi: MODEL_DRILL1_HI }
+        .Drill2 => ModelDef { first: MODEL_DRILL2_FIRST, count: MODEL_DRILL2_COUNT, lo: MODEL_DRILL2_LO, hi: MODEL_DRILL2_HI }
+        .HeldLamp => ModelDef {
+            first: MODEL_HELD_LAMP_FIRST, count: MODEL_HELD_LAMP_COUNT, lo: MODEL_HELD_LAMP_LO, hi: MODEL_HELD_LAMP_HI
+        }
+        .HeldLadder => ModelDef {
+            first: MODEL_HELD_LADDER_FIRST, count: MODEL_HELD_LADDER_COUNT, lo: MODEL_HELD_LADDER_LO, hi: MODEL_HELD_LADDER_HI
+        }
+        .HeldBeacon => ModelDef {
+            first: MODEL_HELD_BEACON_FIRST, count: MODEL_HELD_BEACON_COUNT, lo: MODEL_HELD_BEACON_LO, hi: MODEL_HELD_BEACON_HI
+        }
+    }
+}
+
+/// Vertices, VERTEX_FLOATS floats each.
+pub struct Mesh {
+    pub items: Vec<f32>
+}
+
+/// Appends one face of a box as 6 vertices. uv0 is the texture's top left, as seen from outside the box.
+pub fn box_face(mut m: Mesh, face: u64, lo: V3, hi: V3, uv0: V2, uv1: V2) {
+    let f = CUBE_FACES[face]
+    for i in 0..6 {
+        let s = FACE_CORNERS[i][0]
+        let t = FACE_CORNERS[i][1]
+        for a in 0..3 {
+            m.items.push(if f.normal.at(a) + s * f.right.at(a) + t * f.up.at(a) > 0 { hi.at(a) } else { lo.at(a) })
+        }
+        for a in 0..3 { m.items.push(f.normal.at(a).to_f32()) }
+        m.items.push(if s > 0 { uv1.x } else { uv0.x })
+        m.items.push(if t > 0 { uv0.y } else { uv1.y })
+    }
+}
+
+// Keeps interpolated UVs off the region's edge, as the mesher does for tiles.
+priv const MODEL_TEXEL_INSET: f32 = 0.03125
+
+/// Only the boxes of the emitter, or only the others; .None for every box.
+priv fn emit_boxes(mut m: Mesh, id: ModelId, gem_colour: i32, at: V3, emitter: Option<bool>) -> i32 {
+    let def = model_def(id)
+    let gem_shift = std.num.max(gem_colour, 0).to_f32() * MODEL_GEM_STRIDE.to_f32() / ATLAS_W.to_f32()
+    let w = ATLAS_W.to_f32()
+    let h = ATLAS_H.to_f32()
+    m.items.reserve(def.count * 36 * VERTEX_FLOATS)
+    let added: i32 = 0
+    for i in def.first..def.first + def.count {
+        let b = MODEL_BOXES[i]
+        if emitter is .Some(wanted) {
+            if (b.part == .Emitter) != wanted { continue }
+        }
+        let lo = at.add(b.lo)
+        let hi = at.add(b.hi)
+        let shift: f32 = if b.part == .Gem { gem_shift } else { 0.0 }
+        for face in 0..6 {
+            let uv = b.uv[face]
+            let uv0 = v2(uv[0].to_f32() / w + MODEL_TEXEL_INSET / w + shift, uv[1].to_f32() / h + MODEL_TEXEL_INSET / h)
+            let uv1 = v2(uv[2].to_f32() / w - MODEL_TEXEL_INSET / w + shift, uv[3].to_f32() / h - MODEL_TEXEL_INSET / h)
+            box_face(mut m, face, lo, hi, uv0, uv1)
+            added += 6
+        }
+    }
+    added
+}
+
+/// Appends every face of every box of a model, moved by `at`. Gem faces take the art of beacon colour gem_colour (-1 counts
+/// as 0). Returns the vertices added.
+pub fn model_emit(mut m: Mesh, id: ModelId, gem_colour: i32, at: V3) -> i32 { emit_boxes(mut m, id, gem_colour, at, .None) }
+
+/// The same for the boxes of one part of a held model: those of the drill's emitter when `emitter`, all the others when not.
+pub fn model_emit_part(mut m: Mesh, id: ModelId, emitter: bool) -> i32 { emit_boxes(mut m, id, 0, V3 {}, .Some(emitter)) }
+
+/// Appends a mesh of a picture of w by h RGBA pixels: one cube per pixel with alpha >= 128, one pixel thick, faces between two
+/// filled pixels left out. The picture is one unit tall, centred across, with its bottom row at y = 0. Returns the vertices
+/// added.
+pub fn sprite_extrude(mut m: Mesh, rgba: [u8], w: i32, h: i32) -> i32 {
+    if w <= 0 || h <= 0 || w.to_u64() * h.to_u64() > rgba.len() / 4 { return 0 }
+    let px = 1.0 / h.to_f32()
+    let added: i32 = 0
+    for y in 0..h {
+        for x in 0..w {
+            if rgba[((y * w + x) * 4 + 3).to_u64()] < 128 { continue }
+            let lo = v3((x.to_f32() - w.to_f32() * 0.5) * px, (h - 1 - y).to_f32() * px, -0.5 * px)
+            let hi = v3(lo.x + px, lo.y + px, lo.z + px)
+            let uv = v2((x.to_f32() + 0.5) / w.to_f32(), (y.to_f32() + 0.5) / h.to_f32()) // every corner samples the pixel's centre
+            for face in 0..6 {
+                let n = CUBE_FACES[face].normal
+                let nx = x + n.x
+                let ny = y - n.y // the picture's rows go down
+                if n.z == 0 && nx >= 0 && nx < w && ny >= 0 && ny < h && rgba[((ny * w + nx) * 4 + 3).to_u64()] >= 128 {
+                    continue
+                }
+                box_face(mut m, face, lo, hi, uv, uv)
+                added += 6
+            }
+        }
+    }
+    added
+}
+
+/// Where the shader samples light for a point p on a face with normal n. With use_box, a p inside the box (lo, hi) moves along
+/// n to the box's face on that side; the shader's step past that face then lands in the cell outside. Otherwise p stays.
+pub fn light_sample_point(p: V3, n: V3, use_box: bool, box_lo: V3, box_hi: V3) -> V3 {
+    if !use_box { return p }
+    let eps: f32 = 1.0e-4
+    if p.x < box_lo.x - eps || p.x > box_hi.x + eps || p.y < box_lo.y - eps || p.y > box_hi.y + eps
+        || p.z < box_lo.z - eps || p.z > box_hi.z + eps {
+        return p
+    }
+    let t = std.f32.INFINITY // the distance to the first face that n leaves the box through
+    let out: Option<u64> = .None
+    for a in 0..3 {
+        if n.at(a) == 0.0 { continue }
+        let d = ((if n.at(a) > 0.0 { box_hi.at(a) } else { box_lo.at(a) }) - p.at(a)) / n.at(a)
+        if d < t {
+            t = d
+            out = .Some(a)
+        }
+    }
+    let .Some(axis) = out else { return p }
+    // The bottom and the back border rock, so a face that would leave there is lit from the front instead.
+    if n.at(axis) < 0.0 && axis != 0 { return v3(p.x, p.y, box_hi.z) }
+    v3(fma(n.x, t, p.x), fma(n.y, t, p.y), fma(n.z, t, p.z))
+}
+
+// The held pass. The model is seen through its own projection, anchored at its origin and turned so that its axis meets the
+// crosshair's ray held_aim_dist ahead: on the screen the tip points at the crosshair, and stops short of it. A drill is held close,
+// low and to the right, so that the corner of the screen cuts off its back. The other items are held further out, to be seen whole.
+// The anchor is as far in from the right edge, in half heights, as at the reference aspect. In narrower windows it keeps its share
+// of the width instead, and past HELD_MAX_ASPECT its distance from the middle, or the model would turn side-on.
+priv const HELD_FOV: f32 = 60.0 // degrees, vertical
+priv const HELD_NEAR: f32 = 0.05
+priv const HELD_FAR: f32 = 10.0
+priv const HELD_REF_ASPECT: f32 = 1.7777778 // 16:9
+priv const HELD_MAX_ASPECT: f32 = 2.4
+priv const HELD_DRILL_AIM: f32 = 3.0 // a drill's aim distance over its length: nearer 1 shows more of its side, with the tip nearer the crosshair
+priv const HELD_ITEM_AIM: f32 = 2.6 // blocks
+// A pose's dx or dy, in half screen heights per unit. The 40 units of a switch's drop take the model's highest point below the
+// screen.
+priv const HELD_OFFSET_NDC: f32 = 0.03
+// The anchors, in blocks from the eye at the reference aspect: right, down, and away along -z.
+priv const HELD_DRILL_AT: V3 = V3 { x: 0.45, y: -0.55, z: -0.05 }
+priv const HELD_ITEM_AT: V3 = V3 { x: 0.62, y: -0.32, z: -1.0 }
+
+priv fn model_is_drill(id: ModelId) -> bool { id == .Drill0 || id == .Drill1 || id == .Drill2 }
+
+/// Longer than the model, so its tip stops short of the crosshair.
+pub fn held_aim_dist(id: ModelId) -> f32 {
+    if model_is_drill(id) { HELD_DRILL_AIM * -model_def(id).lo.z } else { HELD_ITEM_AIM }
+}
+
+/// An anchor of the reference aspect, moved for this one, on whichever side it is.
+priv fn held_anchor(anchor: V3, aspect: f32) -> V3 {
+    let half_height = -anchor.z * tan(radians(HELD_FOV) / 2.0) // of the view, at the anchor's depth
+    let x = if aspect < HELD_REF_ASPECT {
+        anchor.x * (aspect / HELD_REF_ASPECT)
+    } else {
+        anchor.x + std.f32.copysign((std.f32.min(aspect, HELD_MAX_ASPECT) - HELD_REF_ASPECT) * half_height, anchor.x)
+    }
+    v3(x, anchor.y, anchor.z)
+}
+
+priv fn held_project(model: Mat4, aspect: f32, dx: f32, dy: f32) -> Mat4 {
+    let projection = mat4_perspective(radians(HELD_FOV), aspect, HELD_NEAR, HELD_FAR)
+    // Translations act on clip coordinates, where they add t * w: a constant shift on the screen.
+    let shift = Mat4.identity().translate(v3(dx * HELD_OFFSET_NDC / aspect, -dy * HELD_OFFSET_NDC, 0.0))
+    shift.mul(projection.mul(model))
+}
+
+/// The matrix of the held pass for this model in a window of this aspect, with a pose's dx and dy applied. At rest, a held
+/// model's axis (x = y = 0, pointing -z) meets the crosshair's ray held_aim_dist blocks from its origin.
+pub fn held_mvp(id: ModelId, aspect: f32, dx: f32, dy: f32) -> Mat4 {
+    let anchor = held_anchor(if model_is_drill(id) { HELD_DRILL_AT } else { HELD_ITEM_AT }, aspect)
+    // The point on the crosshair's ray (the view's -z axis) at the aim distance from the anchor, and the turn that points -z at it.
+    let dist = held_aim_dist(id)
+    let side2 = fma(anchor.x, anchor.x, anchor.y * anchor.y)
+    let yaw = asin(anchor.x / dist) // about y, then about x
+    let pitch = atan2(-anchor.y, std.f32.sqrt(fma(dist, dist, -side2)))
+    let model = Mat4.identity().translate(anchor).rotate(pitch, v3(1.0, 0.0, 0.0)).rotate(yaw, v3(0.0, 1.0, 0.0))
+    held_project(model, aspect, dx, dy)
+}
+
+/// The matrix of a drill's beam, for a box of half width 1 from the origin to (0, 0, -1): from the posed model's tip to the
+/// crosshair, which stays put while the walk moves the model.
+pub fn held_beam_mvp(id: ModelId, aspect: f32, dx: f32, dy: f32, half_width: f32) -> Mat4 {
+    let mvp = held_mvp(id, aspect, dx, dy)
+    let aim = held_mvp(id, aspect, 0.0, 0.0).mul_v4(v4(0.0, 0.0, -held_aim_dist(id), 1.0)) // where the pose doesn't reach
+    let end = mvp.inverse().mul_v4(aim)
+    let tip = model_def(id).lo.z
+    let along = Mat4.identity().translate(v3(0.0, 0.0, tip))
+    along.col[2] = v4(-end.x, -end.y, tip - end.z, 0.0)
+    mvp.mul(along.scale(v3(half_width, half_width, 1.0)))
+}
+
+// The blade stands upright in the lower left, mirrored from the picture so that its edge faces the middle, its grip cut off by
+// the screen's bottom edge. It is anchored at its grip's end and turns about that: the hand, which stays below the screen. A
+// swing carries the tip towards the crosshair and away, and is short enough to stay off the right hand. The anchor is as far
+// left as clears the HUD's bottom row at its widest in the default 1366x768 window. In 16:10 and 4:3 windows, and at larger
+// HUD scales, it covers the last counts of a full row: the owner prefers that to a blade near the middle.
+priv const BLADE_SIZE: f32 = 0.5 // blocks: a side of the picture, so some 1.4 times that from grip to tip
+priv const BLADE_TURN: f32 = -45.0 // degrees in the screen's plane, anticlockwise: stands the picture's diagonal up
+priv const BLADE_YAW: f32 = -20.0 // shows the thickness of the pixels
+priv const BLADE_AT: V3 = V3 { x: -0.48, y: -0.68, z: -1.0 }
+// At the middle of a swing, on top of the rest pose.
+priv const SWING_ROLL: f32 = -15.0
+priv const SWING_PITCH: f32 = -35.0
+
+// Corners of the blade's picture, which lies across it: the tip at the top left, the grip's end at the bottom right.
+pub const BLADE_TIP: V3 = V3 { x: -0.5, y: 1.0, z: 0.0 }
+pub const BLADE_END: V3 = V3 { x: 0.5, y: 0.0, z: 0.0 }
+
+/// As held_mvp, for the blade's mesh. swing: 0 at rest .. 1 at the end of the arc, both the rest pose.
+pub fn blade_mvp(aspect: f32, dx: f32, dy: f32, swing: f32) -> Mat4 {
+    let s = sin(PI * swing) // out and back
+    let model = Mat4.identity()
+        .translate(held_anchor(BLADE_AT, aspect))
+        .rotate(radians(SWING_ROLL) * s, v3(0.0, 0.0, 1.0))
+        .rotate(radians(SWING_PITCH) * s, v3(1.0, 0.0, 0.0))
+        .rotate(radians(BLADE_YAW), v3(0.0, 1.0, 0.0))
+        .scale(v3(BLADE_SIZE, BLADE_SIZE, BLADE_SIZE))
+        .rotate(PI, v3(0.0, 1.0, 0.0)) // half round, which mirrors the flat picture and keeps its winding
+        .rotate(radians(BLADE_TURN), v3(0.0, 0.0, 1.0))
+        .translate(BLADE_END.scale(-1.0))
+    held_project(model, aspect, dx, dy)
+}
