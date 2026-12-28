@@ -1,0 +1,65 @@
+namespace cave
+
+// The player's preferences. They outlive the save, in a file of their own: a line is a name and a whole number.
+
+priv const SETTINGS_LINE_MAX: u64 = 63 // a longer line is read in pieces of this length
+
+// A whole number as strtol reads one, with nothing but a line's end after it. One too long stays out of every range.
+priv fn settings_number(text: [u8]) -> Option<i64> {
+    let i: u64 = 0
+    while i < text.len() && (text[i] == ' ' || (text[i] >= 9 && text[i] <= 13)) { i += 1 }
+    let negative = i < text.len() && text[i] == '-'
+    if i < text.len() && (text[i] == '-' || text[i] == '+') { i += 1 }
+    let digits = i
+    let value: i64 = 0
+    while i < text.len() && text[i] >= '0' && text[i] <= '9' {
+        if value < 1_000_000 { value = value * 10 + (text[i] - '0').to_i64() }
+        i += 1
+    }
+    if i == digits || (i < text.len() && text[i] != 0 && text[i] != '\n' && text[i] != '\r') { return .None }
+    .Some(if negative { -value } else { value })
+}
+
+priv fn settings_line(mut s: Settings, line: [u8]) {
+    let space: u64 = 0
+    while space < line.len() && line[space] != ' ' {
+        if line[space] == 0 { return }
+        space += 1
+    }
+    if space == line.len() { return }
+    let .Some(value) = settings_number(line[space + 1..]) else { return }
+    let name = line[..space]
+    if name.eq(b"volume") && value >= 0 && value <= 100 { s.volume = value.to_i32() }
+    if name.eq(b"toggle_crouch") && (value == 0 || value == 1) { s.toggle_crouch = value == 1 }
+    if name.eq(b"fov") && value >= FOV_MIN.to_i64() && value <= FOV_MAX.to_i64() { s.fov = value.to_i32() }
+}
+
+/// What is missing or damaged there gets its default.
+pub fn settings_read(path: str) -> Settings needs { std.sys.Fs } {
+    let s = Settings {}
+    let text = try std.sys.Fs.read(path)
+    if text is .Ok(bytes) {
+        let start: u64 = 0
+        for i in 0..bytes.len() {
+            if bytes[i] == '\n' || i + 1 - start == SETTINGS_LINE_MAX || i + 1 == bytes.len() {
+                settings_line(mut s, bytes[start..i + 1])
+                start = i + 1
+            }
+        }
+    } // else none was written yet
+    s
+}
+
+/// False, with the reason on stderr, if it couldn't be written.
+pub fn settings_write(s: Settings, path: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let crouch: i32 = if s.toggle_crouch { 1 } else { 0 }
+    try {
+        std.sys.write_text(path, "volume ${s.volume}\ntoggle_crouch $crouch\nfov ${s.fov}\n")?
+        true
+    } catch {
+        std.sys.IoError { path: _, kind } => {
+            std.sys.Stdio.eprintln("$path: $kind")
+            false
+        }
+    }
+}

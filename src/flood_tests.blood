@@ -1,0 +1,223 @@
+namespace cave
+
+priv fn flood_test_air_box(mut w: World, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32) {
+    for z in z0..=z1 {
+        for y in y0..=y1 {
+            for x in x0..=x1 { let _ = w.write(x, y, z, AIR) }
+        }
+    }
+}
+
+// Blocks written since aren't edits.
+priv fn flood_test_empty_pool(mut f: Flood, w: World) { f.reach_fill(w, cell(0, 0, 0)) }
+
+priv fn flood_test_rock() -> World {
+    let w = World.new()
+    w.fill(STONE)
+    w
+}
+
+// Solid rock with a tunnel 1 wide and 2 high along x from 100 to 130 at y 30, z 100.
+priv fn flood_test_tunnel(mut w: World, mut f: Flood) {
+    w.fill(STONE)
+    flood_test_air_box(mut w, 100, 30, 100, 130, 31, 100)
+    flood_test_empty_pool(mut f, w)
+}
+
+priv fn flood_test_dist(mut f: Flood, w: World, goal: Cell, at: Cell) -> u8 {
+    let slot = f.toward(w, goal)
+    f.dist(slot, at)
+}
+
+test "distances along a tunnel, and the next step toward the goal" {
+    let w = World.new()
+    let f = Flood.new()
+    flood_test_tunnel(mut w, mut f)
+    let goal = cell(100, 30, 100)
+    let s = f.toward(w, goal)
+    assert f.dist(s, cell(100, 30, 100)) == 0
+    assert f.dist(s, cell(110, 30, 100)) == 10
+    assert f.dist(s, cell(124, 30, 100)) == 24
+    assert f.dist(s, cell(125, 30, 100)) == FLOOD_NONE
+    assert f.dist(s, cell(110, 31, 100)) == FLOOD_NONE // no headroom one up
+    assert f.dist(s, cell(-1, 30, 100)) == FLOOD_NONE
+    assert f.dist(s, cell(400, 30, 400)) == FLOOD_NONE
+    assert f.next(s, cell(110, 30, 100)) == .Some(cell(109, 30, 100))
+    assert f.next(s, goal).is_none()
+    assert f.next(s, cell(110, 31, 100)).is_none()
+}
+
+test "the way follows a bend" {
+    let w = flood_test_rock()
+    let f = Flood.new()
+    // 6 along x, then 6 along z
+    flood_test_air_box(mut w, 100, 30, 100, 106, 31, 100)
+    flood_test_air_box(mut w, 106, 30, 100, 106, 31, 106)
+    flood_test_empty_pool(mut f, w)
+    assert flood_test_dist(mut f, w, cell(100, 30, 100), cell(106, 30, 106)) == 12
+}
+
+test "lamps, caches, ladders and beacons let a body pass; bridges and rock don't" {
+    let w = World.new()
+    let f = Flood.new()
+    let cases: [(u8, bool); 6] = [(LAMP, true), (CACHE, true), (LADDER_PZ, true), (BEACON, true), (BRIDGE_X, false), (STONE, false)]
+    for c in cases {
+        for y in 30i32..=31 { // in the foot cell, then the head cell
+            flood_test_tunnel(mut w, mut f)
+            let _ = w.write(105, y, 100, c.0)
+            let want: u8 = if c.1 { 10 } else { FLOOD_NONE }
+            assert flood_test_dist(mut f, w, cell(100, 30, 100), cell(110, 30, 100)) == want
+        }
+    }
+}
+
+test "a goal where no body fits moves to the nearest cell within 2, below first" {
+    let w = World.new()
+    let f = Flood.new()
+    flood_test_tunnel(mut w, mut f)
+    let there = cell(110, 30, 100)
+    assert flood_test_dist(mut f, w, cell(110, 31, 100), there) == 0 // the head cell: the goal is the one below
+    assert flood_test_dist(mut f, w, cell(110, 29, 100), there) == 0 // in the floor: the one above
+    assert flood_test_dist(mut f, w, cell(110, 30, 102), there) == 0 // 2 to the side
+    assert flood_test_dist(mut f, w, cell(110, 30, 103), there) == FLOOD_NONE // 3 is too far
+    // 1 above beats 2 below
+    w.fill(STONE)
+    flood_test_air_box(mut w, 100, 28, 100, 100, 29, 100)
+    flood_test_air_box(mut w, 100, 31, 100, 100, 32, 100)
+    flood_test_empty_pool(mut f, w)
+    assert flood_test_dist(mut f, w, cell(100, 30, 100), cell(100, 31, 100)) == 0
+    assert flood_test_dist(mut f, w, cell(100, 30, 100), cell(100, 28, 100)) == FLOOD_NONE
+    // 1 below and 1 to the side fit alike: below wins
+    w.fill(STONE)
+    flood_test_air_box(mut w, 100, 29, 100, 100, 30, 100)
+    flood_test_air_box(mut w, 101, 30, 100, 101, 31, 100)
+    flood_test_empty_pool(mut f, w)
+    assert flood_test_dist(mut f, w, cell(100, 30, 100), cell(100, 29, 100)) == 0
+    assert flood_test_dist(mut f, w, cell(100, 30, 100), cell(101, 30, 100)) == FLOOD_NONE
+}
+
+test "the pool keeps the 8 goals asked for last" {
+    let w = World.new()
+    let f = Flood.new()
+    flood_test_tunnel(mut w, mut f)
+    let first = cell(100, 30, 100)
+    assert !f.ready(w, first)
+    let s = f.toward(w, first)
+    assert f.ready(w, first)
+    for i in 1i32..=7 { let _ = f.toward(w, cell(100 + i, 30, 100)) }
+    assert f.ready(w, first)
+    assert f.dist(s, cell(110, 30, 100)) == 10
+    let _ = f.toward(w, cell(108, 30, 100)) // the eighth other goal
+    assert !f.ready(w, first)
+    assert f.ready(w, cell(101, 30, 100))
+    assert flood_test_dist(mut f, w, first, cell(110, 30, 100)) == 10
+    // asking again keeps a flood: the oldest goes instead
+    flood_test_tunnel(mut w, mut f)
+    for i in 0i32..8 { let _ = f.toward(w, cell(100 + i, 30, 100)) }
+    let _ = f.toward(w, first)
+    let _ = f.toward(w, cell(108, 30, 100))
+    assert f.ready(w, first)
+    assert !f.ready(w, cell(101, 30, 100))
+}
+
+// A new or loaded world has the same count of edits as the last, so reach_fill has to forget the floods.
+test "reach_fill forgets the floods, and knows which bodies are joined" {
+    let w = World.new()
+    let f = Flood.new()
+    flood_test_tunnel(mut w, mut f)
+    let goal = cell(100, 30, 100)
+    assert flood_test_dist(mut f, w, goal, cell(110, 30, 100)) == 10
+    let _ = w.write(105, 30, 100, STONE)
+    assert f.ready(w, goal)
+    f.reach_fill(w, goal)
+    assert !f.ready(w, goal)
+    assert flood_test_dist(mut f, w, goal, cell(110, 30, 100)) == FLOOD_NONE
+    assert f.reach_has(cell(104, 30, 100))
+    assert !f.reach_has(cell(106, 30, 100))
+    assert !f.reach_has(cell(104, 31, 100))
+}
+
+// Two parallel tunnels with one block of rock between, joined 20 steps away.
+test "a dug wall opens the new way at once" {
+    let w = flood_test_rock()
+    let f = Flood.new()
+    flood_test_air_box(mut w, 100, 30, 100, 120, 31, 100)
+    flood_test_air_box(mut w, 100, 30, 102, 120, 31, 102)
+    flood_test_air_box(mut w, 120, 30, 101, 120, 31, 101)
+    flood_test_empty_pool(mut f, w)
+    let goal = cell(110, 30, 100)
+    assert flood_test_dist(mut f, w, goal, cell(110, 30, 102)) >= 20
+    let _ = w.edit(110, 30, 101, AIR)
+    let _ = w.edit(110, 31, 101, AIR)
+    assert !f.ready(w, goal)
+    assert flood_test_dist(mut f, w, goal, cell(110, 30, 102)) == 2
+}
+
+test "the world's edges" {
+    let w = World.new()
+    let f = Flood.new()
+    flood_test_empty_pool(mut f, w)
+    let far = WORLD_BLOCKS - 1
+    let top = CHUNK_SIZE - 1
+    assert body_fits(w, cell(0, 0, 0))
+    assert !body_fits(w, cell(0, top, 0))
+    assert !body_fits(w, cell(-1, 0, 0))
+    assert !body_fits(w, cell(0, -1, 0))
+    assert !body_fits(w, cell(far + 1, 0, 0))
+    assert flood_test_dist(mut f, w, cell(0, 0, 0), cell(3, 3, 3)) == 9
+    assert flood_test_dist(mut f, w, cell(0, 0, 0), cell(-1, 0, 0)) == FLOOD_NONE
+    assert flood_test_dist(mut f, w, cell(far, top, far), cell(far, top - 1, far)) == 0
+    assert flood_test_dist(mut f, w, cell(far, top, far), cell(far, top, far)) == FLOOD_NONE
+    assert flood_test_dist(mut f, w, cell(-1, 0, far + 1), cell(0, 0, far)) == 0 // outside, within 2
+    assert flood_test_dist(mut f, w, cell(-100, 30, 100), cell(0, 30, 100)) == FLOOD_NONE
+    assert f.reach_has(cell(0, 0, 0))
+    assert f.reach_has(cell(far, top - 1, far))
+    assert !f.reach_has(cell(0, top, 0))
+    assert !f.reach_has(cell(-1, 0, 0))
+    assert !f.reach_has(cell(0, 0, far + 1))
+}
+
+test "in the real world most bodies are joined to the room, and open caves flood" {
+    let w = World.new()
+    w.generate(WORLD_SEED)
+    let f = Flood.new()
+    f.reach_fill(w, cell(256, 45, 258))
+    let fit: u64 = 0
+    let reached: u64 = 0
+    let open: Vec<Cell> = [] // every 101st reached cell
+    for z in 0..WORLD_BLOCKS {
+        for y in 0..CHUNK_SIZE {
+            for x in 0..WORLD_BLOCKS {
+                let c = cell(x, y, z)
+                if !body_fits(w, c) { continue }
+                fit += 1
+                if !f.reach_has(c) { continue }
+                if reached % 101 == 0 && open.len() < 4096 { open.push(c) }
+                reached += 1
+            }
+        }
+    }
+    assert reached.to_f64() > fit.to_f64() * 0.9
+    assert reached < fit
+    // The 9 most open of the samples.
+    let cells: [u64; 9] = [0; 9]
+    for c in open {
+        let s = f.toward(w, c)
+        let n: u64 = 0
+        for dz in -FLOOD_RADIUS..=FLOOD_RADIUS {
+            for dy in -FLOOD_RADIUS..=FLOOD_RADIUS {
+                for dx in -FLOOD_RADIUS..=FLOOD_RADIUS {
+                    if f.dist(s, c.add(cell(dx, dy, dz))) != FLOOD_NONE { n += 1 }
+                }
+            }
+        }
+        let least: u64 = 0
+        for k in 1..9 {
+            if cells[k] < cells[least] { least = k }
+        }
+        if n > cells[least] {
+            cells[least] = n
+        }
+    }
+    assert cells[8] > 0
+}

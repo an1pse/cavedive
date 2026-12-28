@@ -1,0 +1,53 @@
+namespace cave
+
+priv fn settings_test_read(path: str, text: str) -> Settings needs { std.sys.Fs } {
+    let wrote = try std.sys.write_text(path, text)
+    assert wrote.is_ok()
+    settings_read(path)
+}
+
+priv fn expect_settings(s: Settings, volume: i32, toggle: bool, fov: i32) {
+    assert s.volume == volume
+    assert s.toggle_crouch == toggle
+    assert s.fov == fov
+}
+
+test "what is written is read back" {
+    expect_settings(Settings {}, 100, false, 50)
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-settings")?
+        let path = "${dir.path()}/settings.txt"
+        assert settings_write(Settings { volume: 35, toggle_crouch: true, fov: 90 }, path)
+        expect_settings(settings_read(path), 35, true, 90)
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+test "a damaged value falls back by itself" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-settings")?
+        let path = "${dir.path()}/settings.txt"
+        expect_settings(settings_test_read(path, ""), 100, false, 50)
+        expect_settings(settings_test_read(path, "volume 101\ntoggle_crouch 1\nfov 39\n"), 100, true, 50)
+        expect_settings(settings_test_read(path, "volume -1\ntoggle_crouch 2\nfov 91\n"), 100, false, 50)
+        expect_settings(
+            settings_test_read(path, "volume 20x\nfov\n\nfov 99999999999999999999999\nother 3\ntoggle_crouch yes"),
+            100, false, 50,
+        )
+        expect_settings(settings_test_read(path, "fov 40\r\nvolume 0"), 0, false, 40)
+        expect_settings(
+            settings_test_read(path, "a line that is a good deal longer than any buffer that a sane reader would keep for it\nvolume 60\n"),
+            60, false, 50,
+        )
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+test "without a file the defaults hold, and a file that can't be written is reported" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-settings")?
+        expect_settings(settings_read("${dir.path()}/settings.txt"), 100, false, 50)
+        assert !settings_write(Settings {}, "${dir.path()}/no_such_folder/settings.txt")
+        std.test.TempDir.close_quiet(move dir)
+    }
+}

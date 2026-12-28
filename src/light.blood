@@ -1,0 +1,255 @@
+namespace cave
+
+// A level per cell for each channel, spread by flood fill through cells that aren't solid. Only the cells near a change are
+// worked out again.
+
+// How light looks. The voxel shader is built from these same numbers, and Light.tint_at follows its maths.
+// Plain literals only: they are pasted into the shader's source.
+pub const WARM_STRENGTH: f32 = 3.5
+pub const WARM_GREEN_DIM: f32 = 0.55 // warm light's green and blue beside a red of 1: when dim, and what full brightness adds
+pub const WARM_GREEN_RISE: f32 = 0.33
+pub const WARM_BLUE_DIM: f32 = 0.25
+pub const WARM_BLUE_RISE: f32 = 0.45
+pub const GREEN_LIGHT_R: f32 = 0.65
+pub const GREEN_LIGHT_G: f32 = 2.1
+pub const GREEN_LIGHT_B: f32 = 0.95
+pub const AMBIENT_R: f32 = 0.018
+pub const AMBIENT_G: f32 = 0.02
+pub const AMBIENT_B: f32 = 0.03
+pub const FALLOFF: f32 = 0.87 // brightness kept per level lost
+
+priv const LIGHT_MAX_LEVEL: u8 = 15
+// A changed cell holds at most LIGHT_MAX_LEVEL, so nothing further than this from it can change.
+priv const RELIGHT_RADIUS: i32 = 15
+
+// Warm light wavers as the sum of two sine waves. Speeds are in radians per second.
+priv const FLICKER_SLOW_AMOUNT: f32 = 0.025
+priv const FLICKER_SLOW_SPEED: f32 = 10.3
+priv const FLICKER_FAST_AMOUNT: f32 = 0.02
+priv const FLICKER_FAST_SPEED: f32 = 23.7
+priv const FLICKER_FAST_PHASE: f32 = 1.3
+
+priv fn light_whole_world() -> CellBox {
+    CellBox { lo: cell(0, 0, 0), hi: cell(WORLD_BLOCKS - 1, CHUNK_SIZE - 1, WORLD_BLOCKS - 1) }
+}
+
+// Saturating: a source may be placed from a camera that a capture put anywhere.
+priv fn light_box_around(c: Cell) -> CellBox {
+    let all = light_whole_world()
+    let b = all
+    for a in 0..3 {
+        b.lo = b.lo.with(a, std.num.max(std.i32.saturating_sub(c.at(a), RELIGHT_RADIUS), all.lo.at(a)))
+        b.hi = b.hi.with(a, std.num.min(std.i32.saturating_add(c.at(a), RELIGHT_RADIUS), all.hi.at(a)))
+    }
+    b
+}
+
+priv fn light_box_holds(b: CellBox, c: Cell) -> bool {
+    c.x >= b.lo.x && c.x <= b.hi.x && c.y >= b.lo.y && c.y <= b.hi.y && c.z >= b.lo.z && c.z <= b.hi.z
+}
+
+priv fn light_box_empty(b: CellBox) -> bool { b.lo.x > b.hi.x || b.lo.y > b.hi.y || b.lo.z > b.hi.z }
+
+priv fn light_mark_dirty(mut l: Light, b: CellBox) {
+    let .Some(d) = l.dirty else {
+        l.dirty = .Some(b)
+        return
+    }
+    let grown = d
+    for a in 0..3 {
+        grown.lo = grown.lo.with(a, std.num.min(b.lo.at(a), d.lo.at(a)))
+        grown.hi = grown.hi.with(a, std.num.max(b.hi.at(a), d.hi.at(a)))
+    }
+    l.dirty = .Some(grown)
+}
+
+// Lights a non-solid cell if that makes it brighter, and queues it to spread.
+@inline
+priv fn light_raise(mut grid: Vec<u8>, mut pending: Vec<Vec<u32>>, w: World, x: i32, y: i32, z: i32, level: u8) {
+    if w.solid(x, y, z) { return }
+    let i = cell_index(x, y, z)
+    if grid[i] >= level { return }
+    grid[i] = level
+    pending[level.to_u64()].push(i.to_u32())
+}
+
+// Cells wait by light level. Spreading the brightest first settles each cell once.
+priv fn light_spread(mut grid: Vec<u8>, mut pending: Vec<Vec<u32>>, w: World) {
+    let level = LIGHT_MAX_LEVEL
+    while level > 0 {
+        let at = level.to_u64()
+        if level > 1 {
+            for n in 0..pending[at].len() {
+                let i = pending[at][n].to_u64()
+                if grid[i] != level { continue } // raised again since it was queued
+                let c = cell_from_index(i)
+                let dim = level - 1
+                light_raise(mut grid, mut pending, w, c.x - 1, c.y, c.z, dim)
+                light_raise(mut grid, mut pending, w, c.x + 1, c.y, c.z, dim)
+                light_raise(mut grid, mut pending, w, c.x, c.y - 1, c.z, dim)
+                light_raise(mut grid, mut pending, w, c.x, c.y + 1, c.z, dim)
+                light_raise(mut grid, mut pending, w, c.x, c.y, c.z - 1, dim)
+                light_raise(mut grid, mut pending, w, c.x, c.y, c.z + 1, dim)
+            }
+        }
+        pending[at].clear()
+        level -= 1
+    }
+}
+
+// Puts the channel's sources inside the box into the queue.
+priv fn light_emit(mut l: Light, w: World, channel: u64, b: CellBox) {
+    if channel == LIGHT_FIXED {
+        for z in b.lo.z..=b.hi.z {
+            for y in b.lo.y..=b.hi.y {
+                for x in b.lo.x..=b.hi.x {
+                    if w.blocks[cell_index(x, y, z)] == LAMP {
+                        light_raise(mut l.grids[channel], mut l.pending, w, x, y, z, LAMP_LEVEL)
+                    }
+                }
+            }
+        }
+        if w.has_machine {
+            for i in 0..ROOM_LIGHTS {
+                let c = w.room_lights[i]
+                if light_box_holds(b, c) {
+                    light_raise(mut l.grids[channel], mut l.pending, w, c.x, c.y, c.z, ROOM_LIGHT_LEVEL)
+                }
+            }
+        }
+    } else if channel == LIGHT_GREEN {
+        let m = w.machine_light
+        if w.has_machine && light_box_holds(b, m) {
+            light_raise(mut l.grids[channel], mut l.pending, w, m.x, m.y, m.z, MACHINE_LEVEL)
+        }
+    } else {
+        let p = l.player_at
+        if l.player_level > 0 && light_box_holds(b, p) {
+            light_raise(mut l.grids[channel], mut l.pending, w, p.x, p.y, p.z, l.player_level)
+        }
+    }
+}
+
+// Queues the lit cells just outside the box, so light from beyond it flows back in.
+priv fn light_queue_border(grid: Vec<u8>, mut pending: Vec<Vec<u32>>, b: CellBox) {
+    let far = light_whole_world().hi
+    for a in 0..3 {
+        let u = (a + 1) % 3
+        let v = (a + 2) % 3
+        for side in 0..2 {
+            let c = Cell {}
+            c = c.with(a, if side == 1 { b.hi.at(a) + 1 } else { b.lo.at(a) - 1 })
+            if c.at(a) < 0 || c.at(a) > far.at(a) { continue }
+            for cu in b.lo.at(u)..=b.hi.at(u) {
+                c = c.with(u, cu)
+                for cv in b.lo.at(v)..=b.hi.at(v) {
+                    c = c.with(v, cv)
+                    let i = cell_index(c.x, c.y, c.z)
+                    if grid[i] > 0 { pending[grid[i].to_u64()].push(i.to_u32()) }
+                }
+            }
+        }
+    }
+}
+
+priv fn light_clear_box(mut grid: Vec<u8>, b: CellBox) {
+    let width = (b.hi.x - b.lo.x + 1).to_u64()
+    for z in b.lo.z..=b.hi.z {
+        for y in b.lo.y..=b.hi.y {
+            let row = cell_index(b.lo.x, y, z)
+            std.slice.fill(mut grid[row..row + width], 0)
+        }
+    }
+}
+
+// Recomputes one channel inside the box. Light outside the box must already be right.
+priv fn light_relight(mut l: Light, w: World, channel: u64, b: CellBox) {
+    if light_box_empty(b) { return }
+    light_clear_box(mut l.grids[channel], b)
+    light_queue_border(l.grids[channel], mut l.pending, b)
+    light_emit(mut l, w, channel, b)
+    light_spread(mut l.grids[channel], mut l.pending, w)
+    light_mark_dirty(mut l, b)
+}
+
+/// Dark grids and no player source; light_rebuild_all must follow.
+pub fn Light.init(mut l: Light) {
+    for channel in 0..LIGHT_CHANNELS { std.slice.fill(mut l.grids[channel], 0) }
+    l.player_level = 0
+    light_mark_dirty(mut l, light_whole_world())
+}
+
+pub fn light_rebuild_all(mut l: Light, w: World) {
+    let all = light_whole_world()
+    for channel in 0..LIGHT_CHANNELS { light_relight(mut l, w, channel, all) }
+}
+
+/// Call after every World.edit.
+pub fn light_block_changed(mut l: Light, w: World, c: Cell) {
+    let b = light_box_around(c)
+    for channel in 0..LIGHT_CHANNELS { light_relight(mut l, w, channel, b) }
+}
+
+/// Level 0 turns it off.
+pub fn light_set_player(mut l: Light, w: World, at: Cell, level: u8) {
+    let lit = std.num.min(level, LIGHT_MAX_LEVEL)
+    if lit == l.player_level && (lit == 0 || at == l.player_at) { return }
+
+    if l.player_level > 0 {
+        let old = light_box_around(l.player_at)
+        l.player_level = 0
+        light_relight(mut l, w, LIGHT_PLAYER, old)
+    }
+    if lit > 0 {
+        l.player_at = at
+        l.player_level = lit
+        light_relight(mut l, w, LIGHT_PLAYER, light_box_around(at))
+    }
+}
+
+pub fn Light.get(l: Light, channel: u64, x: i32, y: i32, z: i32) -> u8 {
+    if in_world(x, y, z) { l.grids[channel][cell_index(x, y, z)] } else { 0 }
+}
+
+/// Never counts the player's own light, lantern or lamp in hand.
+pub fn Light.claimed(l: Light, x: i32, y: i32, z: i32) -> u8 {
+    std.num.max(l.get(LIGHT_FIXED, x, y, z), l.get(LIGHT_GREEN, x, y, z))
+}
+
+/// Safe ground: the whole machine room, or claimed light at CLAIM_LEVEL or above.
+pub fn territory_claimed(l: Light, w: World, x: i32, y: i32, z: i32) -> bool {
+    w.in_room(x, y, z) || l.claimed(x, y, z) >= CLAIM_LEVEL
+}
+
+/// The box of changes since the last call.
+pub fn Light.take_dirty(mut l: Light) -> Option<CellBox> {
+    let out = l.dirty
+    l.dirty = .None
+    out
+}
+
+/// What warm light's brightness is multiplied by, around 1. Takes game time, not wall clock, so captures are repeatable.
+pub fn light_flicker(game_time: f32) -> f32 {
+    let slow = fma(FLICKER_SLOW_AMOUNT, sin(game_time * FLICKER_SLOW_SPEED), 1.0)
+    fma(FLICKER_FAST_AMOUNT, sin(fma(game_time, FLICKER_FAST_SPEED, FLICKER_FAST_PHASE)), slow)
+}
+
+// This and the sum in Light.tint_at are the voxel fragment shader's, so change them together.
+priv fn light_brightness(level: u8) -> f32 {
+    let darkest = pow(FALLOFF, LIGHT_MAX_LEVEL.to_f32())
+    std.f32.max((pow(FALLOFF, (LIGHT_MAX_LEVEL - level).to_f32()) - darkest) / (1.0 - darkest), 0.0)
+}
+
+/// What the voxel shader multiplies a texel by; can exceed 1.
+pub fn Light.tint_at(l: Light, c: Cell, flicker: f32) -> V3 {
+    let fixed = l.get(LIGHT_FIXED, c.x, c.y, c.z)
+    let player = l.get(LIGHT_PLAYER, c.x, c.y, c.z)
+    let b = light_brightness(std.num.max(fixed, player)) * flicker
+    let warm = b * WARM_STRENGTH
+    let green = light_brightness(l.get(LIGHT_GREEN, c.x, c.y, c.z))
+    v3(
+        fma(GREEN_LIGHT_R, green, warm) + AMBIENT_R,
+        fma(fma(WARM_GREEN_RISE * b, b, WARM_GREEN_DIM), warm, GREEN_LIGHT_G * green) + AMBIENT_G,
+        fma(fma(WARM_BLUE_RISE * b, b, WARM_BLUE_DIM), warm, GREEN_LIGHT_B * green) + AMBIENT_B,
+    )
+}

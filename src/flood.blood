@@ -1,0 +1,175 @@
+namespace cave
+
+// Distance and the way through open cells, for bodies 1 wide and 2 high: who hears a noise, and which way a specter runs.
+// A cell is the body's lower one.
+
+priv const FLOOD_SIDE: i32 = 49 // 2 * FLOOD_RADIUS + 1
+priv const FLOOD_CUBE: u64 = 117_649 // FLOOD_SIDE cubed
+priv const FLOOD_GOAL_SNAP: i32 = 2 // how far a goal where no body fits may move
+priv const FLOOD_STEPS: [Cell; 6] = [
+    Cell { x: -1, y: 0, z: 0 },
+    Cell { x: 1, y: 0, z: 0 },
+    Cell { x: 0, y: -1, z: 0 },
+    Cell { x: 0, y: 1, z: 0 },
+    Cell { x: 0, y: 0, z: -1 },
+    Cell { x: 0, y: 0, z: 1 },
+]
+
+// Cells asked about may be anywhere, so these wrap: whatever wraps round is outside the world or the cube all the same.
+priv fn flood_offset(a: Cell, x: i32, y: i32, z: i32) -> Cell {
+    cell(a.x.wrapping_add(x), a.y.wrapping_add(y), a.z.wrapping_add(z))
+}
+
+/// Neither this cell nor the one above stops the player.
+pub fn body_fits(w: World, c: Cell) -> bool {
+    !w.blocks_player(c.x, c.y, c.z) && !w.blocks_player(c.x, c.y.wrapping_add(1), c.z)
+}
+
+// The nearest cell to `at` where a body fits, the lower of two as near.
+priv fn flood_nearest_fit(w: World, at: Cell) -> Option<Cell> {
+    for r in 0..=FLOOD_GOAL_SNAP * FLOOD_GOAL_SNAP {
+        for dy in -FLOOD_GOAL_SNAP..=FLOOD_GOAL_SNAP {
+            for dx in -FLOOD_GOAL_SNAP..=FLOOD_GOAL_SNAP {
+                for dz in -FLOOD_GOAL_SNAP..=FLOOD_GOAL_SNAP {
+                    if dx * dx + dy * dy + dz * dz != r { continue }
+                    let c = flood_offset(at, dx, dy, dz)
+                    if body_fits(w, c) { return .Some(c) }
+                }
+            }
+        }
+    }
+    .None
+}
+
+// Where the cell is in a field's dist; None outside the cube.
+priv fn flood_cube_index(lo: Cell, c: Cell) -> Option<u64> {
+    let x = c.x.wrapping_sub(lo.x)
+    let y = c.y.wrapping_sub(lo.y)
+    let z = c.z.wrapping_sub(lo.z)
+    if x < 0 || y < 0 || z < 0 || x >= FLOOD_SIDE || y >= FLOOD_SIDE || z >= FLOOD_SIDE { return .None }
+    .Some((x + FLOOD_SIDE * (y + FLOOD_SIDE * z)).to_u64())
+}
+
+// Breadth first. No path of FLOOD_RADIUS steps leaves the cube.
+priv fn flood_fill_field(mut f: FloodField, w: World) {
+    if f.dist.len() == 0 {
+        f.dist = Vec.filled(FLOOD_CUBE, FLOOD_NONE)
+    } else {
+        std.slice.fill(mut f.dist, FLOOD_NONE)
+    }
+    f.edits = w.edits.len()
+    let fit = flood_nearest_fit(w, f.goal)
+    let source = fit ?? f.goal
+    f.lo = flood_offset(source, -FLOOD_RADIUS, -FLOOD_RADIUS, -FLOOD_RADIUS)
+    if fit.is_none() { return }
+    let .Some(first) = flood_cube_index(f.lo, source) else { return }
+    f.dist[first] = 0
+    let queue: Vec<Cell> = Vec.with_capacity(4096)
+    queue.push(source)
+    let head: u64 = 0
+    while head < queue.len() {
+        let at = queue[head]
+        head += 1
+        let .Some(here) = flood_cube_index(f.lo, at) else { continue }
+        let d = f.dist[here]
+        if d.to_i32() == FLOOD_RADIUS { continue }
+        for s in 0..6 {
+            let n = at.add(FLOOD_STEPS[s])
+            let .Some(i) = flood_cube_index(f.lo, n) else { continue }
+            if f.dist[i] != FLOOD_NONE || !body_fits(w, n) { continue }
+            f.dist[i] = d + 1
+            queue.push(n)
+        }
+    }
+}
+
+priv fn flood_pooled(f: Flood, goal: Cell) -> Option<u64> {
+    for i in 0..FLOOD_POOL {
+        if f.pool[i].used > 0 && f.pool[i].goal == goal { return .Some(i) }
+    }
+    .None
+}
+
+/// Whether `toward` would answer from the pool, without filling.
+pub fn Flood.ready(f: Flood, w: World, goal: Cell) -> bool {
+    let .Some(i) = flood_pooled(f, goal) else { return false }
+    f.pool[i].edits == w.edits.len()
+}
+
+/// The slot of the flood toward `goal`. A goal where a body doesn't fit moves to the nearest cell within 2 where it does,
+/// below first; with none, every distance is FLOOD_NONE. From a pool of 8: valid until 8 other goals have been asked for.
+/// Asking again refills it after a player's edit.
+pub fn Flood.toward(mut f: Flood, w: World, goal: Cell) -> u64 {
+    let found = flood_pooled(f, goal)
+    let stale = !f.ready(w, goal)
+    let slot: u64 = 0
+    if found is .Some(i) {
+        slot = i
+    } else {
+        for i in 1..FLOOD_POOL {
+            if f.pool[i].used < f.pool[slot].used { slot = i }
+        }
+        f.pool[slot].goal = goal
+    }
+    if stale { flood_fill_field(mut f.pool[slot], w) }
+    f.asks += 1
+    f.pool[slot].used = f.asks
+    slot
+}
+
+/// Steps to the goal; FLOOD_NONE if further or cut off.
+pub fn Flood.dist(f: Flood, slot: u64, c: Cell) -> u8 {
+    let .Some(i) = flood_cube_index(f.pool[slot].lo, c) else { return FLOOD_NONE }
+    if i < f.pool[slot].dist.len() { f.pool[slot].dist[i] } else { FLOOD_NONE }
+}
+
+/// A neighbour one step nearer; None at the goal or off the flood.
+pub fn Flood.next(f: Flood, slot: u64, at: Cell) -> Option<Cell> {
+    let d = f.dist(slot, at)
+    if d == 0 || d == FLOOD_NONE { return .None }
+    for s in 0..6 {
+        let n = flood_offset(at, FLOOD_STEPS[s].x, FLOOD_STEPS[s].y, FLOOD_STEPS[s].z)
+        if f.dist(slot, n) == d - 1 { return .Some(n) }
+    }
+    .None
+}
+
+// body_fits first: it rejects cells outside the world.
+priv fn flood_reach(mut f: Flood, w: World, c: Cell) {
+    if !body_fits(w, c) { return }
+    let i = cell_index(c.x, c.y, c.z)
+    if f.reached[i] != 0 { return }
+    f.reached[i] = 1
+    f.cells.push(i.to_u32())
+}
+
+/// Which bodies are joined to `from`, over the whole world. Also empties the flood pool: generating and loading write blocks
+/// without logging edits, so call it after either. Digging only joins more cells.
+pub fn Flood.reach_fill(mut f: Flood, w: World, from: Cell) {
+    for i in 0..FLOOD_POOL { f.pool[i].used = 0 }
+    if f.reached.len() == 0 {
+        f.reached = Vec.filled(WORLD_VOLUME, 0)
+    } else {
+        std.slice.fill(mut f.reached, 0)
+    }
+    f.cells.clear()
+    let .Some(start) = flood_nearest_fit(w, from) else { return }
+    flood_reach(mut f, w, start)
+    let head: u64 = 0
+    while head < f.cells.len() { // every reached cell stays listed, for reach_pick
+        let c = cell_from_index(f.cells[head].to_u64())
+        head += 1
+        for s in 0..6 { flood_reach(mut f, w, c.add(FLOOD_STEPS[s])) }
+    }
+}
+
+/// As of the last reach_fill.
+pub fn Flood.reach_has(f: Flood, c: Cell) -> bool {
+    f.reached.len() > 0 && in_world(c.x, c.y, c.z) && f.reached[cell_index(c.x, c.y, c.z)] != 0
+}
+
+/// The r'th of the reached cells, counting around; None if there are none.
+pub fn Flood.reach_pick(f: Flood, r: u32) -> Option<Cell> {
+    if f.cells.len() == 0 { return .None }
+    .Some(cell_from_index(f.cells[r.to_u64() % f.cells.len()].to_u64()))
+}

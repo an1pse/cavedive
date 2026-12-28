@@ -1,0 +1,36 @@
+namespace cave
+
+// The eye's direction, from the mouse.
+
+priv const MOUSE_SENSITIVITY: f32 = 0.1
+
+priv fn camera_update_vectors(mut c: Camera) {
+    let front = v3(
+        cos(radians(c.yaw)) * cos(radians(c.pitch)),
+        sin(radians(c.pitch)),
+        sin(radians(c.yaw)) * cos(radians(c.pitch)),
+    )
+    c.front = front.normalize()
+    c.right = c.front.cross(v3(0.0, 1.0, 0.0)).normalize()
+    c.up = c.right.cross(c.front).normalize()
+}
+
+/// Looks level toward -z.
+pub fn Camera.init(mut c: Camera) {
+    c.yaw = -90.0
+    c.pitch = 0.0
+    camera_update_vectors(mut c)
+}
+
+/// Turns by the mouse motion gathered since the last time.
+pub fn Camera.turn(mut c: Camera) {
+    c.yaw = fma(c.mouse_dx, MOUSE_SENSITIVITY, c.yaw)
+    c.pitch = fma(-c.mouse_dy, MOUSE_SENSITIVITY, c.pitch)
+    c.mouse_dx = 0.0
+    c.mouse_dy = 0.0
+
+    if c.pitch > 89.0 { c.pitch = 89.0 }
+    if c.pitch < -89.0 { c.pitch = -89.0 }
+
+    camera_update_vectors(mut c)
+}
