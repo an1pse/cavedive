@@ -1,0 +1,120 @@
+namespace cave
+
+// The chunks on the GPU, and the world's pass.
+
+priv const Z_FAR: f32 = 100.0
+
+/// The buffers of each chunk, by its number, and one mesh that every rebuild reuses.
+pub struct Chunks {
+    vao: [u32; 64] // 0 until the chunk's first upload
+    vbo: [u32; 64]
+    vertex_count: [i32; 64]
+    mesh: Mesh
+}
+
+pub fn Chunks.new() -> Chunks {
+    Chunks { vao: [0; 64], vbo: [0; 64], vertex_count: [0; 64], mesh: Mesh { items: [] } }
+}
+
+/// The world position of block (0, 0, 0) of a chunk.
+priv fn chunk_origin(chunk: u64) -> V3 {
+    let ox = (chunk % WORLD_SIZE.to_u64()).to_i32() * CHUNK_SIZE
+    let oz = (chunk / WORLD_SIZE.to_u64()).to_i32() * CHUNK_SIZE
+    v3(ox.to_f32(), 0.0, oz.to_f32())
+}
+
+/// Meshes one chunk and sends it to the GPU, creating its buffers on first use.
+pub fn Chunks.rebuild(mut c: Chunks, w: World, beacons: Vec<PlacedBeacon>, chunk: u64) needs { Gl } {
+    c.mesh.items.clear()
+    chunk_mesh(mut c.mesh, w, beacons, chunk)
+
+    if c.vao[chunk] == 0 {
+        c.vao[chunk] = gl_gen_vertex_array()
+        c.vbo[chunk] = gl_gen_buffer()
+        Gl.bind_vertex_array(c.vao[chunk])
+        Gl.bind_buffer(GL_ARRAY_BUFFER, c.vbo[chunk])
+        vertex_layout()
+    }
+
+    Gl.bind_buffer(GL_ARRAY_BUFFER, c.vbo[chunk])
+    gl_buffer_floats(GL_ARRAY_BUFFER, c.mesh.items.view_of(), GL_STATIC_DRAW)
+    c.vertex_count[chunk] = (c.mesh.items.len() / VERTEX_FLOATS).to_i32()
+}
+
+/// Every chunk; returns the number of vertices.
+pub fn Chunks.rebuild_all(mut c: Chunks, w: World, beacons: Vec<PlacedBeacon>) -> u64 needs { Gl } {
+    let count: u64 = 0
+    for i in 0..GRID_AREA {
+        c.rebuild(w, beacons, i)
+        count += c.vertex_count[i].to_u64()
+    }
+    count
+}
+
+/// Every chunk that a block change in column (x, z) affects.
+pub fn Chunks.rebuild_around(mut c: Chunks, w: World, beacons: Vec<PlacedBeacon>, x: i32, z: i32) needs { Gl } {
+    for chunk in affected_chunks(x, z) { c.rebuild(w, beacons, chunk) }
+}
+
+/// Whether any of the box from lo to hi is inside all the planes of frustum_planes.
+pub fn frustum_sees(planes: [V4; 6], lo: V3, hi: V3) -> bool {
+    for i in 0..6 {
+        let plane = v3(planes[i].x, planes[i].y, planes[i].z)
+        let far = v3(
+            if plane.x >= 0.0 { hi.x } else { lo.x },
+            if plane.y >= 0.0 { hi.y } else { lo.y },
+            if plane.z >= 0.0 { hi.z } else { lo.z },
+        )
+        if plane.dot(far) + planes[i].w < 0.0 { return false }
+    }
+    true
+}
+
+/// The world as the camera sees it: chunks, the machine and its room's lights, then the specters. It leaves the light texture
+/// on unit 1. fov is vertical, in degrees.
+pub fn world_draw(shader: VoxelShader, light: LightTexture, chunks: Chunks, models: Models, specter_gl: SpecterGl, w: World,
+    specters: Specters, camera: Camera, fov: i32, aspect: f32, game_time: f32) needs { Gl } {
+    // Nearer in a very wide view, whose edges would otherwise reach into a wall beside the player, 0.3 from the eye.
+    let up = tan(radians(fov.to_f32()) / 2.0)
+    let side = up * aspect
+    let z_near = std.f32.min(0.1, 0.29 / std.f32.sqrt(fma(side, side, fma(up, up, 1.0))))
+
+    let projection = mat4_perspective(radians(fov.to_f32()), aspect, z_near, Z_FAR)
+    let view = mat4_look_at(camera.position, camera.position.add(camera.front), camera.up)
+    let planes = frustum_planes(projection.mul(view))
+
+    Gl.use_program(shader.program)
+    Gl.uniform_matrix4fv(shader.projection, 1, false, mat4_floats(projection))
+    Gl.uniform_matrix4fv(shader.view, 1, false, mat4_floats(view))
+    Gl.uniform1f(shader.flicker, light_flicker(game_time))
+
+    Gl.active_texture(GL_TEXTURE1)
+    Gl.bind_texture(GL_TEXTURE_3D, light.id)
+    Gl.active_texture(GL_TEXTURE0)
+    Gl.bind_texture(GL_TEXTURE_2D, shader.atlas)
+
+    Gl.clear_color(0.0, 0.0, 0.0, 1.0)
+    Gl.clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+
+    Gl.enable(GL_DEPTH_TEST)
+    Gl.enable(GL_CULL_FACE)
+    Gl.cull_face(GL_BACK)
+    Gl.front_face(GL_CCW)
+
+    for i in 0..GRID_AREA {
+        let origin = chunk_origin(i)
+        let size = CHUNK_SIZE.to_f32() - 0.5
+        if frustum_sees(planes, v3(origin.x - 0.5, origin.y - 0.5, origin.z - 0.5),
+            v3(origin.x + size, origin.y + size, origin.z + size)) {
+            let offset: [f32; 3] = [origin.x, origin.y, origin.z]
+            Gl.uniform3fv(shader.chunk_offset, 1, offset)
+            Gl.bind_vertex_array(chunks.vao[i])
+            Gl.draw_arrays(GL_TRIANGLES, 0, chunks.vertex_count[i])
+        }
+    }
+    if w.has_machine {
+        models.machine_draw(shader, w)
+        models.room_lights_draw(shader, w)
+    }
+    specter_gl.draw(specters, view, projection, planes, game_time)
+}

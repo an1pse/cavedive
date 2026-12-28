@@ -1,0 +1,121 @@
+namespace cave
+
+// The sounds and the device. Only this file touches SDL's audio.
+
+priv const QUEUE_LOW_MS: u64 = 50 // top up when less than this is queued...
+priv const QUEUE_FILL_MS: u64 = 65 // ...to this much
+priv const FADE_OUT_NOW: f32 = 0.1 // seconds
+
+pub struct Audio {
+    pub bank: SoundBank // empty while audio is off
+    stream: Option<SdlAudioStream> = .None
+    master: f32 = 1.0
+    master_target: f32 = 1.0
+    master_rate: f32 = 0.0 // units a second
+    listener: MixListener = MixListener { position: V3 {}, right: V3 { x: 1.0, y: 0.0, z: 0.0 } }
+}
+
+/// An Audio that does nothing.
+pub fn Audio.silent() -> Audio { Audio { bank: SoundBank.new() } }
+
+/// A WAV's samples, mono 16-bit at MIX_RATE, as the mixer takes them. .None, said on stderr, on failure.
+priv fn audio_load(path: str, loops: bool) -> Option<MixSound> needs { Sdl, std.sys.Stdio } {
+    let .Some(wav) = sdl_load_wav(path) else {
+        std.sys.Stdio.eprintln("Couldn't load the sound $path: ${sdl_error()}")
+        return .None
+    }
+    if wav.spec.freq.to_i64() != MIX_RATE.to_i64() || wav.spec.channels != 1 || wav.spec.format != SDL_AUDIO_S16 {
+        std.sys.Stdio.eprintln("The sound $path is not mono 16-bit 44100 Hz")
+        return .None
+    }
+    let frames = wav.bytes.len() / 2
+    let samples: Vec<f32> = Vec.with_capacity(frames)
+    for i in 0..frames {
+        let raw = wav.bytes[2 * i].to_u32() | wav.bytes[2 * i + 1].to_u32() << 8
+        let value = if raw < 32768 { raw.to_i32() } else { raw.to_i32() - 65536 }
+        samples.push(value.to_f32() / 32768.0)
+    }
+    .Some(MixSound { samples, loops })
+}
+
+/// Silent when CAVEDIVE_MUTE is set or no device opens. .None, said on stderr, if a sound can't be loaded: the game must stop.
+/// The mixer that plays through it must be reset.
+pub fn Audio.start() -> Option<Audio> needs { Sdl, std.sys.Stdio } {
+    let audio = Audio.silent()
+    let muted = false
+    let mute = Sdl.getenv(c"CAVEDIVE_MUTE")
+    if mute is .Some(c) {
+        let text = c.to_str() ?? "1"
+        muted = !text.is_empty() && text.byte(0) != '0'
+    }
+    if muted { return .Some(audio) }
+    if !Sdl.init_sub_system(SDL_INIT_AUDIO) {
+        sdl_log("No sound: ${sdl_error()}")
+        return .Some(audio)
+    }
+    let spec = SdlAudioSpec { format: SDL_AUDIO_F32, channels: 2, freq: MIX_RATE.to_i32() }
+    let .Some(stream) = sdl_open_playback(spec) else {
+        sdl_log("No sound: ${sdl_error()}")
+        Sdl.quit_sub_system(SDL_INIT_AUDIO)
+        return .Some(audio)
+    }
+    let base = sdl_base_path() ?? ""
+    for s in ALL_SOUNDS {
+        for v in 0i32..s.variants() {
+            let name = sound_file_name(s, v)
+            let sound = audio_load("${base}sounds/$name.wav", s.loops())?
+            audio.bank.add(s, move sound)
+        }
+    }
+    audio.stream = .Some(stream)
+    let _ = Sdl.resume_audio_stream_device(stream)
+    .Some(audio)
+}
+
+pub fn Audio.fade_to(mut a: Audio, target: f32, seconds: f32) {
+    if a.stream.is_none() { return }
+    a.master_target = target
+    a.master_rate = if seconds > 0.0 { std.f32.abs(target - a.master) / seconds } else { 1000000000.0 }
+}
+
+// Mixes `frames` more frames, ending at the master volume `end` of the player's own (volume, in percent), and queues them.
+priv fn audio_queue(a: Audio, mut mixer: Mixer, frames: u64, end: f32, volume: i32) needs { Sdl } {
+    let .Some(stream) = a.stream else { return }
+    let buffer: Vec<f32> = Vec.filled(frames * 2, 0.0)
+    let size = buffer.len()
+    mixer.mix(a.bank, a.listener, end * volume.to_f32() / 100.0, mut buffer.items.slice_mut(0, size))
+    for x in mut buffer { x = std.f32.max(-1.0, std.f32.min(1.0, x)) } // loud moments clip, they don't wrap
+    let _ = sdl_put_audio(stream, buffer.view_of())
+}
+
+/// Once a frame. volume is the settings', in percent.
+pub fn Audio.update(mut a: Audio, mut mixer: Mixer, listener: MixListener, volume: i32, dt: f32) needs { Sdl } {
+    let .Some(stream) = a.stream else { return }
+    a.listener = listener
+    let step = a.master_rate * dt
+    if std.f32.abs(a.master_target - a.master) <= step {
+        a.master = a.master_target
+    } else {
+        a.master += if a.master > a.master_target { -step } else { step }
+    }
+    let queued = Sdl.get_audio_stream_queued(stream) / 8 // bytes to stereo float frames
+    let have = if queued > 0 { queued.to_u64() } else { 0 }
+    if have >= MIX_RATE * QUEUE_LOW_MS / 1000 { return }
+    audio_queue(a, mut mixer, MIX_RATE * QUEUE_FILL_MS / 1000 - have, a.master, volume)
+}
+
+/// Fades to silence over about 0.1 s and queues it at once, for before something that stalls the frame loop.
+pub fn Audio.fade_out_now(mut a: Audio, mut mixer: Mixer, volume: i32) needs { Sdl } {
+    if a.stream.is_none() { return }
+    audio_queue(a, mut mixer, (MIX_RATE.to_f32() * FADE_OUT_NOW).to_u64(), 0.0, volume)
+    a.master = 0.0
+    a.master_target = 0.0
+}
+
+pub fn Audio.stop(mut a: Audio) needs { Sdl } {
+    let .Some(stream) = a.stream else { return }
+    Sdl.destroy_audio_stream(stream)
+    a.stream = .None
+    a.bank = SoundBank.new()
+    Sdl.quit_sub_system(SDL_INIT_AUDIO)
+}
