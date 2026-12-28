@@ -1,0 +1,87 @@
+namespace cave
+
+priv fn beat_hit(x: i32, y: i32, z: i32) -> Option<Hit> { .Some(Hit { block: cell(x, y, z), normal: cell(0, 1, 0) }) }
+
+// Solid rock with an air room x 10..20, y 10..14, z 10..20, no beacons placed, eight in stock, the player far away.
+priv fn beat_sim() -> Sim {
+    let s = Sim.new()
+    s.world.fill(STONE)
+    s.light.init()
+    s.game = Game.fresh()
+    s.game.beacons = 8
+    for z in 10i32..=20 {
+        for y in 10i32..=14 {
+            for x in 10i32..=20 { let _ = s.world.edit(x, y, z, AIR) }
+        }
+    }
+    player_spawn(mut s.player, mut s.camera, v3(400.0, 30.0, 400.0))
+    s
+}
+
+priv fn beat_colour(s: Sim, x: i32, y: i32, z: i32) -> Option<i32> { beacon_colour_at(s.beacons, cell(x, y, z)) }
+
+test "beacons are placed in colours of their own, and taken back" {
+    let s = beat_sim()
+    let h = beat_hit(12, 9, 12)
+    assert beacon_can_place(s, h)
+    assert beacon_place(mut s, h)
+    assert s.world.get(12, 10, 12) == BEACON
+    assert beat_colour(s, 12, 10, 12) == .Some(0)
+    assert s.game.beacons == 7
+    assert s.light.get(LIGHT_FIXED, 12, 10, 12) == 0 // lights nothing
+    for i in 1i32..6 {
+        h = beat_hit(12 + i, 9, 14)
+        assert beacon_place(mut s, h)
+        assert beat_colour(s, 12 + i, 10, 14) == .Some(i)
+    }
+    assert beacons_consistent(s)
+    // taking frees the colour; aiming at nothing placeable is refused
+    assert beacon_take(mut s, cell(14, 10, 14))
+    assert s.world.get(14, 10, 14) == AIR
+    assert s.game.beacons == 3
+    assert beacons_consistent(s)
+    assert beacon_place(mut s, beat_hit(12, 9, 18))
+    assert beat_colour(s, 12, 10, 18) == .Some(2)
+    assert !beacon_can_place(s, beat_hit(20, 20, 20)) // inside rock: no free cell
+    assert !beacon_take(mut s, cell(15, 12, 15)) // nothing there
+    // digging a beacon with a lamp in hand returns it
+    let _ = s.game.select(.Lamp)
+    let d = Dig {}
+    h = beat_hit(12, 10, 12)
+    let before = s.game.beacons
+    let r: DigResult = .Nothing
+    for _ in 0..5 {
+        if r == .Broke { break }
+        r = dig_step(mut s, mut d, h, true, 0.1)
+    }
+    assert r == .Broke
+    assert beat_colour(s, 12, 10, 12).is_none()
+    assert s.game.beacons == before + 1
+    assert beacons_consistent(s)
+    // the last beacon in hand switches to the tool
+    s.game = Game.fresh()
+    s.game.beacons = 1
+    let _ = s.game.select(.Beacon)
+    assert beacon_place(mut s, beat_hit(16, 9, 16))
+    assert s.game.held == .Tool
+    assert s.game.beacons == 0
+    assert !beacon_can_place(s, beat_hit(17, 9, 16)) // no stock
+}
+
+test "at most six beacons stand, and a freed colour is used next" {
+    let s = beat_sim()
+    for i in 0i32..6 { assert beacon_place(mut s, beat_hit(11 + i, 9, 11)) }
+    let before = s.game.beacons
+    let h = beat_hit(19, 9, 19)
+    assert !beacon_can_place(s, h)
+    assert !beacon_place(mut s, h)
+    assert s.game.beacons == before
+    assert s.world.get(19, 10, 19) == AIR
+    assert s.beacons.len() == 6
+    // dig one up: the next takes its colour, the lowest free
+    assert beacon_take(mut s, cell(13, 10, 11)) // colour 2
+    assert beacon_place(mut s, h)
+    assert beat_colour(s, 19, 10, 19) == .Some(2)
+    assert beacons_consistent(s)
+    assert beat_colour(s, 18, 10, 18).is_none()
+}

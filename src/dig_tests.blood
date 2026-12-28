@@ -1,0 +1,706 @@
+namespace cave
+
+priv fn digt_hit(x: i32, y: i32, z: i32, nx: i32, ny: i32, nz: i32) -> Option<Hit> {
+    .Some(Hit { block: cell(x, y, z), normal: cell(nx, ny, nz) })
+}
+
+// Solid rock, a new game with the tool in hand, the player far away.
+priv fn digt_sim() -> Sim {
+    let s = Sim.new()
+    s.world.fill(STONE)
+    s.light.init()
+    s.game = Game.fresh()
+    let _ = s.game.select(.Tool)
+    player_spawn(mut s.player, mut s.camera, v3(400.0, 30.0, 400.0))
+    s
+}
+
+priv fn digt_set(mut s: Sim, x: i32, y: i32, z: i32, b: u8) { let _ = s.world.edit(x, y, z, b) }
+
+priv fn digt_near(a: f32, b: f32, eps: f32) -> bool { (a - b).abs() <= eps }
+
+// Calls dig_step until something breaks; returns the number of steps taken, or 0 if nothing did.
+priv fn digt_steps(mut s: Sim, mut d: Dig, h: Option<Hit>, max_steps: i32) -> i32 {
+    for i in 1i32..=max_steps {
+        if dig_step(mut s, mut d, h, true, 0.1) == .Broke { return i }
+    }
+    0
+}
+
+// Every cache entry has its own CACHE block and units, and every CACHE block has an entry.
+priv fn digt_caches_match(s: Sim) -> bool {
+    let blocks: u64 = 0
+    for b in s.world.blocks {
+        if b == CACHE { blocks += 1 }
+    }
+    if blocks != s.caches.len() { return false }
+    for i in 0..s.caches.len() {
+        let c = s.caches[i]
+        if s.world.at(c.pos) != CACHE || c.units <= 0 { return false }
+        for j in 0..i {
+            if s.caches[j].pos == c.pos { return false }
+        }
+    }
+    true
+}
+
+priv fn digt_cached_units(s: Sim) -> i32 {
+    let sum: i32 = 0
+    for c in s.caches { sum += c.units }
+    sum
+}
+
+// A refused placement changes neither the stock nor the target cell.
+priv fn digt_refused(mut s: Sim, h: Option<Hit>) -> bool {
+    let target = match h {
+        .Some(hit) => hit.block.add(hit.normal)
+        .None => Cell {}
+    }
+    let lamps = s.game.lamps
+    let before = s.world.at(target)
+    !place_lamp(mut s, h) && s.game.lamps == lamps && s.world.at(target) == before
+}
+
+test "digging soft rock takes a second, and letting go or looking away starts over" {
+    let s = digt_sim()
+    let d = Dig {}
+    digt_set(mut s, 10, 60, 10, SOFT)
+    let h = digt_hit(10, 60, 10, 0, 1, 0)
+    let soft_at: i32 = 0
+    for i in 1i32..=11 {
+        let r = dig_step(mut s, mut d, h, true, 0.1)
+        if r == .Broke {
+            soft_at = i
+            break
+        }
+        assert r == .Progress
+    }
+    assert soft_at == 10 || soft_at == 11
+    assert s.world.get(10, 60, 10) == AIR
+    assert dig_step(mut s, mut d, h, true, 0.1) == .Nothing // the hit is stale: that cell is air now
+    assert d.progress == 0.0
+    assert s.game.carried == 0
+
+    // Letting go starts over.
+    digt_set(mut s, 11, 60, 10, SOFT)
+    h = digt_hit(11, 60, 10, 0, 1, 0)
+    d = Dig {}
+    for _ in 0..5 { let _ = dig_step(mut s, mut d, h, true, 0.1) }
+    assert digt_near(d.progress, 0.5, 0.0001)
+    assert dig_step(mut s, mut d, h, false, 0.1) == .Nothing
+    assert d.progress == 0.0
+    for _ in 0..6 { assert dig_step(mut s, mut d, h, true, 0.1) != .Broke }
+
+    // So does looking at another block, or at nothing.
+    digt_set(mut s, 16, 60, 10, SOFT)
+    let other = digt_hit(16, 60, 10, 0, 1, 0)
+    assert dig_step(mut s, mut d, other, true, 0.1) == .Progress
+    assert digt_near(d.progress, 0.1, 0.0001)
+    assert dig_step(mut s, mut d, .None, true, 0.1) == .Nothing
+    assert d.progress == 0.0
+}
+
+test "harder rock needs a better drill, and boundary rock and the machine never break" {
+    let s = digt_sim()
+    // The starting drill can't dig stone; the better drill takes 2.0 / 1.6 = 1.25 s.
+    let h = digt_hit(12, 30, 10, 0, 1, 0)
+    let d = Dig {}
+    for _ in 0..50 { assert dig_step(mut s, mut d, h, true, 0.1) == .Nothing }
+    assert d.progress == 0.0
+    s.game.tool_tier = 1
+    d = Dig {}
+    let broke_at = digt_steps(mut s, mut d, h, 20)
+    assert broke_at == 13 || broke_at == 14
+    digt_set(mut s, 17, 30, 10, HARD)
+    h = digt_hit(17, 30, 10, 0, 1, 0)
+    assert dig_step(mut s, mut d, h, true, 0.1) == .Nothing
+    s.game.tool_tier = 2 // 3.5 / 2.4 = 1.46 s
+    broke_at = digt_steps(mut s, mut d, h, 20)
+    assert broke_at == 15 || broke_at == 16
+
+    for b in BOUNDARY..BLOCK_COUNT {
+        if b != BOUNDARY && !block_is_machine(b) { continue }
+        digt_set(mut s, 13, 30, 10, b)
+        h = digt_hit(13, 30, 10, 0, 1, 0)
+        d = Dig {}
+        for _ in 0..100 { assert dig_step(mut s, mut d, h, true, 0.1) == .Nothing }
+        assert s.world.get(13, 30, 10) == b
+    }
+}
+
+// The kind of agate decides the tool and the time, wherever the block is.
+test "agate takes the tool and time of its rock, and a full pack stops it" {
+    let s = digt_sim()
+    let kinds: [u8; 3] = [AGATE_SOFT, AGATE_STONE, AGATE_HARD]
+    let hardness: [f32; 3] = [1.0, 2.0, 3.5] // the same as the rock of that tier
+    let heights: [i32; 3] = [60, 30, 5] // soft, stone and hard country
+    for kind in 0..3 {
+        for i in 0..3 {
+            let y = heights[i]
+            let at = cell(14, y, 10)
+            let h = digt_hit(14, y, 10, 0, 1, 0)
+            digt_set(mut s, 14, y, 10, kinds[kind])
+            assert dig_required_tier(s.world, at) == kind.to_i32()
+            assert digt_near(dig_hardness(s.world, at), hardness[kind], 0.000001)
+            s.game.tool_tier = 0
+            while s.game.tool_tier < kind.to_i32() { // every tool too weak for it
+                let d = Dig {}
+                for _ in 0..50 { assert dig_step(mut s, mut d, h, true, 0.1) == .Nothing }
+                assert d.progress == 0.0
+                assert s.world.at(at) == kinds[kind]
+                s.game.tool_tier += 1
+            }
+
+            // A full pack stops all three kinds, exactly full or over capacity.
+            let d = Dig {}
+            for over in 0i32..2 {
+                s.game.carried = s.game.capacity() + over
+                for _ in 0..20 { assert dig_step(mut s, mut d, h, true, 0.1) == .Nothing }
+            }
+            assert s.world.at(at) == kinds[kind]
+
+            s.game.carried = 0
+            let steps = std.f32.ceil(hardness[kind] / s.game.tool_speed() / 0.1).to_i32()
+            let broke_at = digt_steps(mut s, mut d, h, 40)
+            assert broke_at == steps || broke_at == steps + 1 // rounding may cost one more
+            assert s.game.carried == 1
+            assert s.world.at(at) == AIR
+            assert dig_hardness(s.world, at) == -1.0
+        }
+    }
+    s.game.tool_tier = 0
+
+    // A full pack doesn't stop plain rock.
+    s.game.carried = s.game.capacity()
+    digt_set(mut s, 18, 60, 10, SOFT)
+    let d = Dig {}
+    assert dig_step(mut s, mut d, digt_hit(18, 60, 10, 0, 1, 0), true, 0.1) == .Progress
+}
+
+test "placed lamps light, and digging them or the rock beside them updates the light" {
+    let s = digt_sim()
+    s.game.lamps = 1
+    digt_set(mut s, 20, 30, 10, AIR)
+    digt_set(mut s, 21, 30, 10, AIR)
+    light_block_changed(mut s.light, s.world, cell(21, 30, 10))
+    let h = digt_hit(20, 29, 10, 0, 1, 0) // floor below, place on top
+    assert place_lamp(mut s, h)
+    assert s.game.lamps == 0
+    assert s.world.get(20, 30, 10) == LAMP
+    assert s.light.get(LIGHT_FIXED, 20, 30, 10) == 14
+    assert s.light.get(LIGHT_FIXED, 21, 30, 10) == 13
+
+    // Digging rock beside a lamp lets its light in.
+    let d = Dig {}
+    digt_set(mut s, 19, 30, 10, SOFT)
+    h = digt_hit(19, 30, 10, 1, 0, 0)
+    assert s.light.get(LIGHT_FIXED, 19, 30, 10) == 0
+    assert digt_steps(mut s, mut d, h, 12) > 0
+    assert s.light.get(LIGHT_FIXED, 19, 30, 10) == 13
+
+    h = digt_hit(20, 30, 10, 0, 1, 0)
+    assert digt_steps(mut s, mut d, h, 3) > 0
+    assert s.game.lamps == 1
+    assert s.world.get(20, 30, 10) == AIR
+    assert s.light.get(LIGHT_FIXED, 21, 30, 10) == 0
+}
+
+test "refused placements change nothing" {
+    let s = digt_sim()
+    digt_set(mut s, 20, 30, 10, AIR)
+    let floor = digt_hit(20, 29, 10, 0, 1, 0)
+    s.game.lamps = 0
+    assert digt_refused(mut s, floor)
+    s.game.lamps = 3
+    assert digt_refused(mut s, digt_hit(20, 30, 10, 0, 0, 0)) // no face, and the cell itself is air
+    assert digt_refused(mut s, digt_hit(60, 30, 10, 0, 1, 0)) // solid rock
+    assert digt_refused(mut s, digt_hit(511, 30, 10, 1, 0, 0)) // outside the world
+    assert digt_refused(mut s, digt_hit(20, 63, 10, 0, 1, 0))
+    assert digt_refused(mut s, .None)
+    assert place_lamp(mut s, floor)
+    assert digt_refused(mut s, floor) // now onto a lamp
+
+    digt_set(mut s, 40, 30, 10, AIR)
+    digt_set(mut s, 40, 31, 10, AIR)
+    player_spawn(mut s.player, mut s.camera, v3(40.0, 29.501, 10.0))
+    let under = digt_hit(40, 29, 10, 0, 1, 0)
+    assert digt_refused(mut s, under)
+    // The debug stone follows the same rules.
+    assert !place_block(mut s, under, STONE)
+    assert s.world.get(40, 30, 10) == AIR
+    assert !place_block(mut s, floor, STONE)
+    assert s.world.get(20, 30, 10) == LAMP
+    player_spawn(mut s.player, mut s.camera, v3(400.0, 30.0, 400.0))
+    assert place_block(mut s, under, STONE)
+    assert s.world.get(40, 30, 10) == STONE
+    assert s.game.lamps == 2
+}
+
+test "caches land near the spot, are emptied as the pack allows, and remember the stake" {
+    let s = digt_sim()
+    s.game.specters_left = 0
+    digt_set(mut s, 30, 30, 10, AIR)
+    assert cache_drop(mut s, cell(30, 30, 10), 5) == .Some(cell(30, 30, 10))
+    assert s.world.get(30, 30, 10) == CACHE
+    assert digt_caches_match(s)
+    assert s.caches[s.caches.len() - 1].specters == 0 // none are left
+
+    // Partly taken: full at 10, and 2 units stay behind.
+    s.game.carried = 7
+    let h = digt_hit(30, 30, 10, 0, 1, 0)
+    let d = Dig {}
+    let r: DigResult = .Nothing
+    for _ in 0..5 {
+        if s.game.carried != 7 { break }
+        r = dig_step(mut s, mut d, h, true, 0.1)
+    }
+    assert r == .Progress
+    assert d.progress == 0.0
+    assert dig_step(mut s, mut d, h, true, 0.1) == .Nothing // the pack is full now
+    assert s.game.carried == 10
+    assert s.world.get(30, 30, 10) == CACHE
+    assert s.caches[s.caches.len() - 1].units == 2
+    assert digt_caches_match(s)
+
+    // Two drops at one spot: the second goes next to the first.
+    digt_set(mut s, 30, 31, 10, AIR)
+    assert cache_drop(mut s, cell(30, 30, 10), 4) == .Some(cell(30, 31, 10))
+    assert s.caches.len() == 2
+    assert digt_cached_units(s) == 6
+    assert digt_caches_match(s)
+    assert cache_drop(mut s, cell(30, 30, 10), 4).is_none() // no air left in range
+    assert digt_cached_units(s) == 6
+
+    // Empty the older entry first, then the other.
+    s.game.carried = 0
+    d = Dig {}
+    assert digt_steps(mut s, mut d, h, 5) > 0
+    assert s.game.carried == 2
+    assert s.world.get(30, 30, 10) == AIR
+    assert digt_caches_match(s)
+    h = digt_hit(30, 31, 10, 0, 1, 0)
+    assert digt_steps(mut s, mut d, h, 5) > 0
+    assert s.game.carried == 6
+    assert s.caches.len() == 0
+    assert digt_caches_match(s)
+    assert cache_take(mut s, cell(30, 31, 10), 5) == 0
+
+    assert cache_drop(mut s, cell(30, 30, 10), 0).is_none()
+    assert cache_drop(mut s, cell(30, 30, 10), -1).is_none()
+    assert s.world.get(30, 30, 10) == AIR
+
+    // Never onto a lamp, only next to it.
+    digt_set(mut s, 50, 30, 10, LAMP)
+    digt_set(mut s, 50, 31, 10, AIR)
+    digt_set(mut s, 52, 30, 10, AIR)
+    assert cache_drop(mut s, cell(50, 30, 10), 3) == .Some(cell(50, 31, 10))
+    assert s.world.get(50, 30, 10) == LAMP
+    assert s.light.get(LIGHT_FIXED, 50, 30, 10) == 14
+    assert s.world.get(50, 31, 10) == CACHE
+
+    // Cells outside the world read as AIR but can't hold a cache.
+    assert cache_drop(mut s, cell(0, 30, 10), 3).is_none()
+    assert cache_drop(mut s, cell(511, 63, 511), 3).is_none()
+    digt_set(mut s, 2, 30, 10, AIR)
+    assert cache_drop(mut s, cell(0, 30, 10), 3) == .Some(cell(2, 30, 10))
+    assert digt_caches_match(s)
+
+    // A cache gathers by the stake it was dropped at, as long as any specter is left.
+    s.game.specters_left = 1
+    s.game.stake = 50
+    digt_set(mut s, 60, 30, 10, AIR)
+    assert cache_drop(mut s, cell(60, 30, 10), 3).is_some()
+    assert s.caches[s.caches.len() - 1].specters == 3
+    s.game.specters_left = 0
+    digt_set(mut s, 62, 30, 10, AIR)
+    assert cache_drop(mut s, cell(62, 30, 10), 3).is_some()
+    assert s.caches[s.caches.len() - 1].specters == 0
+}
+
+test "the missing floor under the spawn point is mended" {
+    let s = digt_sim()
+    let edits = s.world.edits.len()
+    let kept: [u8; 5] = [SOFT, STONE, AGATE_SOFT, LAMP, CACHE]
+    for b in kept {
+        let _ = s.world.write(256, 44, 256, b)
+        assert spawn_floor_mend(mut s).is_none()
+        assert s.world.get(256, 44, 256) == b
+    }
+    assert s.world.edits.len() == edits
+
+    // A shaft under the spawn, lit by a lamp at its bottom.
+    for y in 42i32..=47 { change_block(mut s, cell(256, y, 256), AIR) }
+    change_block(mut s, cell(256, 42, 256), LAMP)
+    assert s.light.get(LIGHT_FIXED, 256, 45, 256) == 11
+    edits = s.world.edits.len()
+    assert spawn_floor_mend(mut s) == .Some(cell(256, 44, 256))
+    assert s.world.get(256, 44, 256) == SOFT
+    assert s.world.get(256, 43, 256) == AIR
+    assert s.world.edits.len() == edits + 1
+    assert s.light.get(LIGHT_FIXED, 256, 44, 256) == 0
+    assert s.light.get(LIGHT_FIXED, 256, 45, 256) == 0
+    player_spawn(mut s.player, mut s.camera, spawn_point())
+    for _ in 0..30 { player_physics(mut s.player, mut s.camera, s.world, 1.0 / 60.0) }
+    assert s.player.on_ground
+    assert digt_near(s.player.position.y, 44.501, 0.001)
+    assert spawn_floor_mend(mut s).is_none()
+}
+
+test "a loss mends the floor, then drops the cache" {
+    let s = digt_sim()
+    let before = s.caches.len()
+
+    // Fallen in the spawn point's missing floor: the floor comes back first, and the cache goes beside it.
+    let _ = s.world.write(256, 44, 256, AIR)
+    let _ = s.world.write(256, 45, 256, AIR)
+    s.game.credits = 100
+    s.game.carried = 7
+    let changed = loss_settle(mut s, cell(256, 44, 256))
+    assert changed.len() == 2
+    assert changed[0].y == 44
+    assert s.world.get(256, 44, 256) == SOFT
+    assert s.world.at(changed[1]) == CACHE
+    assert s.caches.len() == before + 1
+    assert s.caches[before].units == 7
+    assert s.game.carried == 0
+    assert s.game.credits == 75
+
+    // With the floor there, only the cache changes a cell.
+    let _ = s.world.write(120, 30, 120, AIR)
+    s.game.carried = 3
+    changed = loss_settle(mut s, cell(120, 30, 120))
+    assert changed.len() == 1
+    assert changed[0].x == 120
+    assert s.world.get(120, 30, 120) == CACHE
+    assert s.game.carried == 0
+
+    // No air for a cache: the player keeps the mineral. The fee is still taken.
+    s.game.carried = 4
+    s.game.credits = 100
+    assert loss_settle(mut s, cell(140, 30, 140)).len() == 0
+    assert s.game.carried == 4
+    assert s.game.credits == 75
+    assert s.caches.len() == before + 2
+    assert s.game.valid()
+
+    // Nothing carried, no cache.
+    let _ = s.world.write(140, 30, 140, AIR)
+    s.game.carried = 0
+    assert loss_settle(mut s, cell(140, 30, 140)).len() == 0
+    assert s.game.carried == 0
+    assert s.caches.len() == before + 2
+}
+
+// What the crosshair says, and that it agrees with what dig_step then does. The game is put back as it was.
+priv fn digt_crosshair_is(mut s: Sim, h: Option<Hit>, want: Crosshair) -> bool {
+    let before = s.game
+    let d = Dig {}
+    let says = dig_crosshair(s, h, true) == want && dig_crosshair(s, h, false) == .Idle
+    let step = dig_step(mut s, mut d, h, true, 0.001)
+    s.game = before
+    let expected: DigResult = if want == .Digging { .Progress } else { .Nothing }
+    says && step == expected
+}
+
+test "the crosshair agrees with what digging does" {
+    let s = digt_sim()
+    s.game = Game.fresh()
+    let _ = s.game.select(.Tool)
+    let rock = digt_hit(70, 60, 10, 0, 1, 0)
+    let deep = digt_hit(70, 30, 10, 0, 1, 0)
+    assert digt_crosshair_is(mut s, .None, .Idle)
+
+    digt_set(mut s, 70, 60, 10, SOFT)
+    assert digt_crosshair_is(mut s, rock, .Digging)
+    digt_set(mut s, 70, 60, 10, STONE)
+    assert digt_crosshair_is(mut s, rock, .Blocked)
+    s.game.tool_tier = 1
+    assert digt_crosshair_is(mut s, rock, .Digging)
+    digt_set(mut s, 70, 60, 10, HARD)
+    assert digt_crosshair_is(mut s, rock, .Blocked)
+    s.game.tool_tier = 2
+    assert digt_crosshair_is(mut s, rock, .Digging)
+    for b in BOUNDARY..BLOCK_COUNT {
+        if b != BOUNDARY && !block_is_machine(b) { continue }
+        digt_set(mut s, 70, 60, 10, b)
+        assert digt_crosshair_is(mut s, rock, .Blocked)
+    }
+
+    // Agate needs the tool of the rock it shows, at any depth.
+    for tier in 0i32..TOOL_TIERS {
+        s.game.tool_tier = tier
+        digt_set(mut s, 70, 60, 10, AGATE_STONE)
+        assert digt_crosshair_is(mut s, rock, if tier >= 1 { .Digging } else { .Blocked })
+        digt_set(mut s, 70, 60, 10, AGATE_HARD)
+        assert digt_crosshair_is(mut s, rock, if tier >= 2 { .Digging } else { .Blocked })
+        digt_set(mut s, 70, 30, 10, AGATE_SOFT)
+        assert digt_crosshair_is(mut s, deep, .Digging)
+    }
+
+    // A full pack stops agate and caches, and nothing else.
+    s.game.tool_tier = 2
+    let kinds: [u8; 6] = [AGATE_SOFT, AGATE_STONE, AGATE_HARD, CACHE, SOFT, LAMP]
+    for i in 0..6 {
+        digt_set(mut s, 70, 60, 10, kinds[i])
+        s.game.carried = s.game.capacity() - 1
+        assert digt_crosshair_is(mut s, rock, .Digging)
+        s.game.carried = s.game.capacity()
+        assert digt_crosshair_is(mut s, rock, if i < 4 { .Blocked } else { .Digging })
+    }
+}
+
+// A lamp, ladder or beacon in hand digs only placed lamps, ladders and beacons, whatever the tool, and the crosshair never
+// turns red.
+test "an item in hand digs only placed items" {
+    let s = digt_sim()
+    let h = digt_hit(60, 60, 10, 0, 1, 0)
+    let hands: [Held; 3] = [.Lamp, .Ladder, .Beacon]
+    for held in hands {
+        for tool in 0i32..TOOL_TIERS {
+            for b in SOFT..BLOCK_COUNT {
+                s.game = Game.fresh()
+                s.game.tool_tier = tool
+                s.game.ladders = 1
+                s.game.beacons = 1
+                let _ = s.game.select(held)
+                let object = b == LAMP || b == BEACON || block_is_ladder(b)
+                digt_set(mut s, 60, 60, 10, b)
+                assert digt_crosshair_is(mut s, h, if object { .Digging } else { .Idle })
+                if object { continue }
+                let d = Dig {}
+                for _ in 0..40 { assert dig_step(mut s, mut d, h, true, 0.1) == .Nothing }
+                assert d.progress == 0.0
+                assert !d.active
+                assert s.world.get(60, 60, 10) == b
+            }
+        }
+    }
+
+    // Picking one up adds it to the stock and keeps the lamp in hand, with a full pack too.
+    s.game = Game.fresh()
+    s.game.carried = s.game.capacity()
+    change_block(mut s, cell(60, 60, 10), LAMP)
+    let d = Dig {}
+    assert digt_steps(mut s, mut d, h, 3) > 0
+    assert s.game.lamps == 2
+    assert s.game.held == .Lamp
+    assert s.world.get(60, 60, 10) == AIR
+}
+
+// Digging any cell of a ladder returns the whole of it, whatever is in hand and however full the pack.
+test "digging a ladder gives back all of it" {
+    let s = digt_sim()
+    let hands: [Held; 3] = [.Tool, .Lamp, .Ladder]
+    for y in 11i32..=13 { change_block(mut s, cell(71, y, 11), AIR) }
+    for i in 0..3 {
+        s.game = Game.fresh()
+        s.game.ladders = 2
+        s.game.carried = s.game.capacity()
+        let plan = LadderPlan { form: .Up, ladder: Ladder { start: cell(71, 11, 11), kind: LADDER_NX, length: 3 } }
+        assert ladder_place(mut s, plan)
+        assert s.game.ladders == 1
+        assert digt_near(dig_hardness(s.world, cell(71, 12, 11)), 0.2, 0.000001)
+        assert dig_required_tier(s.world, cell(71, 12, 11)) == 0
+        let _ = s.game.select(hands[i])
+        let h = digt_hit(71, 11 + i.to_i32(), 11, 1, 0, 0)
+        let d = Dig {}
+        let steps = digt_steps(mut s, mut d, h, 5)
+        assert steps >= 2 && steps <= 3
+        assert s.game.ladders == 2
+        assert s.game.held == hands[i]
+        assert s.ladders.len() == 0
+        for y in 11i32..=13 { assert s.world.get(71, y, 11) == AIR }
+    }
+}
+
+// On a ladder, the look meets the panel from inside the cell, and the cell in front of that face is behind the player.
+test "no lamp goes behind a player on a ladder" {
+    let s = digt_sim()
+    s.game = Game.fresh()
+    for x in 46i32..=50 {
+        for y in 30i32..=34 { digt_set(mut s, x, y, 10, AIR) }
+    }
+    for y in 30i32..=33 { digt_set(mut s, 50, y, 10, LADDER_PX) }
+
+    let wall = v3(1.0, 0.0, 0.0)
+    player_spawn(mut s.player, mut s.camera, v3(50.0, 30.5, 10.0)) // climbing: the eye is in the cell at height 32
+    let h = s.world.raycast(v3(50.0, 32.12, 10.0), wall, REACH)
+    let hit = h ?? Hit { block: Cell {}, normal: Cell {} }
+    assert hit.block.x == 50 && hit.block.y == 32 && hit.normal.x == -1
+    assert digt_refused(mut s, h)
+    assert s.game.lamps == 1
+    assert s.game.held == .Lamp
+    assert !place_block(mut s, h, STONE)
+
+    player_spawn(mut s.player, mut s.camera, v3(47.0, 30.5, 10.0)) // standing back
+    h = s.world.raycast(v3(47.0, 32.12, 10.0), wall, REACH)
+    hit = h ?? Hit { block: Cell {}, normal: Cell {} }
+    assert hit.block.x == 50
+    assert place_lamp(mut s, h)
+    assert s.world.get(49, 32, 10) == LAMP
+
+    // Only ladders refuse: standing in a lamp's cell, a lamp still goes against it.
+    s.game.lamps = 1
+    digt_set(mut s, 49, 32, 10, AIR)
+    digt_set(mut s, 50, 32, 10, LAMP)
+    player_spawn(mut s.player, mut s.camera, v3(50.0, 30.5, 10.0))
+    assert place_lamp(mut s, digt_hit(50, 32, 10, -1, 0, 0))
+    assert s.world.get(49, 32, 10) == LAMP
+}
+
+test "placing the last lamp takes the tool in hand" {
+    let s = digt_sim()
+    let floor = digt_hit(61, 29, 10, 0, 1, 0)
+    let lamp = digt_hit(61, 30, 10, 0, 1, 0)
+    digt_set(mut s, 61, 30, 10, AIR)
+    for lantern in 0..2 {
+        s.game = Game.fresh()
+        s.game.has_lantern = lantern == 1
+        s.game.fuel = s.game.fuel_max()
+        assert place_lamp(mut s, floor)
+        assert s.game.lamps == 0
+        assert s.game.held == .Tool
+        assert s.game.light_level() == (if lantern == 1 { 15 } else { 0 })
+        assert s.game.valid()
+        // Picking it up keeps the tool in hand.
+        let d = Dig {}
+        assert digt_steps(mut s, mut d, lamp, 3) > 0
+        assert s.game.lamps == 1
+        assert s.game.held == .Tool
+        assert s.game.valid()
+    }
+
+    // With more in stock the lamp stays in hand, and so it does if the last one can't be placed.
+    s.game = Game.fresh()
+    s.game.lamps = 2
+    assert place_lamp(mut s, floor)
+    assert s.game.lamps == 1
+    assert s.game.held == .Lamp
+    assert !place_lamp(mut s, floor)
+    assert s.game.lamps == 1
+    assert s.game.held == .Lamp
+}
+
+test "switching what is in hand starts the digging over" {
+    let s = digt_sim()
+    s.game = Game.fresh()
+    let _ = s.game.select(.Tool)
+    digt_set(mut s, 62, 60, 10, SOFT)
+    let h = digt_hit(62, 60, 10, 0, 1, 0)
+    let d = Dig {}
+    for _ in 0..5 { let _ = dig_step(mut s, mut d, h, true, 0.1) }
+    assert digt_near(d.progress, 0.5, 0.0001)
+    let _ = s.game.select(.Lamp)
+    assert dig_step(mut s, mut d, h, true, 0.1) == .Nothing
+    assert d.progress == 0.0
+    let _ = s.game.select(.Tool)
+    for _ in 0..8 { assert dig_step(mut s, mut d, h, true, 0.1) == .Progress }
+    assert s.world.get(62, 60, 10) == SOFT
+}
+
+// Whatever order the rules are applied in, the state stays one that can be saved.
+test "random play keeps the state valid" {
+    let s = digt_sim()
+    let floor = digt_hit(64, 29, 10, 0, 1, 0)
+    let lamp = digt_hit(64, 30, 10, 0, 1, 0)
+    digt_set(mut s, 64, 30, 10, AIR)
+    s.game = Game.fresh()
+    let m = Menu {}
+    let random: u32 = 1
+    let losses: i32 = 0
+    let lifelines: i32 = 0
+    let lanterns: i32 = 0
+    let emptied: i32 = 0
+    let out_of_fuel: i32 = 0
+    let invalid_at: i32 = -1
+    for i in 0i32..20000 {
+        random = random.wrapping_mul(1664525).wrapping_add(1013904223)
+        let n = (random >> 20).to_i32()
+        match (random >> 16) % 14 {
+            0 => s.game.toggle_held()
+            1 => { let _ = s.game.select(if n % 2 != 0 { .Lamp } else { .Tool }) }
+            2 => {
+                if place_lamp(mut s, floor) && s.game.lamps == 0 { emptied += 1 }
+            }
+            3 => {
+                let d = Dig {}
+                let _ = digt_steps(mut s, mut d, lamp, 3)
+            }
+            4 => {
+                if s.game.carried < s.game.capacity() { s.game.carried += 1 }
+            }
+            5 => { let _ = s.game.sell() }
+            6 => { let _ = s.game.buy(.Lamp) }
+            7 => {
+                if n % 8 == 0 && s.game.buy(.Lantern) { lanterns += 1 }
+            }
+            8 => {
+                if n % 8 == 0 {
+                    let _ = s.game.buy(.Tool)
+                    let _ = s.game.buy(.Pack)
+                }
+            }
+            9 => {
+                if n % 4 == 0 { let _ = s.game.buy(.Stake) }
+            }
+            10 => {
+                if n % 8 == 0 { let _ = menu_open(mut m, .Machine, mut s.game) }
+            }
+            11 => {
+                if s.game.lifeline() { lifelines += 1 }
+            }
+            _ => {
+                let left = n % 400
+                while left > 0 && !s.game.lost() {
+                    let lit = s.game.fuel > 0.0
+                    s.game.survive(n % 5 == 0, false, 0.1)
+                    if lit && s.game.fuel <= 0.0 { out_of_fuel += 1 }
+                    assert s.game.valid()
+                    left -= 1
+                }
+                if s.game.lost() {
+                    let _ = s.game.apply_loss()
+                    losses += 1
+                }
+            }
+        }
+        if i % 2500 == 2499 { s.game.credits += 1500 } // a good vein
+        if !s.game.valid() {
+            invalid_at = i
+            break
+        }
+    }
+    assert invalid_at == -1
+    assert losses > 0
+    assert lifelines > 0
+    assert lanterns == 1
+    assert emptied > 0
+    assert out_of_fuel > 0
+}
+
+// CAVEDIVE_DEBUG as given, "" for unset, whatever the real environment says.
+layer std.sys.Env.DigtDebug(move debug: str): std.sys.Env needs { std.sys.Env } {
+    fn var(name: str) -> Option<str> {
+        if name != "CAVEDIVE_DEBUG" || debug.is_empty() { return .None }
+        .Some(debug.clone())
+    }
+    ..
+}
+
+priv fn digt_toggle(mut p: Player) needs { std.sys.Env } {
+    if debug_enabled() { p.toggle_flying() }
+}
+
+test "flying needs the debug switch" {
+    let p = Player {}
+    provide { std.sys.Host } {
+        provide { std.sys.Env.DigtDebug("") } { digt_toggle(mut p) }
+        assert !p.flying
+        provide { std.sys.Env.DigtDebug("0") } { digt_toggle(mut p) }
+        assert !p.flying
+        provide { std.sys.Env.DigtDebug("1") } { digt_toggle(mut p) }
+        assert p.flying
+        provide { std.sys.Env.DigtDebug("1") } { digt_toggle(mut p) }
+        assert !p.flying
+    }
+}

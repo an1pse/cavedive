@@ -1,0 +1,1376 @@
+namespace cave
+
+// Saving and loading. With CAVEDIVE_SAVE_FULL=k/n the damage test also loads every damaged file that passes validation, part
+// k (from 0) of n, which takes minutes; without it, only a few.
+
+// Where the fields sit in a file. This is the format players have on disk, so it's spelled out here.
+priv const SAVT_AT_VERSION: u64 = 4
+priv const SAVT_AT_SEED: u64 = 8
+priv const SAVT_AT_CREDITS: u64 = 12
+priv const SAVT_AT_STAKE: u64 = 16
+priv const SAVT_AT_TOOL: u64 = 20
+priv const SAVT_AT_LANTERN: u64 = 24
+priv const SAVT_AT_PACK: u64 = 25
+priv const SAVT_AT_LAMPS: u64 = 29
+priv const SAVT_AT_HELD: u64 = 33
+priv const SAVT_AT_CARRIED: u64 = 37
+priv const SAVT_AT_FUEL: u64 = 41
+priv const SAVT_AT_DARK: u64 = 45
+priv const SAVT_AT_OWNED: u64 = 49
+priv const SAVT_AT_TIME: u64 = 50
+priv const SAVT_AT_LADDERS: u64 = 54
+priv const SAVT_AT_BEACONS: u64 = 58
+priv const SAVT_AT_BLADE: u64 = 62
+priv const SAVT_AT_SPECTERS: u64 = 63
+priv const SAVT_AT_FEET: u64 = 67
+priv const SAVT_AT_YAW: u64 = 79
+priv const SAVT_AT_PITCH: u64 = 83
+priv const SAVT_AT_N_EDITS: u64 = 87
+priv const SAVT_AT_EDITS: u64 = 91
+// version 2 has no SAVT_AT_LADDERS, version 3 no SAVT_AT_BEACONS, and version 4 no SAVT_AT_BLADE or SAVT_AT_SPECTERS
+priv const SAVT_V2_AT_EDITS: u64 = 78
+priv const SAVT_V3_AT_EDITS: u64 = 82
+priv const SAVT_V4_AT_EDITS: u64 = 86
+priv const SAVT_RECORD: u64 = 14 // a ladder
+priv const SAVT_BEACON: u64 = 13 // x, y, z, colour
+priv const SAVT_CACHE: u64 = 17 // x, y, z, units, specters; 16 before version 5, without the last
+
+// --- Files
+
+priv fn savt_read(path: str) -> Vec<u8> needs { std.sys.Fs } {
+    let got = try std.sys.Fs.read(path)
+    assert got.is_ok()
+    got.ok() ?? []
+}
+
+priv fn savt_write(path: str, bytes: [u8]) needs { std.sys.Fs } {
+    assert (try std.sys.Fs.write_atomic(path, bytes)).is_ok()
+}
+
+priv fn savt_exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? true }
+
+priv fn savt_put32(mut b: Vec<u8>, at: u64, v: u32) {
+    for i in 0..4 { b[at + i] = (v >> (8 * i).to_u32()).to_u8() }
+}
+
+priv fn savt_get32(b: [u8], at: u64) -> u32 {
+    b[at].to_u32() | b[at + 1].to_u32() << 8 | b[at + 2].to_u32() << 16 | b[at + 3].to_u32() << 24
+}
+
+priv fn savt_bits(f: f32) -> u32 { std.f32.to_bits(f) }
+
+priv fn savt_prefix(b: [u8], n: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(n)
+    for i in 0..n { out.push(b[i]) }
+    out
+}
+
+// --- Games
+
+priv fn savt_fresh(mut s: Sim) {
+    s.world.generate(WORLD_SEED)
+    s.caches.clear()
+    s.ladders.clear()
+    s.beacons.clear()
+    s.game = Game.fresh()
+    light_rebuild_all(mut s.light, s.world)
+}
+
+priv fn savt_change(mut s: Sim, x: i32, y: i32, z: i32, b: u8) { change_block(mut s, cell(x, y, z), b) }
+
+// A game in progress whose save is small: five edited cells, two of them caches.
+priv fn savt_small(mut s: Sim) {
+    savt_fresh(mut s)
+    savt_change(mut s, 256, 46, 256, LAMP)
+    savt_change(mut s, 100, 30, 100, AIR)
+    savt_change(mut s, 100, 30, 100, STONE)
+    savt_change(mut s, 258, 45, 256, AIR)
+    assert cache_drop(mut s, cell(258, 45, 256), 4).is_some()
+    savt_change(mut s, 90, 20, 300, AIR)
+    assert cache_drop(mut s, cell(90, 20, 300), 9).is_some()
+    savt_change(mut s, 64, 10, 63, AIR)
+    s.game = Game {
+        credits: 321, stake: 7, tool_tier: 1, has_lantern: true, pack_tier: 1, lamps: 2, held: .Lamp, carried: 13, fuel: 33.5,
+        dark: 0.75, game_time: 12.25, ladders: 2,
+    }
+}
+
+priv fn savt_plan(kind: u8, x: i32, y: i32, z: i32, length: i32) -> LadderPlan {
+    let form: LadderForm = if block_is_bridge(kind) { .Across } else { .Up }
+    LadderPlan { form, ladder: Ladder { start: cell(x, y, z), kind, length } }
+}
+
+// The small game with two ladders placed and two in stock, one of them in hand. That adds five edited cells.
+priv fn savt_ladder_game(mut s: Sim) {
+    savt_small(mut s)
+    s.game.ladders = 4
+    s.game.held = .Ladder
+    // The later one in the file is placed first. Neither depends on what generation put there.
+    assert ladder_place(mut s, savt_plan(BRIDGE_Z, 200, 40, 310, 2))
+    assert ladder_place(mut s, savt_plan(LADDER_PX, 120, 30, 110, 3))
+}
+
+// Places a beacon at an empty cell, as a player would on the floor under it. The cell is cleared first.
+priv fn savt_beacon(mut s: Sim, x: i32, y: i32, z: i32) {
+    savt_change(mut s, x, y, z, AIR)
+    assert beacon_place(mut s, .Some(Hit { block: cell(x, y - 1, z), normal: cell(0, 1, 0) }))
+}
+
+// The ladder game with a beacon in hand and two placed, in colours 0 and 3, at (300,41,300) and (306,41,300).
+// Four are placed and the ones in colours 1 and 2 dug up, so that the list is in an order of its own, [0, 3].
+priv fn savt_beacon_game(mut s: Sim) {
+    savt_ladder_game(mut s)
+    s.game.beacons = 5
+    for i in 0i32..4 { savt_beacon(mut s, 300 + 2 * i, 41, 300) }
+    assert beacon_take(mut s, cell(302, 41, 300))
+    assert beacon_take(mut s, cell(304, 41, 300))
+    assert s.game.beacons == 3
+    assert s.beacons.len() == 2
+    s.game.held = .Beacon
+}
+
+// --- Everything save_read may change, to tell whether it did.
+
+priv struct SavtSnapshot {
+    blocks: u64 = 0
+    light: u64 = 0
+    edits: u64 = 0
+    caches: u64 = 0
+    ladders: u64 = 0
+    beacons: u64 = 0
+    n_edits: u64 = 0
+    n_caches: u64 = 0
+    n_ladders: u64 = 0
+    n_beacons: u64 = 0
+    seed: u32 = 0
+    game: Game = Game {}
+}
+
+priv fn savt_mix(h: u64, v: u64) -> u64 {
+    let x = (h ^ v).wrapping_mul(0x100000001B3)
+    x ^ (x >> 29)
+}
+
+priv fn savt_mix_cell(h: u64, c: Cell) -> u64 {
+    savt_mix(savt_mix(savt_mix(h, c.x.to_u32().to_u64()), c.y.to_u32().to_u64()), c.z.to_u32().to_u64())
+}
+
+priv fn savt_quick(s: Sim) -> SavtSnapshot {
+    let out = SavtSnapshot {
+        n_edits: s.world.edits.len(), n_caches: s.caches.len(), n_ladders: s.ladders.len(), n_beacons: s.beacons.len(),
+        seed: s.world.seed, game: s.game,
+    }
+    for e in s.world.edits { out.edits = savt_mix(savt_mix(out.edits, e.index.to_u32().to_u64()), e.kind.to_u64()) }
+    for c in s.caches {
+        out.caches = savt_mix(savt_mix(savt_mix_cell(out.caches, c.pos), c.units.to_u64()), c.specters.to_u64())
+    }
+    // Added up, so that the order doesn't count: saving sorts the records.
+    for r in s.ladders {
+        out.ladders = out.ladders.wrapping_add(savt_mix(savt_mix(savt_mix_cell(1, r.start), r.kind.to_u64()), r.length.to_u64()))
+    }
+    for b in s.beacons { out.beacons = out.beacons.wrapping_add(savt_mix(savt_mix_cell(1, b.pos), b.colour.to_u64())) }
+    out
+}
+
+priv fn savt_full(s: Sim) -> SavtSnapshot {
+    let out = savt_quick(s)
+    for b in s.world.blocks { out.blocks = savt_mix(out.blocks, b.to_u64()) }
+    for i in 0..WORLD_VOLUME {
+        out.light = savt_mix(out.light, s.light.grids[LIGHT_FIXED][i].to_u64() | s.light.grids[LIGHT_GREEN][i].to_u64() << 8)
+    }
+    out
+}
+
+priv fn savt_same_game(a: Game, b: Game) -> bool {
+    savt_bits(a.fuel) == savt_bits(b.fuel) && savt_bits(a.dark) == savt_bits(b.dark)
+        && savt_bits(a.game_time) == savt_bits(b.game_time)
+        && Game { fuel: 0.0, dark: 0.0, game_time: 0.0, ..a } == Game { fuel: 0.0, dark: 0.0, game_time: 0.0, ..b }
+}
+
+priv fn savt_same(a: SavtSnapshot, b: SavtSnapshot) -> bool {
+    a.blocks == b.blocks && a.light == b.light && a.edits == b.edits && a.caches == b.caches
+        && a.n_edits == b.n_edits && a.n_caches == b.n_caches && a.ladders == b.ladders && a.n_ladders == b.n_ladders
+        && a.beacons == b.beacons && a.n_beacons == b.n_beacons && a.seed == b.seed && savt_same_game(a.game, b.game)
+}
+
+// save_read must refuse the file and leave, as far as is quick to see, the game alone.
+priv fn savt_refused(mut s: Sim, path: str) -> bool needs { std.sys.Fs } {
+    let before = savt_quick(s)
+    if save_read(mut s, path).is_some() { return false }
+    savt_same(before, savt_quick(s))
+}
+
+priv fn savt_refuses(mut s: Sim, path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    savt_write(path, bytes)
+    !save_valid(path) && savt_refused(mut s, path)
+}
+
+// What any loaded game must satisfy, judged from the live state rather than the file.
+priv fn savt_valid_state(s: Sim, place: SavedPlace) -> bool {
+    let g = s.game
+    let held = match g.held {
+        .Tool => true
+        .Lamp => g.lamps > 0
+        .Ladder => g.ladders > 0
+        .Beacon => g.beacons > 0
+    }
+    let ok = g.credits >= 0 && g.stake >= 0 && g.stake <= 100 && g.lamps >= 0 && g.ladders >= 0 && g.beacons >= 0
+        && g.tool_tier >= 0 && g.tool_tier < 3 && held && g.pack_tier >= 0 && g.pack_tier < 4
+        && g.specters_left >= 0 && g.specters_left <= SPECTERS_WILD
+    if !ok { return false } // the tiers index tables below
+    let feet = place.feet
+    ok = g.carried >= 0 && g.carried <= g.capacity() && g.fuel >= 0.0 && g.fuel <= g.fuel_max()
+        && g.dark >= 0.0 && g.dark <= 1.0 && g.machine_owned == (g.stake == 100)
+        && g.game_time.is_finite() && g.game_time >= 0.0 && place.yaw.is_finite() && place.pitch.is_finite()
+        && feet.x >= -0.5 && feet.x < 511.5 && feet.y >= -0.5 && feet.y < 63.5 && feet.z >= -0.5 && feet.z < 511.5
+
+    let cache_blocks: u64 = 0
+    for b in s.world.blocks {
+        if b >= BLOCK_COUNT { ok = false }
+        if b == CACHE { cache_blocks += 1 }
+    }
+    ok = ok && cache_blocks == s.caches.len() && ladders_consistent(s) && beacons_consistent(s)
+    for i in 0..s.caches.len() {
+        let c = s.caches[i]
+        ok = ok && c.units > 0 && c.specters >= 0 && c.specters <= SPECTERS_PER_CACHE_MAX && s.world.at(c.pos) == CACHE
+        for j in 0..i { ok = ok && s.caches[j].pos != c.pos }
+    }
+    for a in 0i32..WORLD_BLOCKS { ok = ok && s.world.get(a, 0, a) == BOUNDARY && s.world.get(a, CHUNK_SIZE - 1, a) == BOUNDARY }
+    let m = s.world.machine_origin
+    for i in 0i32..27 { ok = ok && block_is_machine(s.world.get(m.x + i % 3, m.y + i / 3 % 3, m.z + i / 9)) }
+    for e in s.world.edits {
+        ok = ok && e.index >= 0 && e.index < WORLD_VOLUME.to_i32() && s.world.blocks[e.index.to_u64()] == e.kind
+    }
+    ok
+}
+
+// What a file from before version 5 loads with: no blade, every specter left, and each cache's number for the saved stake.
+priv fn savt_no_specters_saved(s: Sim) -> bool {
+    let ok = !s.game.has_blade && s.game.specters_left == 60
+    for c in s.caches { ok = ok && c.specters == stake_bonus(s.game.stake) }
+    ok
+}
+
+priv fn savt_place(s: Sim, path: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    save_write(s, path, v3(256.0, 44.501, 259.0), -90.0, 5.0)
+}
+
+priv fn savt_none() -> SavedPlace { SavedPlace { feet: V3 {}, yaw: 0.0, pitch: 0.0 } }
+
+// --- Tests
+
+test "only a player's edits are logged, and generation forgets them" {
+    let w = World.new()
+    w.generate(WORLD_SEED)
+    assert w.edits.len() == 0 // generation isn't an edit
+    assert w.write(100, 30, 100, AIR)
+    assert w.edits.len() == 0
+    assert !w.edit(-1, 30, 100, AIR)
+    assert !w.edit(100, 64, 100, AIR)
+    assert w.edits.len() == 0
+    assert w.edit(100, 30, 101, LAMP)
+    assert w.edits.len() == 1
+    assert w.edits[0].index == cell_index(100, 30, 101).to_i32()
+    assert w.edits[0].kind == LAMP
+    w.generate(WORLD_SEED)
+    assert w.edits.len() == 0
+}
+
+// gen_pinned is judged without a world, so it must agree with what generation really builds.
+test "the pinned cells are the ones generation pins" {
+    let w = World.new()
+    w.generate(WORLD_SEED)
+    let wrong: i32 = 0
+    for z in 0i32..WORLD_BLOCKS {
+        for y in 0i32..CHUNK_SIZE {
+            for x in 0i32..WORLD_BLOCKS {
+                let b = w.get(x, y, z)
+                if gen_pinned(x, y, z) != (b == BOUNDARY || block_is_machine(b)) { wrong += 1 }
+            }
+        }
+    }
+    assert wrong == 0
+}
+
+test "a round trip, and refusals that leave the game alone" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        savt_fresh(mut s)
+        let _ = s.world.edit(256, 46, 256, LAMP)
+        let _ = s.world.edit(100, 30, 100, AIR)
+        let _ = s.world.edit(100, 30, 100, STONE)
+        let _ = s.world.edit(258, 45, 256, AIR)
+        let _ = cache_drop(mut s, cell(258, 45, 256), 4)
+        s.game.credits = 321
+        s.game.stake = 7
+        s.game.tool_tier = 1
+        s.game.lamps = 2
+        s.game.has_lantern = true
+        s.game.fuel = 120.0
+        s.game.machine_owned = false
+        s.game.ladders = 4
+        s.game.held = .Ladder
+        assert ladder_place(mut s, savt_plan(BRIDGE_X, 260, 50, 300, 2))
+        assert ladder_place(mut s, savt_plan(LADDER_NZ, 130, 30, 120, 3))
+        assert s.game.ladders == 2
+        // Two beacons in colours 0 and 1, then the first one dug up and placed again: colour 0, at a new cell. One in hand.
+        s.game.beacons = 3
+        s.game.held = .Beacon
+        savt_beacon(mut s, 310, 41, 310)
+        savt_beacon(mut s, 312, 41, 310)
+        assert beacon_take(mut s, cell(310, 41, 310))
+        savt_beacon(mut s, 314, 41, 310)
+        assert s.game.beacons == 1
+        assert s.beacons.len() == 2
+        s.game.has_blade = true
+        s.game.specters_left = 17
+        s.caches[0].specters = 3
+        assert save_write(s, path, v3(256.0, 44.501, 259.0), -90.0, 5.0)
+        assert !savt_exists("$path.tmp")
+
+        s.world.generate(WORLD_SEED)
+        s.game = Game.fresh()
+        s.caches.clear()
+        s.beacons.clear()
+        s.game.held = .Tool // so that a loaded `held` can't be a leftover
+        s.beacons.push(PlacedBeacon { pos: cell(100, 30, 101), colour: 4 })
+        s.ladders.push(Ladder { start: cell(100, 30, 101), kind: LADDER_NX, length: 2 })
+        let loaded = save_read(mut s, path)
+        assert loaded.is_some()
+        let place = loaded ?? savt_none()
+        // The colours are back as soon as save_read returns, which is what the first meshing reads.
+        assert beacon_colour_at(s.beacons, cell(314, 41, 310)) == .Some(0)
+        assert beacon_colour_at(s.beacons, cell(312, 41, 310)) == .Some(1)
+        assert beacon_colour_at(s.beacons, cell(310, 41, 310)).is_none()
+        assert beacon_colour_at(s.beacons, cell(100, 30, 101)).is_none()
+        assert s.beacons.len() == 2
+        assert s.game.beacons == 1
+        assert s.game.held == .Beacon
+        assert s.world.get(314, 41, 310) == BEACON
+        assert s.world.get(312, 41, 310) == BEACON
+        assert s.world.get(310, 41, 310) == AIR
+        assert beacons_consistent(s)
+        assert s.ladders.len() == 2 // the other world's ladder is gone
+        assert ladder_at(s, cell(130, 32, 120)) == .Some(Ladder { start: cell(130, 30, 120), kind: LADDER_NZ, length: 3 })
+        assert ladder_at(s, cell(261, 50, 300)) == .Some(Ladder { start: cell(260, 50, 300), kind: BRIDGE_X, length: 2 })
+        for i in 0i32..3 { assert s.world.get(130, 30 + i, 120) == LADDER_NZ }
+        for i in 0i32..2 { assert s.world.get(260 + i, 50, 300) == BRIDGE_X }
+        assert ladders_consistent(s)
+        assert s.game.ladders == 2
+        assert s.world.get(256, 46, 256) == LAMP
+        assert s.world.get(100, 30, 100) == STONE
+        assert s.game.credits == 321 && s.game.stake == 7 && s.game.tool_tier == 1 && s.game.lamps == 2
+        assert s.game.has_lantern
+        assert s.game.fuel == 120.0
+        assert place.feet == v3(256.0, 44.501, 259.0)
+        assert place.yaw == -90.0
+        assert place.pitch == 5.0
+        assert s.caches.len() == 1
+        assert s.caches[0].units == 4
+        assert s.caches[0].specters == 3
+        assert s.game.has_blade
+        assert s.game.specters_left == 17
+        assert s.light.get(LIGHT_FIXED, 256, 46, 256) == 14
+
+        s.game.credits = 999
+        let good = savt_read(path)
+        assert savt_refuses(mut s, path, savt_prefix(good, good.len() / 2))
+        let bad = good.clone()
+        bad[0] ^= 1
+        assert savt_refuses(mut s, path, bad)
+        bad = good.clone()
+        bad[SAVT_AT_VERSION] = 1
+        assert savt_refuses(mut s, path, bad) // a version-1 save, otherwise whole
+        let versions: [u8; 4] = [6, 4, 3, 2] // from a later build, and older readings of the same bytes
+        for v in versions {
+            bad = good.clone()
+            bad[SAVT_AT_VERSION] = v
+            assert savt_refuses(mut s, path, bad)
+        }
+        let nothing: Vec<u8> = []
+        assert savt_refuses(mut s, path, nothing)
+        assert (try std.sys.Fs.remove(path)).is_ok()
+        assert savt_refused(mut s, path)
+        assert s.game.credits == 999
+        assert s.world.get(256, 46, 256) == LAMP
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+// A beacon in hand comes back as one, with its stock.
+test "a beacon in hand is saved" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        savt_fresh(mut s)
+        s.game.beacons = 1
+        s.game.held = .Beacon
+        assert savt_place(s, path)
+        s.game.held = .Lamp
+        s.game.beacons = 0 // so that a loaded `held` can't be a leftover
+        assert save_read(mut s, path).is_some()
+        assert s.game.held == .Beacon
+        assert s.game.beacons == 1
+        assert s.game.valid()
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+// Files that earlier builds wrote, here and in the next tests. Never write any of them again: if these fail, players' saves
+// are broken.
+test "a version 2 save loads" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        savt_ladder_game(mut s) // what is there before the load must not show after it
+        let loaded = save_read(mut s, "probes/fixtures/version2.bin")
+        assert loaded.is_some()
+        let place = loaded ?? savt_none()
+        assert s.game.credits == 321
+        assert s.world.edits.len() == 5
+        assert s.caches.len() == 2
+        assert s.world.get(256, 46, 256) == LAMP
+        assert s.game.ladders == 0 && s.ladders.len() == 0
+        assert s.game.beacons == 0 && s.beacons.len() == 0
+        assert savt_no_specters_saved(s)
+        assert savt_valid_state(s, place)
+        let before = savt_full(s)
+        assert save_write(s, path, place.feet, place.yaw, place.pitch)
+        let f = savt_read(path)
+        assert f[4] == 5 && savt_get32(f, 0) == 0x56534443 && savt_get32(f, 4) == 5
+        assert save_read(mut s, path).is_some()
+        assert savt_same(before, savt_full(s))
+        assert s.game.beacons == 0 && s.beacons.len() == 0
+
+        // What version 2 couldn't hold is refused in it, ladders above all.
+        let old = savt_read("probes/fixtures/version2.bin")
+        assert old.len() == 139
+        let lamp = SAVT_V2_AT_EDITS + 3 * 5 + 4
+        assert old[lamp] == LAMP
+        for b in LADDER_PX..=BRIDGE_Z {
+            f = old.clone()
+            f[lamp] = b
+            assert savt_refuses(mut s, path, f)
+        }
+        f = old.clone()
+        f[SAVT_AT_HELD] = 2
+        assert savt_refuses(mut s, path, f)
+        f = old.clone()
+        f[SAVT_AT_VERSION] = 3
+        assert savt_refuses(mut s, path, f)
+        // Nor can it hold a beacon: there is no stock or list, so one in hand or in the edits is refused.
+        f = old.clone()
+        f[SAVT_AT_HELD] = 3
+        assert savt_refuses(mut s, path, f)
+        f = old.clone()
+        f[lamp] = BEACON
+        assert savt_refuses(mut s, path, f)
+        f = old.clone()
+        for _ in 0..4 { f.push(0) } // an empty list of ladders
+        assert savt_refuses(mut s, path, f)
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+test "a version 3 save loads" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        savt_fresh(mut s)
+        let loaded = save_read(mut s, "probes/fixtures/version3.bin")
+        assert loaded.is_some()
+        let place = loaded ?? savt_none()
+        assert s.game.credits == 321 && s.game.ladders == 2 && s.game.held == .Ladder
+        assert s.world.edits.len() == 10
+        assert s.caches.len() == 2
+        assert s.ladders.len() == 2
+        assert ladder_at(s, cell(120, 32, 110)) == .Some(Ladder { start: cell(120, 30, 110), kind: LADDER_PX, length: 3 })
+        assert ladder_at(s, cell(200, 40, 311)) == .Some(Ladder { start: cell(200, 40, 310), kind: BRIDGE_Z, length: 2 })
+        assert s.game.beacons == 0 && s.beacons.len() == 0
+        assert savt_no_specters_saved(s)
+        assert savt_valid_state(s, place)
+        let before = savt_full(s)
+        // Saving writes version 5: the old file with the stock, an empty list of beacons, the blade, the count and a byte per
+        // cache added.
+        assert save_write(s, path, place.feet, place.yaw, place.pitch)
+        let old = savt_read("probes/fixtures/version3.bin")
+        let new = savt_read(path)
+        assert old.len() == 200
+        assert savt_get32(new, 0) == 0x56534443 && savt_get32(new, 4) == 5
+        assert new.len() == 200 + 4 + 4 + 5 + 2
+        assert save_read(mut s, path).is_some()
+        assert savt_same(before, savt_full(s))
+
+        // A version 3 file can't hold a beacon in hand, or a BEACON cell without an entry.
+        let f = old.clone()
+        f[SAVT_AT_HELD] = 3
+        assert savt_refuses(mut s, path, f)
+        let lamps: i32 = 0
+        for i in 0..10 { // the lamp: a BEACON in its place is an edit the stock and list can't account for
+            let at = SAVT_V3_AT_EDITS + 5 * i + 4
+            if old[at] != LAMP { continue }
+            f = old.clone()
+            f[at] = BEACON
+            assert savt_refuses(mut s, path, f)
+            lamps += 1
+        }
+        assert lamps > 0
+        f = old.clone()
+        f[SAVT_AT_VERSION] = 4
+        assert savt_refuses(mut s, path, f) // no stock, no list
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+test "a version 4 save loads" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        savt_ladder_game(mut s) // leftovers
+        let loaded = save_read(mut s, "probes/fixtures/version4.bin")
+        assert loaded.is_some()
+        let place = loaded ?? savt_none()
+        assert s.game.beacons == 3 && s.game.held == .Beacon && s.game.ladders == 2
+        assert s.beacons.len() == 2 && s.caches.len() == 2 && s.ladders.len() == 2
+        assert beacon_colour_at(s.beacons, cell(300, 41, 300)) == .Some(0)
+        assert beacon_colour_at(s.beacons, cell(306, 41, 300)) == .Some(3)
+        assert s.world.get(300, 41, 300) == BEACON
+        assert s.world.get(302, 41, 300) == AIR
+        assert s.beacons[0].colour == 0 && s.beacons[1].colour == 3
+        assert beacons_consistent(s)
+        assert savt_valid_state(s, place)
+        assert savt_no_specters_saved(s)
+        let before = savt_full(s)
+        assert save_write(s, path, place.feet, place.yaw, place.pitch)
+        let old = savt_read("probes/fixtures/version4.bin")
+        let new = savt_read(path)
+        assert new.len() == old.len() + 5 + 2 // the blade, the count and a byte per cache
+        assert save_read(mut s, path).is_some()
+        assert savt_same(before, savt_full(s))
+
+        // A version 4 file read as version 5 is short of them.
+        let f = old.clone()
+        f[SAVT_AT_VERSION] = 5
+        assert savt_refuses(mut s, path, f)
+        assert savt_get32(old, SAVT_V4_AT_EDITS - 4) == 14
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+test "a version 5 save loads, saves as it was, and is refused cut short" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        savt_ladder_game(mut s) // leftovers
+        let loaded = save_read(mut s, "probes/fixtures/version5.bin")
+        assert loaded.is_some()
+        let place = loaded ?? savt_none()
+        assert s.game.has_blade && s.game.specters_left == 17 && s.game.stake == 7 && s.game.credits == 321
+        assert s.game.beacons == 3 && s.game.held == .Beacon && s.game.ladders == 2
+        assert s.beacons.len() == 2 && s.ladders.len() == 2 && s.caches.len() == 2
+        assert s.caches[0].pos.x == 258 && s.caches[0].units == 4 && s.caches[0].specters == 0
+        assert s.caches[1].pos.x == 90 && s.caches[1].units == 9 && s.caches[1].specters == 5
+        assert savt_valid_state(s, place)
+        assert save_write(s, path, place.feet, place.yaw, place.pitch)
+        let old = savt_read("probes/fixtures/version5.bin")
+        let new = savt_read(path)
+        assert old.len() == new.len() && old.view_of().eq(new.view_of())
+
+        for size in 0..old.len() { assert savt_refuses(mut s, path, savt_prefix(old, size)) }
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+// The C game wrote the fixture from this state: playing it here and saving must give the same bytes.
+test "a game played here saves byte for byte as the version 5 fixture" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        savt_beacon_game(mut s)
+        s.game.has_blade = true
+        s.game.specters_left = 17
+        s.caches[0].specters = 0
+        s.caches[1].specters = 5
+        assert savt_place(s, path)
+        let old = savt_read("probes/fixtures/version5.bin")
+        let new = savt_read(path)
+        assert old.view_of().eq(new.view_of())
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+// The bytes themselves, so that a change of format can't go unnoticed.
+test "the bytes of the format" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        savt_beacon_game(mut s)
+        s.game.has_blade = true
+        s.game.specters_left = 17
+        s.caches[0].specters = 2
+        s.caches[1].specters = 4
+        assert savt_place(s, path)
+        let b = savt_read(path)
+        assert savt_get32(b, 0) == 0x56534443 && savt_get32(b, 4) == 5
+        assert savt_get32(b, SAVT_AT_SEED) == WORLD_SEED
+        assert savt_get32(b, SAVT_AT_CREDITS) == 321 && savt_get32(b, SAVT_AT_STAKE) == 7 && savt_get32(b, SAVT_AT_TOOL) == 1
+        assert b[SAVT_AT_LANTERN] == 1 && savt_get32(b, SAVT_AT_PACK) == 1 && savt_get32(b, SAVT_AT_LAMPS) == 2
+        assert savt_get32(b, SAVT_AT_HELD) == 3
+        assert savt_get32(b, SAVT_AT_LADDERS) == 2 && savt_get32(b, SAVT_AT_BEACONS) == 3
+        assert b[SAVT_AT_BLADE] == 1 && savt_get32(b, SAVT_AT_SPECTERS) == 17
+        assert savt_get32(b, SAVT_AT_CARRIED) == 13 && savt_get32(b, SAVT_AT_FUEL) == savt_bits(33.5)
+        assert savt_get32(b, SAVT_AT_DARK) == savt_bits(0.75) && b[SAVT_AT_OWNED] == 0
+        assert savt_get32(b, SAVT_AT_TIME) == savt_bits(12.25) && savt_get32(b, SAVT_AT_FEET + 8) == savt_bits(259.0)
+        assert savt_get32(b, SAVT_AT_YAW) == savt_bits(-90.0) && savt_get32(b, SAVT_AT_PITCH) == savt_bits(5.0)
+        // Ten edits of the ladder game, and the four cells of the beacons, one entry per cell however often it changed.
+        let n_edits = savt_get32(b, SAVT_AT_N_EDITS).to_u64()
+        assert n_edits == 14
+        for i in 0..n_edits {
+            let n = savt_get32(b, SAVT_AT_EDITS + 5 * i).to_u64()
+            assert b[SAVT_AT_EDITS + 5 * i + 4] == s.world.blocks[n]
+        }
+        let n_caches = SAVT_AT_EDITS + n_edits * 5
+        let n_ladders = n_caches + 4 + 2 * SAVT_CACHE
+        let n_beacons = n_ladders + 4 + 2 * SAVT_RECORD
+        assert savt_get32(b, n_caches) == 2 && savt_get32(b, n_ladders) == 2 && savt_get32(b, n_beacons) == 2
+        assert b[n_caches + 4 + 16] == 2 && b[n_caches + 4 + SAVT_CACHE + 16] == 4 // in the order of the edits
+        let ladders: [u8; 28] = [ // x, y, z, type, length: in order of the first cell, not of placing
+            120, 0, 0, 0, 30, 0, 0, 0, 110, 0, 0, 0, 14, 3,
+            200, 0, 0, 0, 40, 0, 0, 0, 54, 1, 0, 0, 19, 2,
+        ]
+        assert b.view_of()[n_ladders + 4..n_ladders + 32].eq(ladders)
+        let beacons: [u8; 26] = [ // x, y, z, colour: in the order of the list, which is the order of placing
+            0x2C, 1, 0, 0, 41, 0, 0, 0, 0x2C, 1, 0, 0, 0,
+            0x32, 1, 0, 0, 41, 0, 0, 0, 0x2C, 1, 0, 0, 3,
+        ]
+        assert b.view_of()[n_beacons + 4..b.len()].eq(beacons)
+        assert b.len() == n_beacons + 4 + 26
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+// Loading gives back exactly the saved game, and saving that again gives the same file.
+priv fn savt_check_exact(mut s: Sim, path: str, feet: V3, yaw: f32, pitch: f32) needs { std.sys.Fs, std.sys.Stdio } {
+    let saved = savt_full(s)
+    assert save_write(s, path, feet, yaw, pitch)
+    let first = savt_read(path)
+
+    // The game goes on before the load, leaving leftovers of every kind.
+    savt_change(mut s, 300, 40, 300, AIR)
+    let _ = cache_drop(mut s, cell(300, 40, 300), 50)
+    savt_change(mut s, 301, 40, 300, LAMP)
+    s.game.ladders = 9
+    assert ladder_place(mut s, savt_plan(LADDER_NX, 302, 40, 300, 4))
+    s.game.credits = 5
+    s.game.stake = 100
+    s.game.machine_owned = true
+    s.game.dark = 0.1
+
+    let read = save_read(mut s, path)
+    assert read.is_some()
+    let place = read ?? savt_none()
+    assert savt_bits(place.feet.x) == savt_bits(feet.x) && savt_bits(place.feet.y) == savt_bits(feet.y)
+        && savt_bits(place.feet.z) == savt_bits(feet.z)
+    assert place.yaw == yaw && place.pitch == pitch
+    let loaded = savt_full(s)
+    assert loaded.blocks == saved.blocks
+    assert loaded.light == saved.light
+    assert savt_same_game(loaded.game, saved.game)
+    assert loaded.n_caches == saved.n_caches
+    assert loaded.ladders == saved.ladders && loaded.n_ladders == saved.n_ladders
+    assert loaded.seed == saved.seed
+    assert savt_valid_state(s, place)
+
+    assert save_write(s, path, place.feet, place.yaw, place.pitch)
+    let second = savt_read(path)
+    assert first.view_of().eq(second.view_of())
+}
+
+test "loading gives back exactly what was saved" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        let feet = v3(123.456, 30.501, 400.75)
+        savt_small(mut s)
+        savt_check_exact(mut s, path, feet, 725.5, -88.9)
+        savt_ladder_game(mut s)
+        savt_check_exact(mut s, path, feet, 0.0, 0.0)
+        savt_beacon_game(mut s)
+        savt_check_exact(mut s, path, feet, 0.0, 0.0)
+        s.game.fuel = 0.0
+        s.game.dark = 0.31
+        savt_check_exact(mut s, path, feet, -1234.5, 0.0) // in the dark, lamp out
+        s.game.fuel = 0.0
+        s.game.dark = 1.0
+        savt_check_exact(mut s, path, feet, 0.0, 0.0)
+        s.game.credits = std.i32.MAX
+        s.game.stake = 100
+        s.game.machine_owned = true
+        s.game.tool_tier = 2
+        s.game.pack_tier = 3
+        s.game.carried = 60
+        s.game.lamps = std.i32.MAX
+        s.game.ladders = std.i32.MAX
+        s.game.fuel = s.game.fuel_max()
+        savt_check_exact(mut s, path, feet, 0.0, 89.0)
+        savt_fresh(mut s)
+        savt_check_exact(mut s, path, spawn_point(), -90.0, 0.0) // nothing edited yet
+        s.world.generate(99)
+        light_rebuild_all(mut s.light, s.world)
+        savt_check_exact(mut s, path, feet, 0.0, 0.0) // another seed
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+// Edits made after a load join the loaded ones in the next save.
+test "playing on after a load" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        savt_small(mut s)
+        let feet = v3(256.0, 44.501, 256.0)
+        assert save_write(s, path, feet, 0.0, 0.0)
+        assert save_read(mut s, path).is_some()
+        assert cache_take(mut s, cell(258, 45, 256), 100) == 4
+        savt_change(mut s, 256, 46, 256, AIR)
+        savt_change(mut s, 257, 46, 256, LAMP)
+        savt_check_exact(mut s, path, feet, 0.0, 0.0)
+        assert s.world.get(256, 46, 256) == AIR && s.world.get(257, 46, 256) == LAMP
+        assert s.world.get(258, 45, 256) == AIR && s.world.get(90, 20, 300) == CACHE
+        assert s.caches.len() == 1
+        assert s.world.get(64, 10, 63) == AIR
+
+        // Loaded ladders can be taken, also after one that was placed since.
+        savt_ladder_game(mut s)
+        assert save_write(s, path, feet, 0.0, 0.0)
+        assert save_read(mut s, path).is_some()
+        assert ladder_place(mut s, savt_plan(LADDER_PX, 120, 33, 110, 1)) // on top of the loaded one
+        assert ladder_take(mut s, cell(120, 31, 110))
+        assert s.game.ladders == 2
+        savt_check_exact(mut s, path, feet, 0.0, 0.0)
+        assert s.ladders.len() == 2
+        assert s.world.get(120, 32, 110) == AIR
+        assert s.world.get(120, 33, 110) == LADDER_PX
+
+        // Loaded beacons can be taken, and a new one takes the lowest free colour.
+        savt_beacon_game(mut s)
+        assert save_write(s, path, feet, 0.0, 0.0)
+        assert save_read(mut s, path).is_some()
+        assert beacon_take(mut s, cell(300, 41, 300))
+        assert s.game.beacons == 4
+        savt_beacon(mut s, 320, 41, 320)
+        assert beacon_colour_at(s.beacons, cell(320, 41, 320)) == .Some(0)
+        savt_beacon(mut s, 322, 41, 320)
+        assert beacon_colour_at(s.beacons, cell(322, 41, 320)) == .Some(1)
+        savt_check_exact(mut s, path, feet, 0.0, 0.0)
+        assert s.beacons.len() == 3
+        assert beacon_colour_at(s.beacons, cell(306, 41, 300)) == .Some(3)
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+test "a large save" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        savt_fresh(mut s)
+        for z in 100i32..190 {
+            for y in 10i32..50 {
+                for x in 40i32..100 { let _ = s.world.edit(x, y, z, AIR) }
+            }
+        }
+        light_rebuild_all(mut s.light, s.world)
+        let saved = savt_full(s)
+        assert save_write(s, path, v3(60.0, 20.0, 120.0), 0.0, 0.0)
+        assert save_read(mut s, path).is_some()
+        let loaded = savt_full(s)
+        assert loaded.blocks == saved.blocks && loaded.light == saved.light
+        assert s.world.edits.len() == 90 * 40 * 60
+
+        // The most ladders that so many edits can hold. Comparing every record with every other would take minutes here.
+        for z in 100i32..190 {
+            for y in 10i32..50 {
+                for x in 40i32..100 {
+                    let _ = s.world.edit(x, y, z, LADDER_NX)
+                    s.ladders.push(Ladder { start: cell(x, y, z), kind: LADDER_NX, length: 1 })
+                }
+            }
+        }
+        saved = savt_full(s)
+        assert save_write(s, path, v3(60.0, 20.0, 120.0), 0.0, 0.0)
+        assert save_read(mut s, path).is_some()
+        loaded = savt_full(s)
+        assert loaded.blocks == saved.blocks && loaded.light == saved.light && loaded.ladders == saved.ladders
+        assert s.ladders.len() == 90 * 40 * 60
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+@derive(Copy)
+priv struct SavtRule {
+    at: u64
+    value: u32
+    ok: bool
+}
+
+@derive(Copy)
+priv struct SavtByte {
+    at: u64
+    value: u8
+    ok: bool
+}
+
+priv fn savt_u32(at: u64, value: u32, ok: bool) -> SavtRule { SavtRule { at, value, ok } }
+priv fn savt_u8(at: u64, value: u8, ok: bool) -> SavtByte { SavtByte { at, value, ok } }
+
+priv fn savt_index(x: i32, y: i32, z: i32) -> u32 { cell_index(x, y, z).to_u32() }
+
+// One rule at a time: a single field set to a value that breaks it, or sits just inside it.
+test "each rule of a save, one field at a time" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        savt_small(mut s)
+        assert savt_place(s, path)
+        let good = savt_read(path)
+        let last_edit = SAVT_AT_EDITS + 4 * 5
+        let n_caches = SAVT_AT_EDITS + 25
+        let entry = n_caches + 4
+        // The edits are in order of index, so by z first, then y. The moves below keep that order,
+        // because breaking it is an error of its own.
+        let stone_edit = SAVT_AT_EDITS + 5
+        let near_cache_edit = SAVT_AT_EDITS + 2 * 5
+        let lamp_edit = SAVT_AT_EDITS + 3 * 5
+        assert savt_get32(good, stone_edit) == savt_index(100, 30, 100)
+        assert savt_get32(good, lamp_edit) == savt_index(256, 46, 256)
+        assert good[near_cache_edit + 4] == CACHE
+        assert good[last_edit + 4] == CACHE
+
+        let nan: u32 = 0x7FC00000
+        let inf: u32 = 0x7F800000
+        let neg: u32 = std.u32.MAX // -1
+        let int_max: u32 = std.i32.MAX.to_u32()
+        let rules: Vec<SavtRule> = [
+            savt_u32(SAVT_AT_CREDITS, neg, false), savt_u32(SAVT_AT_CREDITS, 0, true),
+            savt_u32(SAVT_AT_STAKE, neg, false), savt_u32(SAVT_AT_STAKE, 101, false), savt_u32(SAVT_AT_STAKE, 99, true),
+            savt_u32(SAVT_AT_STAKE, 100, false), // not marked as owned
+            savt_u32(SAVT_AT_TOOL, neg, false), savt_u32(SAVT_AT_TOOL, 3, false), savt_u32(SAVT_AT_TOOL, 2, true),
+            savt_u32(SAVT_AT_PACK, neg, false), savt_u32(SAVT_AT_PACK, 4, false), savt_u32(SAVT_AT_PACK, 3, true),
+            savt_u32(SAVT_AT_PACK, 0, false), // carries 13 of 10
+            savt_u32(SAVT_AT_LAMPS, neg, false), savt_u32(SAVT_AT_LAMPS, 0, false),
+            savt_u32(SAVT_AT_LAMPS, 1, true), // one is in hand
+            savt_u32(SAVT_AT_HELD, neg, false), savt_u32(SAVT_AT_HELD, 2, true),
+            savt_u32(SAVT_AT_HELD, 3, false), // a beacon in hand, with none in stock
+            savt_u32(SAVT_AT_HELD, 4, false), savt_u32(SAVT_AT_HELD, 0x101, false), savt_u32(SAVT_AT_HELD, 0, true),
+            savt_u32(SAVT_AT_LADDERS, neg, false), savt_u32(SAVT_AT_LADDERS, 0, true), savt_u32(SAVT_AT_LADDERS, int_max, true),
+            savt_u32(SAVT_AT_BEACONS, neg, false), savt_u32(SAVT_AT_BEACONS, 0, true), savt_u32(SAVT_AT_BEACONS, int_max, true),
+            savt_u32(SAVT_AT_BEACONS, 0x80000000, false),
+            savt_u32(SAVT_AT_SPECTERS, neg, false), savt_u32(SAVT_AT_SPECTERS, 61, false),
+            savt_u32(SAVT_AT_SPECTERS, 60, true), savt_u32(SAVT_AT_SPECTERS, 0, true),
+            savt_u32(SAVT_AT_CARRIED, neg, false), savt_u32(SAVT_AT_CARRIED, 20, true), savt_u32(SAVT_AT_CARRIED, 21, false),
+            savt_u32(SAVT_AT_FUEL, savt_bits(-1.0), false), savt_u32(SAVT_AT_FUEL, savt_bits(300.0), true),
+            savt_u32(SAVT_AT_FUEL, savt_bits(300.5), false), savt_u32(SAVT_AT_FUEL, nan, false),
+            savt_u32(SAVT_AT_FUEL, inf, false), savt_u32(SAVT_AT_FUEL, 0, true),
+            savt_u32(SAVT_AT_DARK, savt_bits(-0.1), false), savt_u32(SAVT_AT_DARK, savt_bits(1.1), false),
+            savt_u32(SAVT_AT_DARK, nan, false),
+            savt_u32(SAVT_AT_TIME, nan, false), savt_u32(SAVT_AT_TIME, inf, false),
+            savt_u32(SAVT_AT_TIME, savt_bits(-1.0), false), savt_u32(SAVT_AT_TIME, savt_bits(3.0e38), false),
+            savt_u32(SAVT_AT_FEET, nan, false), savt_u32(SAVT_AT_FEET, savt_bits(-0.6), false),
+            savt_u32(SAVT_AT_FEET, savt_bits(511.6), false), savt_u32(SAVT_AT_FEET, savt_bits(1.0e30), false),
+            savt_u32(SAVT_AT_FEET, savt_bits(511.4), true),
+            savt_u32(SAVT_AT_FEET + 4, savt_bits(-1.0), false), savt_u32(SAVT_AT_FEET + 4, savt_bits(63.5), false),
+            savt_u32(SAVT_AT_FEET + 4, inf, false),
+            savt_u32(SAVT_AT_FEET + 8, savt_bits(512.0), false), savt_u32(SAVT_AT_FEET + 8, nan, false),
+            savt_u32(SAVT_AT_YAW, nan, false), savt_u32(SAVT_AT_YAW, inf, false), savt_u32(SAVT_AT_PITCH, nan, false),
+            savt_u32(SAVT_AT_PITCH, inf | 0x80000000, false),
+            savt_u32(SAVT_AT_N_EDITS, 4, false), savt_u32(SAVT_AT_N_EDITS, 6, false), savt_u32(SAVT_AT_N_EDITS, 0, false),
+            savt_u32(SAVT_AT_N_EDITS, neg, false),
+            savt_u32(SAVT_AT_N_EDITS, 0x33333334, false), // times 5 wraps round in 32 bits
+            savt_u32(SAVT_AT_N_EDITS, 0x80000000, false),
+            savt_u32(n_caches, 1, false), savt_u32(n_caches, 3, false), savt_u32(n_caches, neg, false),
+            savt_u32(n_caches, 0x10000002, false), // times 17 wraps to 34
+            savt_u32(lamp_edit, neg, false), savt_u32(lamp_edit, WORLD_VOLUME.to_u32(), false),
+            savt_u32(lamp_edit, savt_index(250, 46, 260), true), // then boundary cells
+            savt_u32(lamp_edit, savt_index(250, 0, 260), false), savt_u32(lamp_edit, savt_index(250, 63, 260), false),
+            savt_u32(lamp_edit, savt_index(0, 30, 260), false), savt_u32(lamp_edit, savt_index(511, 30, 260), false),
+            savt_u32(SAVT_AT_EDITS, savt_index(250, 30, 0), false), savt_u32(SAVT_AT_EDITS, savt_index(250, 30, 1), true),
+            savt_u32(SAVT_AT_EDITS, savt_index(101, 30, 100), false), // out of order
+            savt_u32(stone_edit, savt_index(255, 45, 250), false), savt_u32(stone_edit, savt_index(256, 46, 251), false), // machine
+            savt_u32(stone_edit, savt_index(257, 47, 252), false), savt_u32(stone_edit, savt_index(258, 47, 252), true),
+            savt_u32(stone_edit, savt_index(254, 45, 250), true), savt_u32(stone_edit, savt_index(256, 48, 252), true),
+            savt_u32(stone_edit, savt_index(64, 10, 63), false), // the same cell twice
+            savt_u32(entry, 259, false), savt_u32(entry, neg, false), savt_u32(entry, 90, false),
+            savt_u32(entry + 4, 64, false), savt_u32(entry + 8, 512, false),
+            savt_u32(entry + 12, 0, false), savt_u32(entry + 12, std.u32.MAX - 3, false), savt_u32(entry + 12, 1000, true),
+        ]
+        for i in 0..rules.len() {
+            let f = good.clone()
+            savt_put32(mut f, rules[i].at, rules[i].value)
+            savt_write(path, f)
+            // The rule's number is in the failing value.
+            assert (i, save_valid(path)) == (i, rules[i].ok)
+            if !rules[i].ok { assert savt_refused(mut s, path) }
+        }
+
+        let bytes: Vec<SavtByte> = [
+            savt_u8(SAVT_AT_OWNED, 1, false), savt_u8(SAVT_AT_OWNED, 2, false), savt_u8(SAVT_AT_OWNED, 0xFF, false),
+            savt_u8(SAVT_AT_LANTERN, 0, false), savt_u8(SAVT_AT_LANTERN, 2, false),
+            savt_u8(SAVT_AT_LANTERN, 0xFF, false), // 0: fuel without a lantern
+            savt_u8(SAVT_AT_BLADE, 1, true), savt_u8(SAVT_AT_BLADE, 2, false), savt_u8(SAVT_AT_BLADE, 0xFF, false),
+            savt_u8(entry + 16, 5, true), savt_u8(entry + 16, 6, false), savt_u8(entry + 16, 0xFF, false),
+            savt_u8(lamp_edit + 4, AIR, true), savt_u8(lamp_edit + 4, AGATE_SOFT, true), savt_u8(lamp_edit + 4, AGATE_HARD, true),
+            savt_u8(lamp_edit + 4, BLOCK_COUNT, false), savt_u8(lamp_edit + 4, 0xFF, false),
+            savt_u8(lamp_edit + 4, BOUNDARY, false), savt_u8(lamp_edit + 4, MACHINE_BODY, false),
+            savt_u8(lamp_edit + 4, MACHINE_KEYS, false),
+            savt_u8(lamp_edit + 4, CACHE, false), savt_u8(lamp_edit + 4, LADDER_PX, false),
+            savt_u8(lamp_edit + 4, BRIDGE_Z, false),
+            savt_u8(last_edit + 4, AIR, false), // a block without its entry, and the reverse
+        ]
+        for i in 0..bytes.len() {
+            let f = good.clone()
+            f[bytes[i].at] = bytes[i].value
+            savt_write(path, f)
+            assert (i, save_valid(path)) == (i, bytes[i].ok)
+            if !bytes[i].ok { assert savt_refused(mut s, path) }
+        }
+
+        let f = good.clone()
+        savt_put32(mut f, SAVT_AT_STAKE, 100)
+        f[SAVT_AT_OWNED] = 1
+        savt_write(path, f)
+        assert save_valid(path)
+        // Both entries name the same cache block.
+        f = good.clone()
+        for i in 0..12 { f[entry + SAVT_CACHE + i] = f[entry + i] }
+        assert savt_refuses(mut s, path, f)
+        // Coordinates outside the world that add up to the right index.
+        f = good.clone()
+        savt_put32(mut f, entry, 258 + 512)
+        savt_put32(mut f, entry + 4, 44)
+        assert savt_refuses(mut s, path, f)
+        f = good.clone()
+        f.push(0) // a trailing byte
+        assert savt_refuses(mut s, path, f)
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+priv fn savt_rec(x: i32, y: i32, z: i32, kind: u8, length: i32) -> Ladder { Ladder { start: cell(x, y, z), kind, length } }
+
+priv struct SavtList {
+    ok: bool
+    records: Vec<Ladder>
+}
+
+priv fn savt_list(ok: bool, move records: Vec<Ladder>) -> SavtList { SavtList { ok, records } }
+
+// The ladder_game's edits with other lists of ladders. The cells are three of LADDER_PX and two of BRIDGE_Z.
+test "lists of ladders that don't match the edits" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        savt_ladder_game(mut s)
+        assert savt_place(s, path)
+        let good = savt_read(path)
+        let before = savt_full(s)
+        let n_ladders = SAVT_AT_EDITS + 10 * 5 + 4 + 2 * SAVT_CACHE
+
+        let w = savt_rec(120, 30, 110, LADDER_PX, 3)
+        let b = savt_rec(200, 40, 310, BRIDGE_Z, 2)
+        let lists: Vec<SavtList> = [
+            savt_list(true, [w, b]),
+            savt_list(true, [savt_rec(120, 30, 110, LADDER_PX, 1), savt_rec(120, 31, 110, LADDER_PX, 2), b]), // one on the other
+            savt_list(false, [b, w]), // out of order
+            savt_list(false, []), savt_list(false, [w]), savt_list(false, [b]), // cells that no record covers
+            savt_list(false, [w, w, b]), savt_list(false, [w, b, b]),
+            savt_list(false, [savt_rec(120, 30, 110, LADDER_PX, 2), savt_rec(120, 31, 110, LADDER_PX, 2), b]), // a cell in two
+            savt_list(false, [savt_rec(120, 30, 110, LADDER_PX, 2), savt_rec(120, 31, 110, LADDER_PX, 1), b]), // and as many
+            savt_list(false, [savt_rec(120, 30, 110, LADDER_PX, 0), b]), savt_list(false, [savt_rec(120, 30, 110, LADDER_PX, 9), b]),
+            savt_list(false, [savt_rec(120, 30, 110, LADDER_PX, 255), b]),
+            savt_list(false, [savt_rec(120, 30, 110, LADDER_PX, 0), w, b]),
+            savt_list(false, [savt_rec(120, 30, 110, LADDER_PX, 2), b]), savt_list(false, [savt_rec(120, 30, 110, LADDER_PX, 4), b]),
+            savt_list(false, [savt_rec(120, 31, 110, LADDER_PX, 3), b]), savt_list(false, [savt_rec(120, 29, 110, LADDER_PX, 3), b]),
+            savt_list(false, [savt_rec(120, 30, 110, LADDER_NX, 3), b]), savt_list(false, [w, savt_rec(200, 40, 310, BRIDGE_X, 2)]),
+            savt_list(false, [savt_rec(120, 30, 110, STONE, 3), b]), savt_list(false, [savt_rec(120, 30, 110, 0xFF, 3), b]),
+            savt_list(false, [savt_rec(100, 30, 100, STONE, 1), w, b]), // an edit of that type, but no ladder
+            savt_list(false, [savt_rec(100, 30, 100, LADDER_PX, 1), w, b]),
+            // Outside the world, in whole or in part. The first two add up to the right index.
+            savt_list(false, [savt_rec(120 + 512, 29, 110, LADDER_PX, 3), b]),
+            savt_list(false, [savt_rec(120, 30 + 64, 109, LADDER_PX, 3), b]),
+            savt_list(false, [savt_rec(-1, 30, 110, LADDER_PX, 3), b]), savt_list(false, [savt_rec(120, -1, 110, LADDER_PX, 3), b]),
+            savt_list(false, [w, b, savt_rec(200, 62, 311, LADDER_PX, 3)]),
+            savt_list(false, [w, b, savt_rec(200, 40, 511, BRIDGE_Z, 2)]),
+            savt_list(false, [w, b, savt_rec(511, 40, 400, BRIDGE_X, 8)]),
+            savt_list(false, [savt_rec(120, std.i32.MAX, 110, LADDER_PX, 3), b]),
+            savt_list(false, [savt_rec(120, std.i32.MIN, 110, LADDER_PX, 3), b]),
+            savt_list(false, [w, savt_rec(200, 40, std.i32.MAX, BRIDGE_Z, 2)]),
+            savt_list(false, [savt_rec(std.i32.MIN, 30, 110, LADDER_PX, 3), b]),
+        ]
+        for i in 0..lists.len() {
+            let n = lists[i].records.len()
+            let f = savt_prefix(good, n_ladders)
+            for _ in 0..4 + n * SAVT_RECORD + 4 { f.push(0) } // the zeros at the end: no beacons
+            savt_put32(mut f, n_ladders, n.to_u32())
+            for k in 0..n {
+                let r = lists[i].records[k]
+                let at = n_ladders + 4 + k * SAVT_RECORD
+                savt_put32(mut f, at, r.start.x.to_u32())
+                savt_put32(mut f, at + 4, r.start.y.to_u32())
+                savt_put32(mut f, at + 8, r.start.z.to_u32())
+                f[at + 12] = r.kind
+                f[at + 13] = r.length.to_u8()
+            }
+            savt_write(path, f)
+            assert (i, save_valid(path)) == (i, lists[i].ok)
+            if !lists[i].ok { assert savt_refused(mut s, path) }
+        }
+
+        // Counts that don't fit the file. 0x80000002 times 14 wraps round to the right size in 32 bits.
+        let counts: [u32; 6] = [1, 3, 0x80000002, 0x12492493, 0x7FFFFFFF, std.u32.MAX]
+        for count in counts {
+            let f = good.clone()
+            savt_put32(mut f, n_ladders, count)
+            assert savt_refuses(mut s, path, f)
+        }
+        for cut in 1..=4 + 2 * SAVT_RECORD + 4 { assert savt_refuses(mut s, path, savt_prefix(good, good.len() - cut)) }
+
+        // A ladder in hand without one in stock, and a ladder's cell that holds something else.
+        let f = good.clone()
+        savt_put32(mut f, SAVT_AT_LADDERS, 0)
+        assert savt_refuses(mut s, path, f)
+        let ladder_edits: i32 = 0
+        for i in 0..10 {
+            if !block_is_ladder(good[SAVT_AT_EDITS + 5 * i + 4]) { continue }
+            f = good.clone()
+            f[SAVT_AT_EDITS + 5 * i + 4] = STONE
+            assert savt_refuses(mut s, path, f)
+            ladder_edits += 1
+        }
+        assert ladder_edits == 5
+        assert savt_same(before, savt_full(s))
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+// Lists of beacons that don't match the edits and the stock. The good file has them in colours 0 and 3.
+test "lists of beacons that don't match the edits and the stock" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        savt_beacon_game(mut s)
+        assert savt_place(s, path)
+        let good = savt_read(path)
+        let before = savt_full(s)
+        let n_edits = savt_get32(good, SAVT_AT_N_EDITS).to_u64()
+        let n_beacons = SAVT_AT_EDITS + n_edits * 5 + 4 + 2 * SAVT_CACHE + 4 + 2 * SAVT_RECORD
+        assert savt_get32(good, n_beacons) == 2
+        let first = n_beacons + 4 // entries; the colour is the 13th byte
+        let second = first + SAVT_BEACON
+
+        let f = good.clone()
+        f[second + 12] = 6 // a colour the table doesn't have
+        assert savt_refuses(mut s, path, f)
+        f = good.clone()
+        f[second + 12] = 255
+        assert savt_refuses(mut s, path, f)
+        f = good.clone()
+        f[second + 12] = 0 // the same colour twice
+        assert savt_refuses(mut s, path, f)
+        f = good.clone()
+        savt_put32(mut f, second + 4, 42) // an entry whose cell isn't a BEACON
+        assert savt_refuses(mut s, path, f)
+        f = good.clone()
+        for i in 0..12 { f[second + i] = f[first + i] } // two entries for one cell
+        assert savt_refuses(mut s, path, f)
+        f = good.clone()
+        savt_put32(mut f, second, std.u32.MAX) // outside the world
+        assert savt_refuses(mut s, path, f)
+        f = good.clone()
+        savt_put32(mut f, second + 4, std.i32.MAX.to_u32())
+        assert savt_refuses(mut s, path, f)
+        // A BEACON cell with no entry: the second entry is cut, and the count with it.
+        f = savt_prefix(good, good.len() - SAVT_BEACON)
+        savt_put32(mut f, n_beacons, 1)
+        assert savt_refuses(mut s, path, f)
+        f = savt_prefix(good, good.len() - 2 * SAVT_BEACON)
+        savt_put32(mut f, n_beacons, 0)
+        assert savt_refuses(mut s, path, f)
+        // a count the file doesn't hold; the last times 13 wraps round in 32 bits
+        let counts: [u32; 3] = [3, std.u32.MAX, 0x13B13B14]
+        for count in counts {
+            f = good.clone()
+            savt_put32(mut f, n_beacons, count)
+            assert savt_refuses(mut s, path, f)
+        }
+        f = good.clone()
+        f[SAVT_AT_VERSION] = 6
+        assert savt_refuses(mut s, path, f)
+        f = good.clone()
+        savt_put32(mut f, SAVT_AT_BEACONS, 0) // a beacon in hand with none in stock
+        assert savt_refuses(mut s, path, f)
+        // An edit that is a BEACON with no entry, though the list is whole: the first edit, the dug cell at (64,10,63),
+        // becomes one.
+        f = good.clone()
+        f[SAVT_AT_EDITS + 4] = BEACON
+        assert savt_refuses(mut s, path, f)
+        // Seven entries. The table has six colours, so the extra ones are refused whatever they name.
+        f = good.clone()
+        savt_put32(mut f, n_beacons, 7)
+        for i in 2..7 {
+            for k in 0..12 { f.push(good[first + k]) }
+            f.push(i.to_u8())
+        }
+        assert f.len() == first + 7 * SAVT_BEACON
+        assert savt_refuses(mut s, path, f)
+
+        // The same two entries in the other order are the same game: the list order is the file's.
+        f = good.clone()
+        for k in 0..SAVT_BEACON {
+            f[first + k] = good[second + k]
+            f[second + k] = good[first + k]
+        }
+        savt_write(path, f)
+        assert save_valid(path)
+        assert save_read(mut s, path).is_some()
+        assert s.beacons[0].colour == 3
+        assert beacons_consistent(s)
+
+        savt_beacon_game(mut s) // the game as it was before
+        assert savt_same(before, savt_full(s))
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+// Which of n parts of the valid damaged files to load, from CAVEDIVE_SAVE_FULL=k/n.
+priv fn savt_full_part() -> Option<(u64, u64)> needs { std.sys.Env } {
+    let value = std.sys.Env.var("CAVEDIVE_SAVE_FULL")?
+    let parts = value.split("/")
+    if parts.len() != 2 { return .None }
+    let k = std.num.parse_u64(parts[0]) ?? 0
+    let n = std.num.parse_u64(parts[1]) ?? 1
+    .Some((k, std.num.max(n, 1)))
+}
+
+// Damages a small valid save in every place: each must be refused without a trace, or load into a valid game.
+test "a save damaged in any place is refused or loads a valid game" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        savt_beacon_game(mut s)
+        assert savt_place(s, path)
+        let good = savt_read(path)
+        let before = savt_full(s)
+        let passed: Vec<Vec<u8>> = [] // damaged files that are still valid saves
+        let n_refused: u64 = 0
+
+        for size in 0..good.len() { assert savt_refuses(mut s, path, savt_prefix(good, size)) }
+        for at in 0..good.len() {
+            let old = good[at]
+            let values: [u8; 8] = [
+                0x00, 0xFF, 0x7F, 0x80, old ^ 1, old ^ 0x40, old.wrapping_add(1), old.wrapping_sub(1),
+            ]
+            for value in values {
+                if value == old { continue }
+                let f = good.clone()
+                f[at] = value
+                savt_write(path, f)
+                if save_valid(path) {
+                    passed.push(f)
+                } else {
+                    n_refused += 1
+                    assert savt_refused(mut s, path)
+                }
+            }
+        }
+        assert savt_same(before, savt_full(s))
+        assert n_refused > 100
+        assert passed.len() > 100
+
+        // Loading regenerates the world, so a normal run loads only a few, spread over the file.
+        let (i, step) = savt_full_part() ?? (0, passed.len() / 4 + 1)
+        let loads: u64 = 0
+        while i < passed.len() {
+            savt_write(path, passed[i])
+            let read = save_read(mut s, path)
+            assert (i, read.is_some() && savt_valid_state(s, read ?? savt_none())) == (i, true)
+            loads += 1
+            i += step
+        }
+        std.sys.Stdio.eprintln("damage: ${good.len()} cut short, $n_refused refused, ${passed.len()} still valid, $loads loaded")
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+// Several fields damaged at once, and files of noise: the verdict may go either way, but nothing may trap.
+test "random damage never traps" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        savt_beacon_game(mut s)
+        assert savt_place(s, path)
+        let good = savt_read(path)
+        let words: [u32; 8] = [0, 1, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, 0x7FC00000, 0xFF800000, 512]
+        let rng = Rng.from_seed(7)
+        let n_valid: i32 = 0
+        for round in 0..6000 {
+            let f = good.clone()
+            if round % 10 == 0 { // noise, behind a whole header for half of them
+                let keep = if round % 20 == 0 { 8 } else { 0 }
+                let size = keep + (rng.next() % 400).to_u64()
+                f = savt_prefix(good, keep)
+                while f.len() < size { f.push(rng.next().to_u8()) }
+            } else {
+                for _ in 0..1 + rng.next() % 4 {
+                    let at = (rng.next() % (good.len() - 4).to_u32()).to_u64()
+                    let v = if rng.next() % 2 == 0 { words[(rng.next() % 8).to_u64()] } else { rng.next() }
+                    savt_put32(mut f, at, v)
+                }
+            }
+            savt_write(path, f)
+            if save_valid(path) { n_valid += 1 }
+        }
+        assert n_valid > 0 && n_valid < 6000
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+// --- Failures while writing
+
+// The disk fills after 64 bytes.
+layer std.sys.Fs.SavtFull: std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        std.sys.Fs.write_all(fd, bytes[0..std.num.min(64, bytes.len())])?
+        fail std.sys.IoError { kind: .Other { code: 28 }, path: "full disk" }
+    }
+    ..
+}
+
+layer std.sys.Fs.SavtNoSync: std.sys.Fs needs { std.sys.Fs } {
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        fail std.sys.IoError { kind: .Other { code: 5 }, path: "no sync" }
+    }
+    ..
+}
+
+layer std.sys.Fs.SavtNoClose: std.sys.Fs needs { std.sys.Fs } {
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
+        std.sys.Fs.close(move fd)?
+        fail std.sys.IoError { kind: .Other { code: 5 }, path: "no close" }
+    }
+    ..
+}
+
+layer std.sys.Fs.SavtNoRename: std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        fail std.sys.IoError { kind: .Denied, path: to.clone() }
+    }
+    ..
+}
+
+// The save already there, and no temporary file.
+priv fn savt_kept(path: str, good: [u8]) -> bool needs { std.sys.Fs } {
+    savt_read(path).view_of().eq(good) && !savt_exists("$path.tmp")
+}
+
+priv fn savt_chmod(path: str, mode: u32) needs { std.sys.Fs } {
+    let done = try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        let changed = try std.sys.set_file_mode(fd, mode)
+        std.sys.Fs.close(move fd)?
+        changed?
+    }
+    assert done.is_ok()
+}
+
+// Whatever stops a save, the one already there stays, and no temporary file does.
+test "a save that fails leaves the old one whole" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let tmp = "$path.tmp"
+        let s = Sim.new()
+        let feet = v3(256.0, 44.501, 256.0)
+        savt_ladder_game(mut s)
+        assert save_write(s, path, feet, -90.0, 5.0)
+        let good = savt_read(path)
+        s.game.credits = 1
+
+        // A full disk, a flush that fails, a close that fails, a rename that fails.
+        provide { std.sys.Fs.SavtFull } { assert !save_write(s, path, feet, -90.0, 5.0) }
+        assert savt_kept(path, good)
+        provide { std.sys.Fs.SavtNoSync } { assert !save_write(s, path, feet, -90.0, 5.0) }
+        assert savt_kept(path, good)
+        provide { std.sys.Fs.SavtNoClose } { assert !save_write(s, path, feet, -90.0, 5.0) }
+        assert savt_kept(path, good)
+        provide { std.sys.Fs.SavtNoRename } { assert !save_write(s, path, feet, -90.0, 5.0) }
+        assert savt_kept(path, good)
+
+        // Nothing but the disk was in the way.
+        assert save_write(s, "${dir.path()}/other.bin", feet, -90.0, 5.0)
+
+        // A folder that can't be written to, and one that isn't there.
+        savt_chmod(dir.path(), 0o500)
+        let wrote = save_write(s, path, feet, -90.0, 5.0)
+        savt_chmod(dir.path(), 0o700)
+        assert !wrote // unless run as root
+        assert savt_kept(path, good)
+        let missing = "${dir.path()}/missing/save.bin"
+        assert !save_write(s, missing, feet, 0.0, 0.0)
+        assert !savt_exists(missing)
+
+        // The last step, the rename, fails: the target is a folder.
+        let folder = "${dir.path()}/folder"
+        assert (try std.sys.Fs.create_dir_mode(folder, 0o700)).is_ok()
+        assert !save_write(s, folder, feet, 0.0, 0.0)
+        assert savt_exists(folder)
+        assert !savt_exists("$folder.tmp")
+        assert !save_valid(folder)
+        assert save_read(mut s, folder).is_none()
+
+        // A state that couldn't be loaded again never replaces a save that can.
+        s.game.fuel = std.f32.NAN
+        assert !save_write(s, path, feet, -90.0, 5.0)
+        assert savt_kept(path, good)
+        s.game.fuel = 1.0
+        assert !save_write(s, path, v3(256.0, -3.0, 256.0), -90.0, 5.0)
+        assert savt_kept(path, good)
+        let ladders = s.ladders.clone()
+        s.ladders.truncate(1)
+        assert !save_write(s, path, feet, -90.0, 5.0)
+        assert savt_kept(path, good)
+        s.ladders = ladders
+        s.game.ladders = 0 // one is in hand
+        assert !save_write(s, path, feet, -90.0, 5.0)
+        assert savt_kept(path, good)
+        s.game.ladders = 2
+        s.caches.clear()
+        assert !save_write(s, path, feet, -90.0, 5.0)
+        assert savt_kept(path, good)
+
+        // What an interrupted save leaves behind is ignored by loading and replaced by the next save.
+        savt_write(tmp, b"CDSV\x03")
+        assert save_read(mut s, path).is_some()
+        assert s.game.credits == 321
+        assert savt_exists(tmp)
+        assert save_write(s, path, feet, -90.0, 5.0)
+        assert savt_kept(path, good)
+        std.test.TempDir.close_quiet(move dir)
+    }
+}

@@ -1,0 +1,178 @@
+namespace cave
+
+// Digging, placing, and the caches of dropped mineral.
+
+// Hardness is the seconds a block takes at tool speed 1.
+priv const DIG_ROCK_HARDNESS: [f32; 3] = [1.0, 2.0, 3.5] // by rock tier, agate included
+priv const DIG_OBJECT_HARDNESS: f32 = 0.2 // lamps, caches, ladders and beacons
+priv const DIG_UNDIGGABLE: f32 = -1.0
+
+priv const CACHE_DROP_RADIUS: i32 = 2 // a dropped cache lands in the 5x5x5 box around the spot
+
+/// A player's edit, and the light that follows from it.
+pub fn change_block(mut s: Sim, c: Cell, b: u8) {
+    let _ = s.world.edit(c.x, c.y, c.z, b)
+    light_block_changed(mut s.light, s.world, c)
+}
+
+pub fn dig_required_tier(w: World, c: Cell) -> i32 {
+    let tier = block_rock_tier(w.at(c))
+    if tier < 0 { 0 } else { tier }
+}
+
+pub fn dig_hardness(w: World, c: Cell) -> f32 {
+    let b = w.at(c)
+    let tier = block_rock_tier(b)
+    if tier >= 0 { return DIG_ROCK_HARDNESS[tier.to_u64()] }
+    if b == LAMP || b == CACHE || b == BEACON || block_is_ladder(b) { DIG_OBJECT_HARDNESS } else { DIG_UNDIGGABLE }
+}
+
+priv fn dig_allowed(s: Sim, c: Cell) -> bool {
+    if dig_hardness(s.world, c) < 0.0 || s.game.tool_tier < dig_required_tier(s.world, c) || s.specters.guard(c) {
+        return false
+    }
+    let b = s.world.at(c)
+    // An item in hand only picks those up.
+    if s.game.held != .Tool && b != LAMP && b != BEACON && !block_is_ladder(b) { return false }
+    (!block_is_agate(b) && b != CACHE) || s.game.carried < s.game.capacity()
+}
+
+// Finishes digging a block: pays out what it holds and removes it. False if a cache still has units left.
+priv fn dig_collect(mut s: Sim, c: Cell) -> bool {
+    let b = s.world.at(c)
+    if block_is_ladder(b) { return ladder_take(mut s, c) }
+    if b == BEACON { return beacon_take(mut s, c) }
+    if b == CACHE {
+        let taken = cache_take(mut s, c, s.game.capacity() - s.game.carried)
+        s.game.carried += taken
+        return s.world.at(c) != CACHE
+    }
+    if block_is_agate(b) {
+        s.game.carried += 1
+    } else if b == LAMP {
+        s.game.lamps = std.i32.saturating_add(s.game.lamps, 1)
+    }
+    change_block(mut s, c, AIR)
+    true
+}
+
+/// A frame of the drill held on what is aimed at.
+pub fn dig_step(mut s: Sim, mut d: Dig, hit: Option<Hit>, held: bool, dt: f32) -> DigResult {
+    let .Some(h) = hit else {
+        d = Dig {}
+        return .Nothing
+    }
+    let c = h.block
+    if !held || !dig_allowed(s, c) {
+        d = Dig {}
+        return .Nothing
+    }
+    if !d.active || d.target != c { d = Dig { target: c, active: true } }
+
+    d.progress += s.game.tool_speed() * dt / dig_hardness(s.world, c)
+    if d.progress < 1.0 { return .Progress }
+
+    d.progress = 0.0
+    if !dig_collect(mut s, c) { return .Progress }
+    d.active = false
+    .Broke
+}
+
+pub fn dig_crosshair(s: Sim, hit: Option<Hit>, held: bool) -> Crosshair {
+    let .Some(h) = hit else { return .Idle }
+    if !held { return .Idle }
+    if s.specters.guard(h.block) { return .Blocked } // whatever is in hand
+    if dig_allowed(s, h.block) { return .Digging }
+    if s.game.held == .Tool { .Blocked } else { .Idle } // red means the tool in hand fails
+}
+
+/// The cell that a block would go into.
+pub fn place_target(s: Sim, hit: Option<Hit>) -> Option<Cell> {
+    let .Some(h) = hit else { return .None }
+    let n = h.normal
+    if n == (Cell {}) { return .None }
+    // On a ladder, the look meets it from inside its cell, and the cell in front of that face is behind the player.
+    if block_is_ladder(s.world.at(h.block)) && s.player.overlaps(h.block) { return .None }
+    let c = h.block.add(n)
+    if !s.world.free(c.x, c.y, c.z) || s.player.overlaps(c) { return .None }
+    .Some(c)
+}
+
+pub fn place_block(mut s: Sim, hit: Option<Hit>, b: u8) -> bool {
+    let .Some(c) = place_target(s, hit) else { return false }
+    change_block(mut s, c, b)
+    true
+}
+
+pub fn place_lamp(mut s: Sim, hit: Option<Hit>) -> bool {
+    if s.game.lamps <= 0 || !place_block(mut s, hit, LAMP) { return false }
+    s.game.lamps -= 1
+    if s.game.lamps == 0 { s.game.held = .Tool }
+    true
+}
+
+/// Puts back the floor under the spawn point, if it is gone, and returns its cell.
+pub fn spawn_floor_mend(mut s: Sim) -> Option<Cell> {
+    let c = block_containing(spawn_point()).sub(cell(0, 1, 0))
+    if !s.world.free(c.x, c.y, c.z) { return .None }
+    change_block(mut s, c, SOFT)
+    .Some(c)
+}
+
+/// Drops the units as a cache in the air cell nearest to c, and returns that cell.
+pub fn cache_drop(mut s: Sim, c: Cell, units: i32) -> Option<Cell> {
+    if units <= 0 { return .None }
+    let r = CACHE_DROP_RADIUS
+    for dist in 0..=3 * r {
+        for dy in -r..=r {
+            for dz in -r..=r {
+                for dx in -r..=r {
+                    if std.i32.abs(dx) + std.i32.abs(dy) + std.i32.abs(dz) != dist { continue }
+                    // Saturating: the cell the player fell from may be anywhere that a capture put them.
+                    let at = cell(std.i32.saturating_add(c.x, dx), std.i32.saturating_add(c.y, dy), std.i32.saturating_add(c.z, dz))
+                    if !s.world.free(at.x, at.y, at.z) { continue }
+                    let specters = if s.game.specters_left != 0 { stake_bonus(s.game.stake) } else { 0 }
+                    s.caches.push(MineralCache { pos: at, units, specters })
+                    change_block(mut s, at, CACHE)
+                    return .Some(at)
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// The index of the cache at a cell, in s.caches.
+pub fn cache_at(s: Sim, c: Cell) -> Option<u64> {
+    for i in 0..s.caches.len() {
+        if s.caches[i].pos == c { return .Some(i) }
+    }
+    .None
+}
+
+/// Takes up to `most` units out of the cache there, which goes once it is empty. Returns how many.
+pub fn cache_take(mut s: Sim, c: Cell, most: i32) -> i32 {
+    if most <= 0 { return 0 }
+    let .Some(i) = cache_at(s, c) else { return 0 }
+    let taken = std.num.min(s.caches[i].units, most)
+    s.caches[i].units -= taken
+    if s.caches[i].units == 0 {
+        let _ = try s.caches.swap_remove(i)
+        change_block(mut s, c, AIR)
+    }
+    taken
+}
+
+/// What a loss at `fell` does to the world and the game. Returns the cells it changed.
+pub fn loss_settle(mut s: Sim, fell: Cell) -> Vec<Cell> {
+    let changed: Vec<Cell> = []
+    let units = s.game.apply_loss()
+    // Before the drop, so that a cache can't take the place of the missing floor.
+    if spawn_floor_mend(mut s) is .Some(c) { changed.push(c) }
+    if cache_drop(mut s, fell, units) is .Some(c) {
+        changed.push(c)
+    } else {
+        s.game.carried = units // no room for a cache: the player keeps the mineral
+    }
+    changed
+}

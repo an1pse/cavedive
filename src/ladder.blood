@@ -1,0 +1,194 @@
+namespace cave
+
+// Ladders and bridges: where one would go, and putting it up and taking it down.
+
+// What the look's pitch asks for, in degrees: below DOWN_PITCH a ladder down a drop, from there to ACROSS_PITCH a bridge.
+priv const LADDER_DOWN_PITCH: f32 = -45.0
+priv const LADDER_ACROSS_PITCH: f32 = 20.0
+
+priv const LADDER_REST_GAP: f32 = 0.01 // feet this close to the top of a row of blocks rest on it; physics leaves a gap of 0.001
+
+@derive(Copy, Eq, Show)
+pub struct LadderPlan {
+    pub form: LadderForm
+    pub ladder: Ladder
+}
+
+pub fn Ladder.cell(l: Ladder, i: i32) -> Cell {
+    let axis = ladder_axis(l.kind)
+    l.start.with(axis, l.start.at(axis) + i)
+}
+
+priv fn ladder_index(ladders: Vec<Ladder>, c: Cell) -> Option<u64> {
+    for i in 0..ladders.len() {
+        let r = ladders[i]
+        let axis = ladder_axis(r.kind)
+        let along = std.i32.saturating_sub(c.at(axis), r.start.at(axis))
+        let u = (axis + 1) % 3
+        let v = (axis + 2) % 3
+        if along >= 0 && along < r.length && c.at(u) == r.start.at(u) && c.at(v) == r.start.at(v) { return .Some(i) }
+    }
+    .None
+}
+
+/// The ladder that has a cell here.
+pub fn ladder_at(s: Sim, c: Cell) -> Option<Ladder> {
+    let .Some(i) = ladder_index(s.ladders, c) else { return .None }
+    .Some(s.ladders[i])
+}
+
+// --- Planning
+
+// The wall ladder whose wall is one step along x or z, given as that step.
+priv fn ladder_on_wall(dx: i32, dz: i32) -> u8 {
+    if dx > 0 { LADDER_PX } else if dx < 0 { LADDER_NX } else if dz > 0 { LADDER_PZ } else { LADDER_NZ }
+}
+
+// Whether an air cell's lower neighbour, given here, carries a ladder of this type. Of a ladder standing there it is the top
+// cell.
+priv fn ladder_supports(w: World, x: i32, y: i32, z: i32, kind: u8) -> bool {
+    w.blocks_player(x, y, z) || w.get(x, y, z) == kind
+}
+
+// The height of the first cell with support under it, going down through air from y, that cell included.
+priv fn ladder_find_bottom(w: World, x: i32, y: i32, z: i32, kind: u8) -> Option<i32> {
+    let i: i32 = 0
+    while i < LADDER_MAX && w.free(x, y - i, z) {
+        if ladder_supports(w, x, y - i - 1, z, kind) { return .Some(y - i) }
+        i += 1
+    }
+    .None
+}
+
+priv fn ladder_plan_down(w: World, hit: Option<Hit>, ahead: Cell) -> Option<LadderPlan> {
+    let .Some(h) = hit else { return .None }
+    if h.normal.y != 1 { return .None }
+    let x = h.block.x + ahead.x
+    let top = h.block.y
+    let z = h.block.z + ahead.z
+    if !w.free(x, top, z) || !w.free(x, top - 1, z) { return .None }
+    let kind = ladder_on_wall(-ahead.x, -ahead.z)
+    let .Some(bottom) = ladder_find_bottom(w, x, top, z, kind) else { return .None }
+    .Some(LadderPlan { form: .Down, ladder: Ladder { start: cell(x, bottom, z), kind, length: top - bottom + 1 } })
+}
+
+priv fn ladder_plan_across(s: Sim, feet: V3, ahead: Cell) -> Option<LadderPlan> {
+    let axis: u64 = if ahead.x != 0 { 0 } else { 2 }
+    let sign = ahead.at(axis)
+    let row = block_coord(feet.y - 0.5)
+    if (feet.y - 0.5 - row.to_f32()).abs() > LADDER_REST_GAP { return .None } // in mid-air or on a wall ladder
+
+    // The bridge starts right after the block that holds the player up. Leaning over the lip, that is the one behind.
+    let at = cell(block_coord(feet.x), row, block_coord(feet.z))
+    if !s.world.blocks_player(at.x, at.y, at.z) {
+        let reaches_back = sign.to_f32() * (feet.at(axis) - at.at(axis).to_f32()) < PLAYER_HALF_WIDTH - 0.5
+        at = at.with(axis, std.i32.saturating_sub(at.at(axis), sign))
+        if !reaches_back || !s.world.blocks_player(at.x, at.y, at.z) { return .None }
+    }
+
+    let bridge = Ladder { start: Cell {}, kind: if axis == 0 { BRIDGE_X } else { BRIDGE_Z }, length: 0 }
+    at = at.with(axis, std.i32.saturating_add(at.at(axis), sign))
+    while bridge.length < LADDER_MAX && s.world.free(at.x, at.y, at.z) {
+        if s.player.overlaps(at) { return .None }
+        // The record starts at the low end, whichever way the bridge was placed.
+        if bridge.length == 0 || sign < 0 { bridge.start = at }
+        bridge.length += 1
+        at = at.with(axis, at.at(axis) + sign)
+    }
+    let lands = s.world.solid(at.x, at.y, at.z) && s.world.free(at.x, std.i32.saturating_add(at.y, 1), at.z)
+    if bridge.length > 0 && lands { .Some(LadderPlan { form: .Across, ladder: bridge }) } else { .None }
+}
+
+priv fn ladder_plan_up(w: World, hit: Option<Hit>) -> Option<LadderPlan> {
+    let .Some(h) = hit else { return .None }
+    let wall = h.block
+    let n = h.normal
+    if n.x == 0 && n.z == 0 { return .None }
+    let x = wall.x + n.x
+    let z = wall.z + n.z
+    let kind = ladder_on_wall(-n.x, -n.z)
+    let .Some(bottom) = ladder_find_bottom(w, x, wall.y, z, kind) else { return .None }
+    let length: i32 = 0
+    while length < LADDER_MAX && w.free(x, bottom + length, z) && w.solid(wall.x, bottom + length, wall.z) { length += 1 }
+    if length == 0 { return .None }
+    .Some(LadderPlan { form: .Up, ladder: Ladder { start: cell(x, bottom, z), kind, length } })
+}
+
+/// What a press would place, for a player looking along `front` from `eye` with the feet at `feet`.
+pub fn ladder_plan_for(s: Sim, eye: V3, front: V3, feet: V3) -> Option<LadderPlan> {
+    let hit = s.world.raycast_solid(eye, front, REACH)
+    let pitch = asin(clampf(front.y, -1.0, 1.0)) * 180.0 / TAU_HALF
+    // One step along the horizontal axis closest to the look.
+    let ahead = if front.x.abs() >= front.z.abs() {
+        cell(if front.x < 0.0 { -1 } else { 1 }, 0, 0)
+    } else {
+        cell(0, 0, if front.z < 0.0 { -1 } else { 1 })
+    }
+
+    let plan: Option<LadderPlan> = if pitch < LADDER_DOWN_PITCH {
+        ladder_plan_down(s.world, hit, ahead)
+    } else if pitch <= LADDER_ACROSS_PITCH {
+        ladder_plan_across(s, feet, ahead)
+    } else {
+        .None
+    }
+    if plan is .Some(p) { .Some(p) } else { ladder_plan_up(s.world, hit) }
+}
+
+// --- Placing and taking
+
+priv fn ladder_fill(mut s: Sim, l: Ladder, b: u8) {
+    for i in 0i32..l.length { change_block(mut s, l.cell(i), b) }
+}
+
+pub fn ladder_place(mut s: Sim, p: LadderPlan) -> bool {
+    if s.game.ladders <= 0 { return false }
+    s.ladders.push(p.ladder)
+    ladder_fill(mut s, p.ladder, p.ladder.kind)
+    s.game.ladders -= 1
+    if s.game.ladders == 0 && s.game.held == .Ladder { let _ = s.game.select(.Tool) }
+    true
+}
+
+/// Takes down the whole of the ladder that has a cell here.
+pub fn ladder_take(mut s: Sim, c: Cell) -> bool {
+    let .Some(i) = ladder_index(s.ladders, c) else { return false }
+    let l = s.ladders[i]
+    let _ = try s.ladders.swap_remove(i)
+    ladder_fill(mut s, l, AIR)
+    s.game.ladders = std.i32.saturating_add(s.game.ladders, 1)
+    true
+}
+
+/// The chunks to mesh again after a ladder came or went. A ladder is shorter than a chunk, so its two ends find every one:
+/// two along it at most, and as many beside them.
+pub fn ladder_affected_chunks(l: Ladder) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for end in 0i32..2 {
+        let c = l.cell(end * (l.length - 1))
+        for chunk in affected_chunks(c.x, c.z) {
+            if !out.contains(chunk) { out.push(chunk) }
+        }
+    }
+    out
+}
+
+/// Whether the records and the ladder cells in the world match one to one.
+pub fn ladders_consistent(s: Sim) -> bool {
+    let recorded: u64 = 0
+    for i in 0..s.ladders.len() {
+        let r = s.ladders[i]
+        if !block_is_ladder(r.kind) || r.length < 1 || r.length > LADDER_MAX { return false }
+        for k in 0i32..r.length {
+            let c = r.cell(k)
+            // ladder_index finds the first record with the cell, so a cell in two records fails at the second.
+            if s.world.at(c) != r.kind || (ladder_index(s.ladders, c) ?? s.ladders.len()) != i { return false }
+        }
+        recorded += r.length.to_u64()
+    }
+    let in_blocks: u64 = 0
+    for b in s.world.blocks {
+        if block_is_ladder(b) { in_blocks += 1 }
+    }
+    recorded == in_blocks
+}

@@ -1,0 +1,950 @@
+namespace cave
+
+priv fn ladt_air(mut s: Sim, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32) {
+    for z in z0..=z1 {
+        for y in y0..=y1 {
+            for x in x0..=x1 { let _ = s.world.edit(x, y, z, AIR) }
+        }
+    }
+}
+
+priv fn ladt_set(mut s: Sim, x: i32, y: i32, z: i32, b: u8) { let _ = s.world.edit(x, y, z, b) }
+
+priv fn ladt_spawn(mut s: Sim, x: f32, y: f32, z: f32) { player_spawn(mut s.player, mut s.camera, v3(x, y, z)) }
+
+// Solid rock again, no ladders placed, four in stock and one in hand, the player far away.
+priv fn ladt_reset(mut s: Sim) {
+    s.world.fill(STONE)
+    s.light.init()
+    s.ladders.clear()
+    s.game = Game.fresh()
+    s.game.ladders = 4
+    let _ = s.game.select(.Ladder)
+    ladt_spawn(mut s, 400.0, 30.0, 400.0)
+}
+
+priv fn ladt_sim() -> Sim {
+    let s = Sim.new()
+    ladt_reset(mut s)
+    s
+}
+
+// The direction the camera has at this yaw and pitch, in degrees.
+priv fn ladt_look(yaw: f32, pitch: f32) -> V3 {
+    v3(cos(radians(yaw)) * cos(radians(pitch)), sin(radians(pitch)), sin(radians(yaw)) * cos(radians(pitch))).normalize()
+}
+
+// What a player with the feet there would place.
+priv fn ladt_plan(s: Sim, x: f32, y: f32, z: f32, yaw: f32, pitch: f32) -> Option<LadderPlan> {
+    ladder_plan_for(s, v3(x, y + 1.62, z), ladt_look(yaw, pitch), v3(x, y, z))
+}
+
+priv fn ladt_want(form: LadderForm, kind: u8, x: i32, y: i32, z: i32, length: i32) -> Option<LadderPlan> {
+    .Some(LadderPlan { form, ladder: Ladder { start: cell(x, y, z), kind, length } })
+}
+
+priv fn ladt_of(form: LadderForm, kind: u8, x: i32, y: i32, z: i32, length: i32) -> LadderPlan {
+    LadderPlan { form, ladder: Ladder { start: cell(x, y, z), kind, length } }
+}
+
+priv fn ladt_form(p: Option<LadderPlan>) -> Option<LadderForm> {
+    let .Some(plan) = p else { return .None }
+    .Some(plan.form)
+}
+
+priv fn ladt_across(p: Option<LadderPlan>) -> bool { ladt_form(p) == .Some(.Across) }
+
+// 0 with no plan.
+priv fn ladt_length(p: Option<LadderPlan>) -> i32 {
+    let .Some(plan) = p else { return 0 }
+    plan.ladder.length
+}
+
+priv fn ladt_place(mut s: Sim, p: Option<LadderPlan>) -> bool {
+    let .Some(plan) = p else { return false }
+    ladder_place(mut s, plan)
+}
+
+priv fn ladt_take(mut s: Sim, x: i32, y: i32, z: i32) -> bool { ladder_take(mut s, cell(x, y, z)) }
+
+test "which blocks are ladders" {
+    let wall: i32 = 0
+    let bridge: i32 = 0
+    for b in AIR..BLOCK_COUNT {
+        if block_is_wall_ladder(b) { wall += 1 }
+        if block_is_bridge(b) { bridge += 1 }
+        assert block_is_ladder(b) == (block_is_wall_ladder(b) || block_is_bridge(b))
+        if block_is_ladder(b) {
+            assert !block_solid(b)
+            assert !block_is_machine(b)
+            assert block_rock_tier(b) == -1
+        }
+    }
+    assert wall == 4
+    assert bridge == 2
+    assert LADDER_PX == AGATE_HARD + 1 // saves and the atlas depend on the numbers
+}
+
+test "a ladder up a wall" {
+    let s = ladt_sim()
+    ladt_air(mut s, 10, 10, 10, 20, 20, 20)
+    let p = ladder_plan_for(s, v3(15.0, 11.62, 15.0), v3(-1.0, 0.0, 0.0), v3(15.0, 9.501, 15.0))
+    assert p == ladt_want(.Up, LADDER_NX, 10, 10, 15, 8)
+    assert ladt_plan(s, 15.0, 9.501, 15.0, 0.0, 0.0) == ladt_want(.Up, LADDER_PX, 20, 10, 15, 8)
+    assert ladt_plan(s, 15.0, 9.501, 15.0, 90.0, 0.0) == ladt_want(.Up, LADDER_PZ, 15, 10, 20, 8)
+    assert ladt_plan(s, 15.0, 9.501, 15.0, -90.0, 0.0) == ladt_want(.Up, LADDER_NZ, 15, 10, 10, 8)
+    assert ladt_plan(s, 13.0, 9.501, 15.0, 0.0, 0.0).is_none() // the wall is out of reach
+
+    // the wall ends: the top is level with the ledge
+    ladt_air(mut s, 9, 14, 15, 9, 20, 15)
+    p = ladder_plan_for(s, v3(15.0, 11.62, 15.0), v3(-1.0, 0.0, 0.0), v3(15.0, 9.501, 15.0))
+    assert ladt_length(p) == 4
+
+    // place, then dig any cell back: the whole ladder, and the stock as before
+    assert ladt_place(mut s, p)
+    assert s.game.ladders == 3
+    assert s.ladders.len() == 1
+    for y in 10i32..=13 { assert s.world.get(10, y, 15) == LADDER_NX }
+    assert ladders_consistent(s)
+    assert ladt_take(mut s, 10, 12, 15)
+    assert s.game.ladders == 4
+    assert s.ladders.len() == 0
+    for y in 10i32..=13 { assert s.world.get(10, y, 15) == AIR }
+    assert ladders_consistent(s)
+
+    // nothing behind the lowest cell: no ladder, however good the wall above it is
+    ladt_set(mut s, 9, 10, 15, AIR)
+    assert ladt_plan(s, 15.0, 9.501, 15.0, 180.0, 0.0).is_none()
+
+    // a ceiling ends it
+    ladt_reset(mut s)
+    ladt_air(mut s, 10, 10, 10, 20, 14, 20)
+    assert ladt_length(ladt_plan(s, 15.0, 9.501, 15.0, 180.0, 0.0)) == 5
+    // the ground is looked for in 8 cells, the aimed one included
+    ladt_reset(mut s)
+    ladt_air(mut s, 10, 10, 10, 20, 30, 20)
+    assert ladt_plan(s, 15.0, 15.4, 15.0, 180.0, 0.0) == ladt_want(.Up, LADDER_NX, 10, 10, 15, 8)
+    assert ladt_plan(s, 15.0, 16.4, 15.0, 180.0, 0.0).is_none()
+    // an eye inside rock sees no face
+    assert ladder_plan_for(s, v3(40.0, 40.0, 40.0), v3(1.0, 0.0, 0.0), v3(40.0, 38.0, 40.0)).is_none()
+}
+
+test "a ladder up stops below an object" {
+    // a lamp in the way: the ladder stops below it, and a cache or a ladder does the same
+    let s = ladt_sim()
+    let objects: [u8; 4] = [LAMP, CACHE, LADDER_PZ, BRIDGE_X]
+    for i in 0..4 {
+        ladt_reset(mut s)
+        ladt_air(mut s, 10, 10, 10, 20, 20, 20)
+        ladt_set(mut s, 10, 13, 16, objects[i])
+        let p = ladder_plan_for(s, v3(15.0, 11.62, 16.0), v3(-1.0, 0.0, 0.0), v3(15.0, 9.501, 16.0))
+        assert ladt_form(p) == .Some(.Up)
+        assert ladt_length(p) == 3
+        // aimed at the object's own cell, and at the one above it: of the four, only a bridge carries a ladder
+        ladt_set(mut s, 10, 13, 16, AIR)
+        ladt_set(mut s, 10, 11, 16, objects[i])
+        assert ladt_plan(s, 15.0, 9.501, 16.0, 180.0, 0.0).is_none()
+        p = ladt_plan(s, 15.0, 9.501, 16.0, 180.0, 12.0)
+        if objects[i] == BRIDGE_X {
+            assert p == ladt_want(.Up, LADDER_NX, 10, 12, 16, 8)
+        } else {
+            assert p.is_none()
+        }
+    }
+}
+
+test "a bridge across a gap" {
+    // a room with a trench across it, five deep
+    let s = ladt_sim()
+    ladt_air(mut s, 10, 10, 10, 20, 20, 20)
+    ladt_air(mut s, 13, 5, 10, 16, 9, 20)
+    let eye = v3(12.0, 11.12, 15.0)
+    let feet = v3(12.0, 9.501, 15.0)
+    let p = ladder_plan_for(s, eye, v3(0.985, -0.174, 0.0), feet)
+    assert p == ladt_want(.Across, BRIDGE_X, 13, 9, 15, 4)
+    assert ladt_plan(s, 17.0, 9.501, 15.0, 180.0, 0.0) == ladt_want(.Across, BRIDGE_X, 13, 9, 15, 4) // from the other side
+    // between -45 and +20 degrees
+    assert ladt_across(ladt_plan(s, 12.0, 9.501, 15.0, 0.0, 19.0))
+    assert !ladt_across(ladt_plan(s, 12.0, 9.501, 15.0, 0.0, 21.0))
+    assert ladt_across(ladt_plan(s, 12.0, 9.501, 15.0, 0.0, -44.0))
+    assert !ladt_across(ladt_plan(s, 12.0, 9.501, 15.0, 0.0, -46.0))
+
+    assert ladt_place(mut s, p)
+    assert ladders_consistent(s)
+    for x in 13i32..=16 { assert s.world.get(x, 9, 15) == BRIDGE_X }
+    assert ladt_take(mut s, 16, 9, 15)
+    assert s.game.ladders == 4
+
+    // along z
+    ladt_reset(mut s)
+    ladt_air(mut s, 10, 10, 10, 20, 20, 20)
+    ladt_air(mut s, 10, 5, 13, 20, 9, 16)
+    assert ladt_plan(s, 15.0, 9.501, 12.0, 90.0, 0.0) == ladt_want(.Across, BRIDGE_Z, 15, 9, 13, 4)
+    assert ladt_plan(s, 15.0, 9.501, 17.0, -90.0, 0.0) == ladt_want(.Across, BRIDGE_Z, 15, 9, 13, 4)
+
+    // the far edge: free above, and nothing in the way before it
+    ladt_set(mut s, 15, 10, 17, STONE)
+    assert !ladt_across(ladt_plan(s, 15.0, 9.501, 12.0, 90.0, 0.0))
+    ladt_set(mut s, 15, 10, 17, AIR)
+    ladt_set(mut s, 15, 9, 15, LAMP)
+    assert !ladt_across(ladt_plan(s, 15.0, 9.501, 12.0, 90.0, 0.0))
+
+    // 8 cells reach, 9 and 10 don't
+    for width in 8i32..=10 {
+        ladt_reset(mut s)
+        ladt_air(mut s, 10, 10, 10, 30, 20, 20)
+        ladt_air(mut s, 13, 5, 10, 12 + width, 9, 20)
+        p = ladder_plan_for(s, eye, v3(0.985, -0.174, 0.0), feet)
+        assert ladt_across(p) == (width == 8)
+        if width == 8 { assert ladt_length(p) == 8 }
+    }
+}
+
+// The bridge starts right after the block that holds the player up.
+test "where a bridge starts from" {
+    let s = ladt_sim()
+    ladt_air(mut s, 10, 10, 10, 20, 20, 20)
+    ladt_air(mut s, 13, 5, 10, 16, 9, 20)
+    let x: f32 = 11.6
+    while x < 12.75 { // from well on the block to leaning over the lip
+        assert ladt_plan(s, x, 9.501, 15.0, 0.0, 0.0) == ladt_want(.Across, BRIDGE_X, 13, 9, 15, 4)
+        x += 0.1
+    }
+    x = 17.4
+    while x > 16.25 {
+        assert ladt_plan(s, x, 9.501, 15.0, 180.0, 0.0) == ladt_want(.Across, BRIDGE_X, 13, 9, 15, 4)
+        x -= 0.1
+    }
+    // too far out for the lip to hold, or held by it but turned towards it
+    assert !ladt_across(ladt_plan(s, 12.85, 9.501, 15.0, 0.0, 0.0))
+    assert !ladt_across(ladt_plan(s, 14.0, 9.501, 15.0, 0.0, 0.0))
+    assert !ladt_across(ladt_plan(s, 12.7, 9.501, 15.0, 180.0, 0.0))
+    // one block back from the lip there is ground ahead
+    assert !ladt_across(ladt_plan(s, 11.3, 9.501, 15.0, 0.0, 0.0))
+    // in mid-air, over the lip or past it
+    let heights: [f32; 6] = [9.4, 9.6, 9.9, 10.2, 10.45, 10.501]
+    for y in heights {
+        assert !ladt_across(ladt_plan(s, 12.0, y, 15.0, 0.0, 0.0))
+        assert !ladt_across(ladt_plan(s, 12.7, y, 15.0, 0.0, 0.0))
+    }
+    // on a wall ladder in the trench, at any height up to the floor's
+    for y in 5i32..=8 { ladt_set(mut s, 13, y, 15, LADDER_NX) }
+    let y: f32 = 4.6
+    while y < 9.4 {
+        assert !ladt_across(ladt_plan(s, 13.0, y, 15.0, 0.0, 0.0))
+        y += 0.1
+    }
+    assert !ladt_across(ladt_plan(s, 13.0, 8.501, 15.0, 0.0, 0.0)) // feet level with its top cell
+
+    // from the end of a bridge, the next one goes on
+    ladt_reset(mut s)
+    ladt_air(mut s, 10, 10, 10, 30, 20, 20)
+    ladt_air(mut s, 13, 5, 10, 22, 9, 20)
+    for bx in 13i32..=16 { ladt_set(mut s, bx, 9, 15, BRIDGE_X) }
+    assert ladt_plan(s, 16.0, 9.501, 15.0, 0.0, 0.0) == ladt_want(.Across, BRIDGE_X, 17, 9, 15, 6)
+    assert ladt_plan(s, 16.7, 9.501, 15.0, 0.0, 0.0) == ladt_want(.Across, BRIDGE_X, 17, 9, 15, 6)
+
+    // standing in the trench, head in the bridge's row: refused, and no ladder spent
+    ladt_reset(mut s)
+    ladt_air(mut s, 10, 10, 10, 20, 20, 20)
+    ladt_air(mut s, 13, 5, 10, 16, 9, 20)
+    ladt_set(mut s, 13, 8, 15, STONE)
+    ladt_spawn(mut s, 13.0, 8.501, 15.0)
+    assert s.player.overlaps(cell(13, 9, 15))
+    let p = ladder_plan_for(s, v3(12.0, 11.12, 15.0), v3(0.985, -0.174, 0.0), v3(12.0, 9.501, 15.0))
+    assert !ladt_across(p)
+    assert s.game.ladders == 4
+    // leaning over the lip, the feet are above the bridge's row
+    ladt_set(mut s, 13, 8, 15, AIR)
+    ladt_spawn(mut s, 12.7, 9.501, 15.0)
+    assert ladt_across(ladt_plan(s, 12.7, 9.501, 15.0, 0.0, 0.0))
+}
+
+test "a ladder down a drop" {
+    let s = ladt_sim()
+    ladt_air(mut s, 10, 10, 10, 20, 20, 20)
+    ladt_air(mut s, 13, 5, 10, 16, 9, 20)
+    let eye = v3(12.0, 11.12, 15.0)
+    let steep = v3(0.174, -0.985, 0.0) // pitch -80
+    let feet = v3(12.0, 9.501, 15.0)
+    assert ladder_plan_for(s, eye, steep, feet) == ladt_want(.Down, LADDER_NX, 13, 5, 15, 5)
+    assert ladt_plan(s, 17.0, 9.501, 15.0, 180.0, -80.0) == ladt_want(.Down, LADDER_PX, 16, 5, 15, 5)
+    // a wall ladder may pass through the player
+    ladt_spawn(mut s, 12.7, 9.501, 15.0)
+    assert ladt_form(ladder_plan_for(s, eye, steep, feet)) == .Some(.Down)
+    // steeper than -45 degrees only: both rays hit the lip's top
+    assert ladt_plan(s, 10.8, 9.501, 15.0, 0.0, -46.0) == ladt_want(.Down, LADDER_NX, 13, 5, 15, 5)
+    assert ladt_plan(s, 10.8, 9.501, 15.0, 0.0, -44.0).is_none()
+    // facing along the trench, or away from it, there is no drop
+    assert ladt_plan(s, 12.0, 9.501, 15.0, 90.0, -80.0).is_none()
+    assert ladt_plan(s, 12.0, 9.501, 15.0, 180.0, -80.0).is_none()
+
+    ladt_reset(mut s)
+    ladt_air(mut s, 10, 10, 10, 20, 20, 20)
+    ladt_air(mut s, 10, 5, 13, 20, 9, 16)
+    assert ladt_plan(s, 15.0, 9.501, 12.0, 90.0, -80.0) == ladt_want(.Down, LADDER_NZ, 15, 5, 13, 5)
+    assert ladt_plan(s, 15.0, 9.501, 17.0, -90.0, -80.0) == ladt_want(.Down, LADDER_PZ, 15, 5, 16, 5)
+
+    // a step down of one block is no drop; two to eight cells are; more has no ground in reach
+    for depth in 1i32..=10 {
+        ladt_reset(mut s)
+        ladt_air(mut s, 10, 10, 10, 20, 20, 20)
+        ladt_air(mut s, 13, 10 - depth, 10, 16, 9, 20)
+        let p = ladder_plan_for(s, eye, steep, feet)
+        assert (ladt_form(p) == .Some(.Down)) == (depth >= 2 && depth <= 8)
+        if p is .Some(plan) && plan.form == .Down {
+            assert plan.ladder.length == depth
+            assert plan.ladder.start.y == 10 - depth
+        }
+    }
+
+    // it may end on a bridge or on a ladder that faces the same way, not on another one or a lamp
+    let below: [u8; 8] = [BRIDGE_X, BRIDGE_Z, LADDER_NX, LADDER_PX, LADDER_PZ, LADDER_NZ, LAMP, CACHE]
+    for i in 0..8 {
+        ladt_reset(mut s)
+        ladt_air(mut s, 10, 10, 10, 20, 20, 20)
+        ladt_air(mut s, 13, 0, 10, 16, 9, 20)
+        ladt_set(mut s, 13, 4, 15, below[i])
+        let p = ladder_plan_for(s, eye, steep, feet)
+        if i < 3 {
+            assert p == ladt_want(.Down, LADDER_NX, 13, 5, 15, 5)
+        } else {
+            assert p.is_none()
+        }
+    }
+}
+
+test "ladders end to end stay two ladders" {
+    let s = ladt_sim()
+    ladt_air(mut s, 10, 10, 10, 20, 40, 20)
+    let p = ladder_plan_for(s, v3(15.0, 11.62, 15.0), v3(-1.0, 0.0, 0.0), v3(15.0, 9.501, 15.0))
+    assert ladt_place(mut s, p) // y 10..17
+    let q = ladder_plan_for(s, v3(10.4, 19.5, 15.0), v3(-1.0, 0.0, 0.0), v3(10.4, 17.9, 15.0))
+    assert q == ladt_want(.Up, LADDER_NX, 10, 18, 15, 8)
+    assert ladt_place(mut s, q)
+    assert s.ladders.len() == 2
+    assert s.game.ladders == 2
+    assert ladders_consistent(s)
+
+    let low = ladder_at(s, cell(10, 17, 15))
+    let high = ladder_at(s, cell(10, 18, 15))
+    assert low.is_some() && high.is_some() && low != high
+    assert low == .Some(Ladder { start: cell(10, 10, 15), kind: LADDER_NX, length: 8 })
+    assert high == .Some(Ladder { start: cell(10, 18, 15), kind: LADDER_NX, length: 8 })
+    assert ladder_at(s, cell(10, 10, 15)) == low
+    assert ladder_at(s, cell(10, 25, 15)) == high
+    assert ladder_at(s, cell(10, 9, 15)).is_none()
+    assert ladder_at(s, cell(10, 26, 15)).is_none()
+    assert ladder_at(s, cell(11, 12, 15)).is_none()
+    assert ladder_at(s, cell(10, 12, 16)).is_none()
+
+    // digging the upper one leaves the lower one whole
+    assert ladt_take(mut s, 10, 19, 15)
+    assert s.ladders.len() == 1
+    assert s.game.ladders == 3
+    for y in 10i32..=17 { assert s.world.get(10, y, 15) == LADDER_NX }
+    assert s.world.get(10, 18, 15) == AIR
+    assert ladders_consistent(s)
+    // and the other way round, the upper one stays up
+    assert ladt_place(mut s, q)
+    assert ladt_take(mut s, 10, 17, 15)
+    assert s.ladders.len() == 1
+    for y in 18i32..=25 { assert s.world.get(10, y, 15) == LADDER_NX }
+    assert s.world.get(10, 17, 15) == AIR
+    assert ladders_consistent(s)
+}
+
+test "the ladder stock" {
+    let s = ladt_sim()
+    ladt_air(mut s, 10, 10, 10, 20, 20, 20)
+    let p = ladt_plan(s, 15.0, 9.501, 15.0, 180.0, 0.0)
+    assert !ladt_take(mut s, 15, 15, 15)
+    assert s.game.ladders == 4
+    s.game.ladders = 2
+    assert ladt_place(mut s, p)
+    assert s.game.held == .Ladder
+    let q = ladt_plan(s, 15.0, 9.501, 15.0, 0.0, 0.0)
+    assert ladt_place(mut s, q)
+    assert s.game.ladders == 0
+    assert s.game.held == .Tool
+    assert s.game.valid()
+    let r = ladt_plan(s, 15.0, 9.501, 15.0, 90.0, 0.0)
+    assert ladt_form(r) == .Some(.Up)
+    assert !ladt_place(mut s, r)
+    assert s.game.ladders == 0
+    assert s.ladders.len() == 2
+    if r is .Some(plan) { assert s.world.at(plan.ladder.start) == AIR }
+    // taking one back doesn't change what is in hand
+    let _ = s.game.select(.Lamp)
+    assert ladt_take(mut s, 10, 10, 15)
+    assert s.game.held == .Lamp
+    assert s.game.ladders == 1
+    // nor does placing the last one with something else in hand
+    assert ladt_place(mut s, p)
+    assert s.game.held == .Lamp
+}
+
+test "records and ladder cells that don't match are noticed" {
+    let s = ladt_sim()
+    ladt_air(mut s, 10, 10, 10, 20, 20, 20)
+    assert ladt_place(mut s, ladt_plan(s, 15.0, 9.501, 15.0, 180.0, 0.0))
+    assert ladders_consistent(s)
+    ladt_set(mut s, 10, 12, 15, AIR)
+    assert !ladders_consistent(s) // a cell is missing
+    ladt_set(mut s, 10, 12, 15, LADDER_PX)
+    assert !ladders_consistent(s) // or of another type
+    ladt_set(mut s, 10, 12, 15, LADDER_NX)
+    assert ladders_consistent(s)
+    ladt_set(mut s, 300, 12, 300, BRIDGE_Z)
+    assert !ladders_consistent(s) // a cell without a record
+    // A cell in two records, and as many without one.
+    s.ladders.push(Ladder { start: cell(10, 17, 15), kind: LADDER_NX, length: 1 })
+    assert !ladders_consistent(s)
+    ladt_set(mut s, 300, 12, 300, AIR)
+    assert !ladders_consistent(s)
+    s.ladders.truncate(1)
+    assert ladders_consistent(s)
+    s.ladders.push(Ladder { start: cell(30, 30, 30), kind: LADDER_NX, length: 0 })
+    assert !ladders_consistent(s)
+}
+
+// In a cave of random blocks, whatever is planned can be placed, and digging gives it all back.
+test "random cave: every planned ladder fits, and comes back" {
+    let s = ladt_sim()
+    let random: u32 = 1
+    let placed: [i32; 3] = [0, 0, 0]
+    s.game.ladders = 100
+    let stock: i32 = 100
+    for i in 0i32..24 * 24 * 24 {
+        random = random.wrapping_mul(1664525).wrapping_add(1013904223)
+        if (random >> 16) % 4 != 0 { ladt_set(mut s, 100 + i % 24, 20 + i / 24 % 24, 100 + i / 576, AIR) }
+    }
+    for i in 0i32..6000 {
+        let at: [f32; 5] = [0.0; 5]
+        for k in 0..5 {
+            random = random.wrapping_mul(1664525).wrapping_add(1013904223)
+            at[k] = (random >> 16).to_f32() / 65536.0
+        }
+        let y = 20.501 + (at[1] * 22.0).to_i32().to_f32()
+        let planned = ladt_plan(s, fma(at[0], 23.0, 100.0), y, fma(at[2], 23.0, 100.0), at[3] * 360.0, fma(at[4], 178.0, -89.0))
+        let .Some(p) = planned else { continue }
+        let r = p.ladder
+        assert r.length >= 1 && r.length <= LADDER_MAX
+        for k in 0i32..r.length {
+            let c = r.cell(k)
+            assert s.world.free(c.x, c.y, c.z)
+        }
+        assert ladder_place(mut s, p)
+        match p.form {
+            .Up => { placed[0] += 1 }
+            .Down => { placed[1] += 1 }
+            .Across => { placed[2] += 1 }
+        }
+        for k in 0i32..r.length { assert s.world.at(r.cell(k)) == r.kind }
+        if i % 3 == 0 || s.game.ladders == 0 { assert ladder_take(mut s, r.cell(i % r.length)) }
+        if s.ladders.len() > 20 {
+            let c = s.ladders[(i % 20).to_u64()].cell(0)
+            assert ladder_take(mut s, c)
+        }
+        assert s.game.ladders + s.ladders.len().to_i32() == stock
+        if i % 50 == 0 { assert ladders_consistent(s) }
+    }
+    assert ladders_consistent(s)
+    for n in placed { assert n > 10 }
+    // up, down, across: the plans that the C rules make of the same cave
+    assert placed[0] == 938 && placed[1] == 300 && placed[2] == 301
+}
+
+// A hash of every chunk's mesh.
+priv fn ladt_mesh_hashes(s: Sim) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let m = Mesh { items: [] }
+    for chunk in 0..GRID_AREA {
+        m.items.clear()
+        chunk_mesh(mut m, s.world, s.beacons, chunk)
+        let h: u64 = 0xCBF29CE484222325
+        for v in m.items { h = (h ^ std.f32.to_bits(v).to_u64()).wrapping_mul(0x100000001B3) }
+        out.push(h)
+    }
+    out
+}
+
+// Plans, places and takes a ladder. ladder_affected_chunks must list `chunks` different ones, those whose mesh changes
+// included.
+priv fn ladt_check_remesh(mut s: Sim, planned: Option<LadderPlan>, length: i32, chunks: u64, changed: i32) {
+    assert ladt_length(planned) == length
+    let .Some(p) = planned else { return }
+    let empty = ladt_mesh_hashes(s)
+    assert ladder_place(mut s, p)
+    assert ladders_consistent(s)
+    assert s.game.ladders == 3
+    let r = ladder_at(s, p.ladder.start)
+    assert r.is_some()
+    let .Some(copy) = r else { return }
+    let affected = ladder_affected_chunks(copy)
+    assert affected.len() == chunks
+    for i in 0..affected.len() {
+        for k in 0..i { assert affected[i] != affected[k] }
+    }
+    let with = ladt_mesh_hashes(s)
+    let differ: i32 = 0
+    for i in 0..GRID_AREA {
+        let listed = affected.contains(i)
+        if with[i] != empty[i] { differ += 1 }
+        assert listed || with[i] == empty[i]
+    }
+    assert differ == changed
+    assert ladder_take(mut s, copy.cell(copy.length - 1)) // any cell will do
+    assert s.game.ladders == 4
+    assert ladders_consistent(s)
+    for i in 0i32..copy.length { assert s.world.at(copy.cell(i)) == AIR }
+    let after = ladt_mesh_hashes(s)
+    for i in 0..GRID_AREA { assert after[i] == empty[i] }
+}
+
+// Chunks meet at 63/64 and 127/128.
+test "a ladder across chunk borders meshes the chunks that change" {
+    let s = ladt_sim()
+    // bridges along x, the gap's first and last cell, the row's z, and the chunks to mesh again and those that change
+    let bridges: [[i32; 5]; 9] = [
+        [61, 66, 100, 2, 2], [60, 67, 100, 2, 2], [57, 64, 100, 2, 2], [63, 64, 100, 2, 2], // over the border
+        [56, 63, 100, 2, 1], [64, 71, 100, 2, 1], [70, 75, 100, 1, 1], // up to it, and clear of it
+        [61, 66, 127, 4, 2], [61, 66, 64, 4, 2], // along another border too
+    ]
+    for b in bridges {
+        for along_z in 0..2 {
+            let lo = b[0]
+            let hi = b[1]
+            let z = b[2]
+            ladt_reset(mut s)
+            if along_z == 1 {
+                ladt_air(mut s, z - 1, 10, lo - 4, z + 1, 14, hi + 4)
+                ladt_air(mut s, z - 1, 5, lo, z + 1, 9, hi)
+            } else {
+                ladt_air(mut s, lo - 4, 10, z - 1, hi + 4, 14, z + 1)
+                ladt_air(mut s, lo, 5, z - 1, hi, 9, z + 1)
+            }
+            let p = if along_z == 1 {
+                ladt_plan(s, z.to_f32(), 9.501, (lo - 1).to_f32(), 90.0, 0.0)
+            } else {
+                ladt_plan(s, (lo - 1).to_f32(), 9.501, z.to_f32(), 0.0, 0.0)
+            }
+            if along_z == 1 {
+                assert p == ladt_want(.Across, BRIDGE_Z, z, 9, lo, hi - lo + 1)
+            } else {
+                assert p == ladt_want(.Across, BRIDGE_X, lo, 9, z, hi - lo + 1)
+            }
+            ladt_check_remesh(mut s, p, hi - lo + 1, b[3].to_u64(), b[4])
+        }
+    }
+    // a wall ladder: within one chunk, beside one border, and in a corner
+    let columns: [[i32; 3]; 3] = [[70, 100, 1], [63, 100, 2], [64, 127, 3]]
+    for column in columns {
+        let x = column[0]
+        let z = column[1]
+        ladt_reset(mut s)
+        ladt_air(mut s, x, 10, z, x + 4, 14, z)
+        ladt_check_remesh(mut s, ladt_plan(s, (x + 3).to_f32(), 9.501, z.to_f32(), 180.0, 0.0), 5, column[2].to_u64(), 1)
+    }
+}
+
+// --- Climbing and walking
+
+// Faces along x or z. Nothing has set the camera up, so the vector that strafing uses is set here too.
+priv fn ladt_face(mut s: Sim, yaw: f32) {
+    s.camera.yaw = yaw
+    s.camera.right = v3(-sin(radians(yaw)), 0.0, cos(radians(yaw)))
+}
+
+priv fn ladt_drive(mut s: Sim, frames: i32, input: PlayerInput, dt: f32) {
+    for _ in 0i32..frames { player_drive(mut s.player, mut s.camera, s.world, input, dt) }
+}
+
+priv const LADT_W: PlayerInput = PlayerInput { forward: 1.0 }
+priv const LADT_S: PlayerInput = PlayerInput { forward: -1.0 }
+priv const LADT_NONE: PlayerInput = PlayerInput {}
+priv const LADT_JUMP: PlayerInput = PlayerInput { jump: true }
+priv const LADT_FRAME_TIMES: [f32; 6] = [1.0 / 10.0, 1.0 / 30.0, 1.0 / 60.0, 1.0 / 80.0, 1.0 / 120.0, 1.0 / 1000.0]
+
+priv fn ladt_near(a: f32, b: f32, eps: f32) -> bool { (a - b).abs() <= eps }
+
+// How many frames a time takes, as C's (int)(seconds / dt) counts them.
+priv fn ladt_frames(seconds: f32, dt: f32) -> i32 { (seconds / dt).to_i32() }
+
+// A ladder on the wall at x = 9, from the floor of an open room up; the player at its foot, facing it.
+priv fn ladt_foot(mut s: Sim, length: i32) {
+    ladt_reset(mut s)
+    ladt_air(mut s, 10, 10, 10, 20, 30, 20)
+    assert ladder_place(mut s, ladt_of(.Up, LADDER_NX, 10, 10, 15, length))
+    ladt_spawn(mut s, 10.0, 9.501, 15.0)
+    ladt_face(mut s, 180.0)
+}
+
+test "what blocks the player" {
+    let s = ladt_sim()
+    for b in AIR..BLOCK_COUNT {
+        ladt_set(mut s, 10, 10, 10, b)
+        assert s.world.blocks_player(10, 10, 10) == (block_solid(b) || block_is_bridge(b))
+    }
+    assert s.world.blocks_player(-1, 10, 10)
+}
+
+test "climbing to a ledge" {
+    let s = ladt_sim()
+    for dt in LADT_FRAME_TIMES {
+        // a shaft with a ladder against the wall at x=9, which ends at y=13 with a ledge above it
+        ladt_reset(mut s)
+        ladt_air(mut s, 10, 10, 15, 10, 24, 15)
+        ladt_air(mut s, 9, 14, 15, 9, 16, 15)
+        assert ladder_place(mut s, ladt_of(.Up, LADDER_NX, 10, 10, 15, 4))
+        ladt_spawn(mut s, 10.0, 9.501, 15.0)
+        ladt_face(mut s, 180.0)
+        assert s.player.on_ladder(s.world)
+        ladt_drive(mut s, ladt_frames(1.0, dt), LADT_W, dt)
+        assert ladt_near(s.player.position.y, 12.501, 0.15) // 3 blocks a second
+        let y = s.player.position.y
+        ladt_drive(mut s, 30, LADT_NONE, dt)
+        assert ladt_near(s.player.position.y, y, 0.0001) // holds
+        ladt_drive(mut s, ladt_frames(5.0, dt), LADT_W, dt)
+        assert s.player.on_ground
+        assert ladt_near(s.player.position.y, 13.501, 0.01)
+        assert s.player.position.x < 9.6 // on the ledge
+    }
+}
+
+test "climbing to a ceiling" {
+    let s = ladt_sim()
+    ladt_air(mut s, 10, 10, 15, 10, 14, 15) // ceiling at y=15
+    assert ladder_place(mut s, ladt_of(.Up, LADDER_NX, 10, 10, 15, 5))
+    ladt_spawn(mut s, 10.0, 9.501, 15.0)
+    ladt_face(mut s, 180.0)
+    ladt_drive(mut s, 240, LADT_W, 1.0 / 60.0)
+    let top = s.player.position.y
+    for _ in 0..60 {
+        ladt_drive(mut s, 1, LADT_W, 1.0 / 60.0)
+        assert ladt_near(s.player.position.y, top, 0.002)
+    }
+    assert s.player.position.y + 1.8 <= 14.5
+    assert s.player.position.y > 12.6
+    ladt_drive(mut s, 60, LADT_NONE, 1.0 / 60.0)
+    assert ladt_near(s.player.position.y, top, 0.002)
+    // a jump into the ceiling ends there, and the ladder holds again
+    ladt_drive(mut s, 1, LADT_JUMP, 1.0 / 60.0)
+    ladt_drive(mut s, 60, LADT_NONE, 1.0 / 60.0)
+    assert ladt_near(s.player.position.y, top, 0.01)
+    ladt_drive(mut s, 20, LADT_S, 1.0 / 60.0)
+    assert ladt_near(s.player.position.y, top - 1.0, 0.02)
+    ladt_drive(mut s, 1, LADT_JUMP, 1.0 / 60.0)
+    ladt_drive(mut s, 60, LADT_NONE, 1.0 / 60.0)
+    assert ladt_near(s.player.position.y, top, 0.01)
+}
+
+// The wall goes on above the ladder: the player stays at its top, steadily.
+test "climbing to the top of a ladder" {
+    let s = ladt_sim()
+    ladt_foot(mut s, 4)
+    ladt_drive(mut s, 120, LADT_W, 1.0 / 60.0)
+    assert ladt_near(s.player.position.y, 13.501, 0.0001)
+    for i in 0..60 {
+        ladt_drive(mut s, 1, if i % 2 != 0 { LADT_W } else { LADT_NONE }, 1.0 / 60.0)
+        assert ladt_near(s.player.position.y, 13.501, 0.0001)
+    }
+    // a jump from there clears the ladder, and lands back on it
+    let apex: f32 = 0.0
+    ladt_drive(mut s, 1, LADT_JUMP, 1.0 / 60.0)
+    for _ in 0..90 {
+        ladt_drive(mut s, 1, LADT_NONE, 1.0 / 60.0)
+        apex = std.f32.max(apex, s.player.position.y)
+    }
+    assert ladt_near(apex, 13.501 + 1.45, 0.05)
+    assert ladt_near(s.player.position.y, 13.5, 0.05)
+    ladt_drive(mut s, 20, LADT_S, 1.0 / 60.0)
+    assert ladt_near(s.player.position.y, 12.5, 0.07)
+}
+
+test "climbing down" {
+    let s = ladt_sim()
+    for dt in LADT_FRAME_TIMES {
+        ladt_foot(mut s, 8)
+        ladt_drive(mut s, ladt_frames(1.5, dt), LADT_W, dt)
+        assert s.player.position.y > 13.5
+        let x = s.player.position.x
+        let y = s.player.position.y
+        let frames: i32 = 0
+        while !s.player.on_ground && frames.to_f32() < 3.0 / dt {
+            ladt_drive(mut s, 1, LADT_S, dt)
+            assert ladt_near(s.player.position.x, x, 0.0001)
+            assert s.player.position.y < y
+            assert y - s.player.position.y < 3.0 * dt + 0.001
+            y = s.player.position.y
+            frames += 1
+        }
+        assert s.player.on_ground
+        assert ladt_near(s.player.position.y, 9.501, 0.0015)
+        assert ladt_near(frames.to_f32() * dt, 1.5, 0.15)
+        // on the ground it walks away, without leaving the ground
+        let i: i32 = 0
+        while i.to_f32() < 1.0 / dt {
+            ladt_drive(mut s, 1, LADT_S, dt)
+            assert s.player.on_ground
+            assert ladt_near(s.player.position.y, 9.501, 0.0015)
+            i += 1
+        }
+        assert s.player.position.x > 13.5
+        assert !s.player.on_ladder(s.world)
+    }
+}
+
+// Backwards over a ledge with a ladder hanging from it, facing the ledge.
+test "backing off a ledge onto a ladder" {
+    let s = ladt_sim()
+    for dt in LADT_FRAME_TIMES {
+        for k in 0i32..8 {
+            ladt_reset(mut s)
+            ladt_air(mut s, 10, 10, 10, 20, 20, 20)
+            ladt_air(mut s, 13, 5, 10, 18, 9, 20)
+            assert ladder_place(mut s, ladt_of(.Down, LADDER_NX, 13, 5, 15, 5))
+            ladt_spawn(mut s, fma(k.to_f32(), 0.07, 11.6), 9.501, 15.0)
+            ladt_face(mut s, 180.0)
+            let stepped_off = false
+            let i: i32 = 0
+            while i.to_f32() < 4.0 / dt && !(stepped_off && s.player.on_ground) {
+                let y = s.player.position.y
+                ladt_drive(mut s, 1, LADT_S, dt)
+                if !s.player.on_ground { stepped_off = true }
+                assert y - s.player.position.y < 3.0 * dt + 0.001
+                assert s.player.position.x < 13.5
+                i += 1
+            }
+            assert stepped_off
+            assert s.player.on_ground
+            assert ladt_near(s.player.position.y, 4.501, 0.0015)
+            // and up again
+            ladt_drive(mut s, ladt_frames(3.0, dt), LADT_W, dt)
+            assert s.player.on_ground
+            assert ladt_near(s.player.position.y, 9.501, 0.0015)
+            assert s.player.position.x < 12.5
+        }
+    }
+}
+
+priv fn ladt_jump_apex(mut s: Sim, frames_held: i32) -> f32 {
+    let from = s.player.position.y
+    let apex = from
+    for i in 0i32..60 {
+        ladt_drive(mut s, 1, PlayerInput { jump: i < frames_held }, 1.0 / 60.0)
+        apex = std.f32.max(apex, s.player.position.y)
+    }
+    apex - from
+}
+
+test "jumping on and off ladders" {
+    let s = ladt_sim()
+    ladt_foot(mut s, 8)
+    ladt_spawn(mut s, 15.0, 9.501, 15.0)
+    ladt_drive(mut s, 1, LADT_NONE, 1.0 / 60.0)
+    let normal = ladt_jump_apex(mut s, 1)
+    assert ladt_near(normal, 1.45, 0.05)
+
+    // from the middle of a ladder, and from the ground at its foot; Space held on the way up adds nothing
+    let helds: [i32; 2] = [1, 10]
+    let climbs: [i32; 2] = [0, 40]
+    for held in helds {
+        for climbed in climbs {
+            ladt_foot(mut s, 8)
+            ladt_drive(mut s, climbed, LADT_W, 1.0 / 60.0)
+            let from = s.player.position.y
+            let apex = ladt_jump_apex(mut s, held)
+            assert ladt_near(apex, normal, 0.001)
+            assert ladt_near(s.player.position.y, from + apex, 0.01) // caught as soon as it fell
+            let y = s.player.position.y
+            ladt_drive(mut s, 30, LADT_NONE, 1.0 / 60.0)
+            assert ladt_near(s.player.position.y, y, 0.0001)
+            ladt_drive(mut s, 20, LADT_W, 1.0 / 60.0)
+            assert ladt_near(s.player.position.y, y + 1.0, 0.02)
+        }
+    }
+
+    // strafing or backing away leaves the ladder, and back at its foot it holds again
+    let away: [PlayerInput; 3] = [PlayerInput { strafe: 1.0 }, PlayerInput { strafe: -1.0 }, PlayerInput { forward: -1.0 }]
+    for input in away {
+        ladt_foot(mut s, 8)
+        ladt_drive(mut s, 40, LADT_W, 1.0 / 60.0)
+        let from = s.player.position
+        let first = input
+        first.jump = true
+        ladt_drive(mut s, 1, first, 1.0 / 60.0)
+        ladt_drive(mut s, 10, input, 1.0 / 60.0)
+        assert s.player.position.y > from.y + 1.0
+        let dx = s.player.position.x - from.x
+        let dz = s.player.position.z - from.z
+        assert std.f32.sqrt(dx * dx + dz * dz) > 0.7
+        ladt_drive(mut s, 60, input, 1.0 / 60.0)
+        assert s.player.on_ground
+        assert !s.player.on_ladder(s.world)
+        assert ladt_near(s.player.position.y, 9.501, 0.0015)
+        ladt_spawn(mut s, 12.0, 9.501, 15.0)
+        ladt_drive(mut s, 90, LADT_W, 1.0 / 60.0)
+        assert s.player.position.y > 11.5
+    }
+}
+
+// Leaving the cells ends the jump's freedom: a facing ladder holds at once, though the player is still rising.
+test "jumping to the ladder on the facing wall" {
+    let s = ladt_sim()
+    ladt_air(mut s, 10, 10, 15, 12, 30, 15)
+    assert ladder_place(mut s, ladt_of(.Up, LADDER_NX, 10, 10, 15, 8))
+    assert ladder_place(mut s, ladt_of(.Up, LADDER_PX, 12, 10, 15, 8))
+    ladt_spawn(mut s, 10.3, 12.0, 15.0)
+    ladt_face(mut s, 0.0)
+    ladt_drive(mut s, 1, PlayerInput { forward: 1.0, jump: true }, 1.0 / 60.0)
+    let frames: i32 = 1
+    while s.player.position.x < 11.21 && frames < 60 {
+        ladt_drive(mut s, 1, LADT_W, 1.0 / 60.0)
+        frames += 1
+    }
+    assert frames < 17 // the apex comes after 19
+    assert s.player.on_ladder(s.world)
+    ladt_drive(mut s, 1, LADT_NONE, 1.0 / 60.0)
+    let y = s.player.position.y
+    assert y > 13.0
+    assert y < 12.0 + 1.4
+    ladt_drive(mut s, 30, LADT_NONE, 1.0 / 60.0)
+    assert ladt_near(s.player.position.y, y, 0.0001)
+}
+
+// Through the keys: Space held on a ladder jumps once, or it would climb faster than W. On the ground it keeps jumping.
+test "holding Space" {
+    let s = ladt_sim()
+    s.menu.open = .Closed
+    let jump_ready = true
+    let up = Keys {}
+    let space = Keys { jump: true }
+    let climbs: [i32; 2] = [0, 40]
+    for climbed in climbs {
+        ladt_foot(mut s, 8)
+        player_update(mut s, up, mut jump_ready, 1.0 / 60.0)
+        ladt_drive(mut s, climbed, LADT_W, 1.0 / 60.0)
+        for _ in 0..2 {
+            let from = s.player.position.y
+            for _ in 0..120 { player_update(mut s, space, mut jump_ready, 1.0 / 60.0) }
+            assert ladt_near(s.player.position.y, from + 1.43, 0.02)
+            player_update(mut s, up, mut jump_ready, 1.0 / 60.0)
+        }
+    }
+    ladt_spawn(mut s, 15.0, 9.501, 15.0)
+    player_update(mut s, up, mut jump_ready, 1.0 / 60.0)
+    let jumps: i32 = 0
+    for _ in 0..120 {
+        let grounded = s.player.on_ground
+        player_update(mut s, space, mut jump_ready, 1.0 / 60.0)
+        if grounded && !s.player.on_ground { jumps += 1 }
+    }
+    assert jumps == 4 // each takes 39 frames
+}
+
+// Two ladders end to end climb like one, up and down.
+test "climbing through a joint" {
+    let s = ladt_sim()
+    for dt in LADT_FRAME_TIMES {
+        ladt_foot(mut s, 4)
+        assert ladder_place(mut s, ladt_of(.Up, LADDER_NX, 10, 14, 15, 4))
+        assert s.ladders.len() == 2
+        ladt_drive(mut s, 1, LADT_NONE, dt)
+        let ways: [f32; 2] = [1.0, -1.0]
+        for way in ways {
+            for _ in 0i32..ladt_frames(2.5, dt) {
+                let y = s.player.position.y
+                ladt_drive(mut s, 1, if way > 0.0 { LADT_W } else { LADT_S }, dt)
+                assert ladt_near(s.player.position.y - y, way * 3.0 * dt, 0.002)
+            }
+        }
+        assert ladt_near(s.player.position.y, 9.501, 0.01)
+    }
+}
+
+// A hole one cell wide with a ladder up to the floor: walking or strafing over it stays level.
+test "crossing a ladder that ends flush with the floor" {
+    let s = ladt_sim()
+    for dt in LADT_FRAME_TIMES {
+        for strafe in 0..2 {
+            for wall in LADDER_PX..=LADDER_NZ {
+                ladt_reset(mut s)
+                ladt_air(mut s, 10, 10, 10, 20, 20, 20)
+                ladt_air(mut s, 13, 5, 15, 13, 9, 15)
+                assert ladder_place(mut s, ladt_of(.Down, wall, 13, 5, 15, 5))
+                ladt_spawn(mut s, 11.0, 9.501, 15.0)
+                ladt_face(mut s, if strafe == 1 { -90.0 } else { 0.0 })
+                let over = false
+                for _ in 0i32..ladt_frames(1.0, dt) {
+                    ladt_drive(mut s, 1, if strafe == 1 { PlayerInput { strafe: 1.0 } } else { LADT_W }, dt)
+                    assert ladt_near(s.player.position.y, 9.501, 0.0015)
+                    if s.player.on_ladder(s.world) { over = true }
+                }
+                assert over || dt > 0.05
+                assert s.player.position.x > 14.9
+                assert ladt_near(s.player.position.z, 15.0, 0.001)
+                assert s.player.on_ground
+            }
+        }
+    }
+}
+
+test "stepping off a ladder" {
+    let s = ladt_sim()
+    ladt_foot(mut s, 8)
+    ladt_drive(mut s, 40, LADT_W, 1.0 / 60.0)
+    assert s.player.position.y > 11.0
+    ladt_drive(mut s, 60, PlayerInput { strafe: 1.0 }, 1.0 / 60.0)
+    assert s.player.on_ground
+    assert !s.player.on_ladder(s.world)
+    assert s.player.position.z < 14.0
+    // S and a strafe together: down and to the side, not away from the wall
+    ladt_foot(mut s, 8)
+    ladt_drive(mut s, 40, LADT_W, 1.0 / 60.0)
+    let from = s.player.position
+    ladt_drive(mut s, 5, PlayerInput { forward: -1.0, strafe: 1.0 }, 1.0 / 60.0)
+    assert ladt_near(s.player.position.x, from.x, 0.0001)
+    assert s.player.position.y < from.y - 0.2
+    assert s.player.position.z < from.z - 0.3
+}
+
+// The ground under the ladder is gone: S climbs off the bottom and falls, without hanging there.
+test "climbing off the bottom" {
+    let s = ladt_sim()
+    ladt_foot(mut s, 4)
+    ladt_air(mut s, 10, 4, 10, 20, 9, 20)
+    ladt_drive(mut s, 30, LADT_NONE, 1.0 / 60.0)
+    assert ladt_near(s.player.position.y, 9.501, 0.0001)
+    ladt_drive(mut s, 120, LADT_S, 1.0 / 60.0)
+    assert s.player.on_ground
+    assert ladt_near(s.player.position.y, 3.501, 0.0015)
+}
+
+test "walking on and under a bridge" {
+    let s = ladt_sim()
+    ladt_air(mut s, 10, 10, 10, 20, 14, 20)
+    ladt_air(mut s, 13, 4, 10, 16, 9, 20)
+    assert ladder_place(mut s, ladt_of(.Across, BRIDGE_X, 13, 9, 15, 4))
+    ladt_spawn(mut s, 11.0, 9.501, 15.0)
+    ladt_face(mut s, 0.0)
+    for _ in 0..180 {
+        ladt_drive(mut s, 1, LADT_W, 1.0 / 60.0)
+        assert s.player.position.y > 9.49
+        assert s.player.on_ground
+    }
+    assert s.player.position.x > 17.0
+    assert !s.player.on_ladder(s.world)
+    // underneath there is room to walk, and a jump ends at the bridge
+    ladt_spawn(mut s, 14.0, 3.501, 12.0)
+    ladt_face(mut s, 90.0)
+    ladt_drive(mut s, 90, LADT_W, 1.0 / 60.0)
+    assert s.player.position.z > 17.0
+    assert ladt_near(s.player.position.y, 3.501, 0.0015)
+    ladt_spawn(mut s, 14.0, 6.4, 15.0)
+    s.player.velocity.y = 9.0
+    for _ in 0..60 {
+        player_physics(mut s.player, mut s.camera, s.world, 1.0 / 60.0)
+        assert s.player.position.y + 1.8 <= 8.5
+    }
+}
