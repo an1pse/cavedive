@@ -1,0 +1,354 @@
+namespace cave
+
+// The state of play. There are no global variables: `Sim` holds everything that the rules read and change, and the frame loop
+// owns the one there is. A function takes the smallest part of it that it needs.
+
+pub struct Sim {
+    pub world: World
+    pub light: Light
+    pub flood: Flood
+    pub player: Player = Player {}
+    pub camera: Camera = Camera {}
+    pub game: Game = Game {}
+    pub caches: Vec<MineralCache> // one entry per CACHE block
+    pub ladders: Vec<Ladder> // every ladder cell is in exactly one
+    pub beacons: Vec<PlacedBeacon> // one entry per BEACON cell
+    pub specters: Specters
+    pub combat: Combat = Combat {}
+    pub menu: Menu = Menu {}
+    pub settings: Settings = Settings {}
+}
+
+/// An empty world of air with no light worked out. light_rebuild_all must follow once blocks are in place.
+pub fn Sim.new() -> Sim {
+    Sim {
+        world: World.new()
+        light: Light.new()
+        flood: Flood.new()
+        caches: []
+        ladders: []
+        beacons: []
+        specters: Specters.new()
+    }
+}
+
+// --- Light (light.blood)
+
+pub const LAMP_LEVEL: u8 = 14 // placed
+pub const HELD_LAMP_LEVEL: u8 = 10
+pub const LANTERN_LEVEL: u8 = 15
+pub const MACHINE_LEVEL: u8 = 11
+pub const CLAIM_LEVEL: u8 = 8 // light_claimed at or above this is safe territory
+
+// The channels. FIXED: placed lamps. GREEN: the machine. PLAYER: the lantern or the lamp in hand.
+pub const LIGHT_FIXED: u64 = 0
+pub const LIGHT_GREEN: u64 = 1
+pub const LIGHT_PLAYER: u64 = 2
+pub const LIGHT_CHANNELS: u64 = 3
+
+/// An inclusive box of cells; empty if any lo > hi.
+@derive(Copy, Eq, Show)
+pub struct CellBox {
+    pub lo: Cell
+    pub hi: Cell
+}
+
+pub struct Light {
+    pub grids: Vec<Vec<u8>> // a level per cell for each channel, in the order of cell_index
+    pub player_at: Cell = Cell {}
+    pub player_level: u8 = 0
+    pub dirty: Option<CellBox> = .None // what changed since the GPU's copy
+    pub pending: Vec<Vec<u32>> // cells waiting to spread, by level
+}
+
+pub fn Light.new() -> Light {
+    let grids: Vec<Vec<u8>> = []
+    for _ in 0..LIGHT_CHANNELS { grids.push(Vec.filled(WORLD_VOLUME, 0)) }
+    let pending: Vec<Vec<u32>> = []
+    for _ in 0..16 { pending.push([]) }
+    Light { grids, pending }
+}
+
+// --- The way through open cells (flood.blood)
+
+pub const FLOOD_RADIUS: i32 = 24
+pub const FLOOD_NONE: u8 = 255
+pub const FLOOD_POOL: u64 = 8
+
+/// Distances from one goal, up to FLOOD_RADIUS steps, in a cube around where the body fits.
+pub struct FloodField {
+    pub goal: Cell = Cell {} // as asked for
+    pub lo: Cell = Cell {} // the cube's lowest corner
+    pub edits: u64 = 0 // the length of the world's edit log when it was filled
+    pub used: u64 = 0 // when last asked for; 0: empty
+    pub dist: Vec<u8>
+}
+
+pub struct Flood {
+    pub pool: Vec<FloodField>
+    pub asks: u64 = 0
+    pub reached: Vec<u8> // a byte per cell of the world; empty until the first reach_fill
+    pub cells: Vec<u32> // the reached cells
+}
+
+pub fn Flood.new() -> Flood {
+    let pool: Vec<FloodField> = []
+    for _ in 0..FLOOD_POOL { pool.push(FloodField { dist: [] }) }
+    Flood { pool, reached: [], cells: [] }
+}
+
+// --- The player (player.blood) and the camera (camera.blood)
+
+pub const PLAYER_HALF_WIDTH: f32 = 0.3
+pub const NOISE_WALK: f32 = 10.0
+pub const NOISE_JUMP: f32 = 14.0
+
+@derive(Copy)
+pub struct Player {
+    pub position: V3 = V3 {} // centre of the feet
+    pub velocity: V3 = V3 {}
+    pub on_ground: bool = false
+    pub flying: bool = false
+    pub jumped_off: bool = false // rising from a jump off a ladder, still in its cells: it doesn't hold
+    pub crouched: bool = false // by Shift, held or toggled
+    pub crouch_on: bool = false // toggled down; only with settings.toggle_crouch
+    pub crouch: f32 = 0.0 // 0 standing .. 1 fully down
+    pub jumped: bool = false // in the last player_drive
+    pub landed: bool = false // in the last player_drive
+    pub fell: f32 = 0.0 // blocks from the top of the last fall or jump to where it landed; valid when landed
+    pub peak: f32 = 0.0 // the highest the feet have been since something last held them
+}
+
+/// forward: W = 1, S = -1.
+@derive(Copy)
+pub struct PlayerInput {
+    pub forward: f32 = 0.0
+    pub strafe: f32 = 0.0
+    pub jump: bool = false
+    pub crouch: bool = false
+}
+
+@derive(Copy)
+pub struct Camera {
+    pub position: V3 = V3 {}
+    pub front: V3 = V3 {}
+    pub up: V3 = V3 {}
+    pub right: V3 = V3 {}
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = 0.0
+    pub mouse_dx: f32 = 0.0 // relative mouse motion since the last camera_point
+    pub mouse_dy: f32 = 0.0
+}
+
+// --- What the player owns (game.blood)
+
+pub const TOOL_TIERS: i32 = 3
+pub const PACK_TIERS: i32 = 4
+pub const SPECTERS_WILD: i32 = 60
+pub const SPECTERS_PER_CACHE_MAX: i32 = 5
+
+@derive(Copy, Eq, Show)
+pub enum Held { Tool, Lamp, Ladder, Beacon }
+
+@derive(Copy, Eq, Show)
+pub struct Game {
+    pub credits: i32 = 0
+    pub stake: i32 = 0 // percent of the machine owned, 0 to 100
+    pub tool_tier: i32 = 0
+    pub has_lantern: bool = false // worn, and lit while there is fuel
+    pub pack_tier: i32 = 0
+    pub lamps: i32 = 0 // placeable lamps in stock, the one in hand included
+    pub held: Held = .Tool // a lamp, ladder or beacon only while one is in stock
+    pub carried: i32 = 0
+    pub fuel: f32 = 0.0 // seconds of lantern left
+    pub dark: f32 = 0.0 // 1 full .. 0 lost
+    pub machine_owned: bool = false
+    pub game_time: f32 = 0.0
+    pub ladders: i32 = 0 // in stock, the one in hand included
+    pub beacons: i32 = 0 // in stock, the one in hand included
+    pub specters_left: i32 = 0 // wild ones that the blade hasn't killed, 0 to SPECTERS_WILD
+    pub has_blade: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Econ { Tool, Lantern, Pack, Lamp, Ladder, Beacon, Blade, Stake }
+
+@derive(Copy, Eq, Show)
+pub struct Settings {
+    pub volume: i32 = 100 // percent
+    pub toggle_crouch: bool = false // a press of Shift crouches until the next, instead of holding it
+    pub fov: i32 = 50 // degrees, vertical
+}
+
+pub const FOV_MIN: i32 = 40
+pub const FOV_MAX: i32 = 90
+pub const SETTING_STEP: i32 = 5
+
+// --- Aiming and digging (raycast.blood, dig.blood)
+
+/// normal: the face the ray entered through; zero if the ray started inside its box.
+@derive(Copy, Eq, Show)
+pub struct Hit {
+    pub block: Cell // not always a solid one
+    pub normal: Cell
+}
+
+@derive(Copy)
+pub struct Dig {
+    pub target: Cell = Cell {}
+    pub progress: f32 = 0.0 // 0 to 1
+    pub active: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum DigResult { Nothing, Progress, Broke }
+
+@derive(Copy, Eq, Show)
+pub enum Crosshair { Idle, Digging, Blocked }
+
+@derive(Copy, Eq, Show)
+pub struct MineralCache {
+    pub pos: Cell
+    pub units: i32
+    pub specters: i32 // still to be killed at this cache, 0 to SPECTERS_PER_CACHE_MAX
+}
+
+pub const LADDER_MAX: i32 = 8 // cells
+
+/// A ladder's cells run from its start towards +y, or for a bridge towards +x or +z.
+@derive(Copy, Eq, Show)
+pub struct Ladder {
+    pub start: Cell
+    pub kind: u8 // LADDER_PX to BRIDGE_Z
+    pub length: i32
+}
+
+@derive(Copy, Eq, Show)
+pub enum LadderForm { Up, Down, Across }
+
+pub const BEACON_MAX: u64 = 6
+pub const BEACON_COST: i32 = 50
+/// Colour i is drawn with atlas tile 22 + i.
+pub const BEACON_RGB: [[u8; 3]; 6] = [[230, 80, 200], [80, 220, 230], [240, 220, 70], [150, 110, 255], [240, 240, 240], [255, 120, 90]]
+
+@derive(Copy, Eq, Show)
+pub struct PlacedBeacon {
+    pub pos: Cell
+    pub colour: i32
+}
+
+// --- Specters (specter.blood) and killing them (combat.blood)
+
+pub const SPECTER_HALF_WIDTH: f32 = 0.3
+pub const SPECTER_HEIGHT: f32 = 1.9
+pub const BURN_TIME: f32 = 4.0 // seconds of light that destroy one
+pub const DYING_SHOWN: f32 = 0.8 // seconds an entry stays after it died
+pub const BURNT_SHOWN: f32 = 1.6 // the same after burning away, which is slower
+pub const COMBAT_REACH: f32 = 3.0
+pub const OVERHEAT_TIME: f32 = 20.0 // seconds an overheated drill neither digs nor kills
+pub const SWING_TIME: f32 = 0.35 // seconds of one swing of the blade
+priv const GUARD_RANGE: f32 = 4.0
+
+@derive(Copy, Eq, Show)
+pub enum Mood { Calm, Hunting, Searching, Called, Dying }
+
+@derive(Copy, Eq, Show)
+pub enum KilledBy { Drill, Blade, Light, Room }
+
+/// Blind, and hunting by sound. Its cell is the lower of the two its body is in.
+@derive(Copy, Eq)
+pub struct Specter {
+    pub position: V3 // centre of the body's foot, like the player's
+    pub yaw: f32 = 0.0 // degrees, as the camera's
+    pub mood: Mood = .Calm
+    pub anger: f32 = 0.0 // eased toward 0 when calm and 1 otherwise: only for its look and sound
+    pub burn: f32 = 0.0 // seconds of light taken, 0 to 4
+    pub lunge: f32 = 0.0 // 0 at rest .. 1 at the moment of the hit
+    pub dying: f32 = 0.0 // seconds since it died
+    pub wild: bool = false // counts toward game.specters_left
+    pub home: Cell = Cell {} // its cache's cell, when not wild
+    pub seed: u32 = 0 // its own look, and no other's
+    pub held: bool = false // a capture's: stays just as it was put
+    pub death_heard: bool = false // its death has been played, or passed over
+    // Only specter.blood uses what follows.
+    pub to: Cell = Cell {} // the cell it is making for
+    pub from: Cell = Cell {} // the one it drifted out of
+    pub goal: Cell = Cell {} // where it last heard something, or was called to
+    pub stop: Cell = Cell {} // with no way through to the goal, the nearest point it can reach, as of stop_edits
+    pub stop_edits: u64 = 0
+    pub stopped: bool = false
+    pub post: Cell = Cell {} // where it gathered; it stays near while `posted`
+    pub posted: bool = false
+    pub lunging: bool = false
+    pub silent: f32 = 0.0
+    pub waited: f32 = 0.0
+    pub pause: f32 = 0.0
+    pub retry: f32 = 0.0
+    pub rest: f32 = 0.0
+    pub swing: f32 = 0.0
+}
+
+pub struct Specters {
+    pub list: Vec<Specter>
+    pub rng: Rng = Rng { state: 1 }
+    pub next_seed: u32 = 0
+    pub gather_wait: f32 = 0.0
+    pub quiet: bool = false // none come: captures
+    pub fills: i32 = 0 // floods filled since the last update
+    pub returns: Vec<f32> = [] // the game_time at which each missing wild one comes back
+}
+
+pub fn Specters.new() -> Specters { Specters { list: [] } }
+
+/// Whether a living one is within 4 blocks of this block, which keeps it from being dug.
+pub fn Specters.guard(s: Specters, c: Cell) -> bool {
+    for p in s.list {
+        let centre = v3(p.position.x, p.position.y + SPECTER_HEIGHT / 2.0, p.position.z)
+        if p.mood != .Dying && centre.distance(c.to_v3()) <= GUARD_RANGE { return true }
+    }
+    false
+}
+
+/// target: the seed of the one being drilled, 0 for none, since indices change. tier: the drill that the heat is in.
+@derive(Copy)
+pub struct Combat {
+    pub target: u32 = 0
+    pub progress: f32 = 0.0
+    pub off_target: f32 = 0.0
+    pub hot: f32 = 0.0 // seconds of overheating left
+    pub since_kill: f32 = 0.0
+    pub swing: f32 = 0.0 // seconds of the blade's swing left
+    pub streak: i32 = 0
+    pub tier: i32 = 0
+    pub swing_held: bool = false // the swing stands still, for captures
+}
+
+@derive(Copy, Eq, Show)
+pub enum Fight { Nothing, Drilling, Killed, Overheated }
+
+// --- Menus (menu.blood)
+
+@derive(Copy, Eq, Show)
+pub enum MenuKind { Closed, Machine, Pause, Settings }
+
+@derive(Copy, Eq, Show)
+pub enum MenuMood { Nothing, Refused, Sold }
+
+@derive(Copy, Eq, Show)
+pub struct Menu {
+    pub open: MenuKind = .Closed // while one is open, the world takes no input
+    pub selected: i32 = 0
+    pub confirming: bool = false // NEW GAME was pressed once
+    pub spared: bool = false // the machine gave a free lamp as its screen opened
+    pub clicked: i32 = 0 // 1 + the item last clicked on this page; 0 for none
+    pub clicked_at: V2 = V2 {} // the pixel, valid with clicked
+    pub dragging: bool = false // the selected slider follows the pointer
+    // What follows only shows, and menu_step moves it on.
+    pub time: f32 = 0.0 // seconds since this page opened
+    pub gaze: f32 = 0.0 // the item that the machine's eyes are on, between two of them while they move
+    pub mood: MenuMood = .Nothing
+    pub mood_time: f32 = 0.0 // seconds since the mood began
+    pub sold: i32 = 0 // units, with MenuMood.Sold
+    pub shutting: f32 = 0.0 // seconds until the eyes are shut, once the machine's screen has closed
+    pub shut_from: f32 = 0.0 // how open they were then
+}

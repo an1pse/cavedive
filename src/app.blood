@@ -1,0 +1,237 @@
+namespace cave
+
+// The whole program: what it holds, and the frame loop.
+
+priv const MAX_FRAME_TIME: f32 = 0.1 // longest frame the game believes, so a hitch costs at most this much fuel and digging
+priv const LAMP_HEARD: i32 = 6 // blocks: a lamp's flame is heard from this far
+
+pub struct App {
+    pub sim: Sim
+    pub edit: Edit = Edit {}
+    pub session: Session = Session {}
+    pub capture: Capture
+    pub hand: HeldAnim // the model of what the player holds
+    pub rules: SoundRules
+    pub audio: Audio
+    pub window: Window
+    pub gfx: Graphics
+    pub chunks: Chunks
+    pub light_texture: LightTexture = LightTexture {}
+    pub post: Post
+    pub ui: Ui
+    pub debug: bool = false // CAVEDIVE_DEBUG=1
+    pub jump_ready: bool = true
+    pub climbed: f32 = 0.0 // blocks the last walk moved the player up or down a ladder
+}
+
+/// What draws the world and what is in it.
+pub struct Graphics {
+    pub shader: VoxelShader
+    pub models: Models
+    pub specters: SpecterGl
+    pub blade: Blade
+}
+
+pub fn app_say(line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("$line\n") ?? ()
+}
+
+/// Shows what is in hand at once. Only later changes are animated.
+pub fn App.hand_reset(mut a: App) {
+    a.hand = HeldAnim { shown: held_sprite(a.sim.game) }
+}
+
+priv fn DigReport.beams(r: DigReport, g: Game) -> bool { beam_running(g.held == .Tool, r.button, r.in_reach, r.refused, r.fight) }
+
+// Draws what is in hand, and the blade once owned, in the light at the eye.
+priv fn App.hand_draw(mut a: App, walked: f32, dt: f32) needs { Gl } {
+    let pose = a.hand.step(a.sim.game, walked, dt)
+    let drill = pose.sprite < TOOL_TIERS
+    let heat = if drill { a.sim.combat.hot / OVERHEAT_TIME } else { 0.0 } // only a drill glows
+    let tint = a.sim.light.tint_at(block_containing(a.sim.camera.position), light_flicker(a.sim.game.game_time))
+    let beam = drill && (a.capture.beam || a.edit.report.beams(a.sim.game))
+    let w = a.window.pixel_width
+    let h = a.window.pixel_height
+    a.gfx.models.held_model_draw(pose, tint, heat, beam, w, h)
+    let swing = if a.sim.combat.swing > 0.0 { 1.0 - a.sim.combat.swing / SWING_TIME } else { 0.0 }
+    // It walks with the right hand, but has no part in that hand's switches and sway.
+    if a.sim.game.has_blade { a.gfx.blade.draw(a.gfx.models, 0.0, a.hand.bob(), swing, tint, w, h) }
+}
+
+// Moves the player, and returns how many metres over the ground.
+priv fn App.walk(mut a: App, dt: f32) -> f32 needs { Sdl } {
+    let from = a.sim.player.position
+    player_update(mut a.sim, keys_now(), mut a.jump_ready, dt)
+    let to = a.sim.player.position
+    a.climbed = if a.sim.player.on_ladder(a.sim.world) { std.f32.abs(to.y - from.y) } else { 0.0 }
+    std.f32.hypot(to.x - from.x, to.z - from.z)
+}
+
+/// The nearest lamp within earshot of the eye, if any.
+priv fn lamp_near(w: World, eye: V3) -> Option<V3> {
+    // Clamped, because CAVEDIVE_CAMERA can put the eye where the cells around it have no numbers.
+    let c = block_containing(v3(clampf(eye.x, -1.0e6, 1.0e6), clampf(eye.y, -1.0e6, 1.0e6), clampf(eye.z, -1.0e6, 1.0e6)))
+    let best = (LAMP_HEARD.to_f32() + 1.0) * (LAMP_HEARD.to_f32() + 1.0)
+    let found: Option<V3> = .None
+    for z in c.z - LAMP_HEARD..=c.z + LAMP_HEARD {
+        for y in c.y - LAMP_HEARD..=c.y + LAMP_HEARD {
+            for x in c.x - LAMP_HEARD..=c.x + LAMP_HEARD {
+                if w.get(x, y, z) != LAMP { continue }
+                let at = cell(x, y, z).to_v3()
+                let d = at.sub(eye).norm2()
+                if d >= best { continue }
+                best = d
+                found = .Some(at)
+            }
+        }
+    }
+    found
+}
+
+// What the sound rules need to know of this frame.
+priv fn App.sound_step(mut a: App, walked: f32, dt: f32) {
+    let in_menu = a.sim.menu.open != .Closed
+    let r = if in_menu { DigReport {} } else { a.edit.report }
+    let p = a.sim.player
+    let under = block_containing(v3(p.position.x, p.position.y - 0.1, p.position.z))
+    let eye = a.sim.camera.position
+    let f = SoundFrame {
+        dt, in_menu, walked
+        on_ground: p.on_ground
+        on_ladder: p.on_ladder(a.sim.world)
+        crouched: p.crouched
+        climbed: a.climbed
+        floor_tier: block_rock_tier(a.sim.world.at(under))
+        drill_in_hand: a.sim.game.held == .Tool
+        dig_held: r.button
+        in_reach: r.in_reach
+        fight: r.fight
+        refused: r.refused
+        dark: a.sim.game.dark
+        listener: eye
+        nearest_lamp: lamp_near(a.sim.world, eye)
+    }
+    a.rules.hear_specters(a.audio.bank, mut a.sim.specters, mut f)
+    a.rules.update(a.audio.bank, f)
+}
+
+// The specters hear what the player did in this frame, and their hits land.
+priv fn App.specter_step(mut a: App, walked: f32, dt: f32) {
+    let f = SpecterFrame {
+        dt
+        feet: a.sim.player.position
+        noise: a.sim.player.noise(walked, a.climbed, dt)
+        drilled: a.sim.combat.drilled()
+    }
+    if specters_update(mut a.sim, f) > 0 { a.hurt_player() }
+}
+
+// The player's own light shines from the block the eye is in.
+priv fn App.carry_lamp(mut a: App) {
+    let level = a.sim.game.light_level()
+    light_set_player(mut a.sim.light, a.sim.world, block_containing(a.sim.camera.position), level)
+}
+
+// Everything over the world. The darkness effect doesn't touch it.
+priv fn App.overlay_draw(mut a: App, walked: f32, dt: f32) needs { Gl } {
+    let w = a.window.pixel_width
+    let h = a.window.pixel_height
+    if a.sim.menu.open == .Closed {
+        a.hand_draw(walked, dt)
+        if !a.capture.hides_ui {
+            let progress = a.edit.progress(a.sim.combat)
+            hud_draw(mut a.ui, a.sim.game, a.sim.world, a.sim.beacons, a.sim.camera, a.edit.crosshair, progress, w, h)
+        }
+        if a.sim.menu.shutting > 0.0 { screen_shut_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, w, h) }
+    } else if !a.capture.hides_ui {
+        screen_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, w, h)
+    }
+}
+
+// The order matters. Edits and losing come before the light's upload, so that their light shows in the same frame.
+priv fn App.frame(mut a: App, dt: f32) -> f32 needs { Sdl, Gl } {
+    if a.sim.menu.open != .Closed { a.sim.camera.drop_motion() }
+    a.sim.camera.turn()
+    let walked = a.walk(dt)
+    a.edit_update(dt)
+    if a.sim.menu.open == .Closed {
+        a.sim.game.game_time += dt
+        a.specter_step(walked, dt)
+        a.survival_update(dt)
+    }
+    menu_step(mut a.sim.menu, dt)
+    a.carry_lamp() // after a loss may have moved the player
+    a.light_texture.sync(mut a.sim.light)
+
+    a.post.begin()
+    world_draw(a.gfx.shader, a.light_texture, a.chunks, a.gfx.models, a.gfx.specters, a.sim.world, a.sim.specters, a.sim.camera,
+        a.sim.settings.fov, a.window.aspect(), a.sim.game.game_time)
+    a.post.end(std.f32.min(1.0 - a.sim.game.dark + a.session.flinch(), 1.0))
+    a.overlay_draw(walked, dt)
+    walked
+}
+
+// Runs until the player quits or the capture is written. False if something failed.
+priv fn App.loop_run(mut a: App) -> bool needs { Sdl, Gl, std.sys.Fs, std.sys.Stdio } {
+    let timer = FrameTimer.start(Sdl.get_ticks_ns())
+    while !a.window.should_close() {
+        for event in a.window.poll() {
+            if !a.on_event(event) { return false }
+        }
+        a.pointer_update()
+        a.window.timer_update(mut timer)
+        // Captures must not depend on frame timing.
+        let dt = if a.capture.active() { 1.0 / 60.0 } else { std.f32.min(timer.delta_time, MAX_FRAME_TIME) }
+        let walked = a.frame(dt)
+        if a.capture.due() { return screenshot_write(a.capture.shot.clone() ?? "") }
+        a.window.swap()
+        a.sound_step(walked, dt)
+        let listener = MixListener { position: a.sim.camera.position, right: a.sim.camera.right }
+        a.audio.update(mut a.rules.mixer, listener, a.sim.settings.volume, dt)
+    }
+    a.save_game() // however the player quit
+    a.save_settings()
+    true
+}
+
+// Everything that has to be there before a session can start. .None, with the reason logged, if something isn't.
+priv fn app_open() -> Option<App> needs { Sdl, Gl, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let capture = Capture.from_env()
+    let window = window_open()?
+    let shader = voxel_shader_create()?
+    shader.atlas = atlas_load()?
+    let models = Models.init(shader.atlas)?
+    let specters = SpecterGl.init()?
+    let blade = Blade.init()?
+    let ui = ui_init(shader.atlas)?
+    let post = post_init(window.pixel_width, window.pixel_height)?
+    let audio = if capture.active() { Audio.silent() } else { Audio.start()? } // captures stay silent and deterministic
+    .Some(App {
+        sim: Sim.new()
+        capture, window, audio, post, ui
+        hand: HeldAnim { shown: 0 }
+        rules: SoundRules.new()
+        gfx: Graphics { shader, models, specters, blade }
+        chunks: Chunks.new()
+        debug: debug_enabled()
+    })
+}
+
+/// The whole program. Returns the exit code.
+pub fn app_run() -> u8 needs { Sdl, Gl, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let .Some(a) = app_open() else { return 1 }
+    app_say("Building Chunks...")
+    a.sim.light.init()
+    a.session_start()
+    let ready = try a.capture_setup()
+    if ready is .Err(refused) {
+        std.sys.Stdio.eprintln(refused.why)
+        return 1
+    }
+    a.hand_reset()
+    a.upload_world()
+    let ok = a.loop_run()
+    a.audio.stop()
+    a.window.close()
+    if ok { 0 } else { 1 }
+}

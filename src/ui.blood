@@ -1,0 +1,210 @@
+namespace cave
+
+// 2D drawing in one batch: Ui.begin, then rects, text and sprites in back-to-front order, then Ui.end.
+// Units are screen pixels from the top left, rounded to whole ones. Colours are 0-1, alpha not premultiplied.
+
+priv const UI_ATLAS_W: f32 = ATLAS_W.to_f32()
+priv const UI_ATLAS_H: f32 = ATLAS_H.to_f32()
+
+// The atlas's font, in pixels: ASCII 32-95 in square cells.
+priv const UI_FONT_TOP: i32 = 64
+priv const UI_FONT_CELLS_PER_ROW: i32 = 16
+// The strip of icons: ICON_ORIGIN in gen_atlas.py.
+priv const UI_ICONS_LEFT: i32 = 128
+priv const UI_ICONS_TOP: i32 = 248
+
+priv const UI_VERTEX_FLOATS: u64 = 8 // x, y, u, v, r, g, b, a
+
+/// Centre of the atlas's opaque white texel, for drawing untextured shapes.
+pub const ATLAS_WHITE_UV: V2 = V2 { x: 0.498046875, y: 0.248046875 }
+
+/// The icons that gen_atlas.py draws in a strip, 8 font pixels wide and tall.
+@derive(Copy, Eq, Show)
+pub enum UiIcon { Drill, BetterDrill, BestDrill, Lantern, Pack, Lamp, Ladder, Beacon, Blade, Stake, Agate, Unit }
+
+pub fn UiIcon.index(i: UiIcon) -> i32 {
+    match i {
+        .Drill => 0
+        .BetterDrill => 1
+        .BestDrill => 2
+        .Lantern => 3
+        .Pack => 4
+        .Lamp => 5
+        .Ladder => 6
+        .Beacon => 7
+        .Blade => 8
+        .Stake => 9
+        .Agate => 10
+        .Unit => 11
+    }
+}
+
+/// A 16 px tile of the atlas, for Ui.sprite, as (u0, v0, u1, v1).
+pub fn atlas_tile_uv(tile: i32) -> V4 {
+    let x = (tile % 8).to_f32() * (16.0 / UI_ATLAS_W)
+    let y = (tile / 8).to_f32() * (16.0 / UI_ATLAS_H)
+    v4(x, y, x + 16.0 / UI_ATLAS_W, y + 16.0 / UI_ATLAS_H)
+}
+
+pub struct Ui {
+    pub atlas: u32
+    pub shader: u32
+    pub vao: u32
+    pub vbo: u32
+    pub screen_size_uniform: i32
+    pub crt_uniform: i32
+    pub screen_w: i32 = 0
+    pub screen_h: i32 = 0
+    pub batch: Vec<f32> // keeps its memory between frames
+}
+
+/// .None, said on stderr, if the game can't go on.
+pub fn ui_init(atlas_texture: u32) -> Option<Ui> needs { Gl, std.sys.Stdio } {
+    let shader = ui_shader_create()?
+    let screen_size_uniform = uniform_find(shader, "screen_size")?
+    let crt_uniform = uniform_find(shader, "crt")?
+
+    let vao = gl_gen_vertex_array()
+    let vbo = gl_gen_buffer()
+    Gl.bind_vertex_array(vao)
+    Gl.bind_buffer(GL_ARRAY_BUFFER, vbo)
+
+    let stride: i32 = 32
+    Gl.enable_vertex_attrib_array(0)
+    Gl.vertex_attrib_pointer(0, 2, GL_FLOAT, false, stride, 0)
+    Gl.enable_vertex_attrib_array(1)
+    Gl.vertex_attrib_pointer(1, 2, GL_FLOAT, false, stride, 8)
+    Gl.enable_vertex_attrib_array(2)
+    Gl.vertex_attrib_pointer(2, 4, GL_FLOAT, false, stride, 16)
+    .Some(Ui { atlas: atlas_texture, shader, vao, vbo, screen_size_uniform, crt_uniform, batch: [] })
+}
+
+pub fn Ui.begin(mut ui: Ui, px_w: i32, px_h: i32) {
+    ui.screen_w = px_w
+    ui.screen_h = px_h
+    ui.batch.clear()
+}
+
+priv fn ui_vertex_push(mut batch: Vec<f32>, x: f32, y: f32, u: f32, v: f32, color: V4) {
+    batch.push(x)
+    batch.push(y)
+    batch.push(u)
+    batch.push(v)
+    batch.push(color.x)
+    batch.push(color.y)
+    batch.push(color.z)
+    batch.push(color.w)
+}
+
+// Edges land on whole pixels, so that glyphs stay crisp wherever the caller puts them.
+priv fn ui_quad(mut ui: Ui, x: f32, y: f32, w: f32, h: f32, uv_min: V2, uv_max: V2, color: V4) {
+    let x0 = std.f32.floor(x + 0.5)
+    let x1 = std.f32.floor(x + w + 0.5)
+    let y0 = std.f32.floor(y + 0.5)
+    let y1 = std.f32.floor(y + h + 0.5)
+    ui_vertex_push(mut ui.batch, x0, y0, uv_min.x, uv_min.y, color)
+    ui_vertex_push(mut ui.batch, x1, y0, uv_max.x, uv_min.y, color)
+    ui_vertex_push(mut ui.batch, x1, y1, uv_max.x, uv_max.y, color)
+    ui_vertex_push(mut ui.batch, x0, y0, uv_min.x, uv_min.y, color)
+    ui_vertex_push(mut ui.batch, x1, y1, uv_max.x, uv_max.y, color)
+    ui_vertex_push(mut ui.batch, x0, y1, uv_min.x, uv_max.y, color)
+}
+
+pub fn Ui.rect(mut ui: Ui, x: f32, y: f32, w: f32, h: f32, rgba: V4) {
+    ui_quad(mut ui, x, y, w, h, ATLAS_WHITE_UV, ATLAS_WHITE_UV, rgba)
+}
+
+/// Part of the atlas. The tint multiplies its colours, except emissive texels, and tint.w fades all of it.
+pub fn Ui.sprite(mut ui: Ui, x: f32, y: f32, w: f32, h: f32, uv: V4, tint: V4) {
+    ui_quad(mut ui, x, y, w, h, v2(uv.x, uv.y), v2(uv.z, uv.w), tint)
+}
+
+/// The top left of a character's cell in the font, in atlas pixels. c is from ' ' to '_'.
+priv fn ui_font_cell(c: u8) -> (i32, i32) {
+    let index = c.to_i32() - 32
+    (index % UI_FONT_CELLS_PER_ROW * FONT_CELL, UI_FONT_TOP + index / UI_FONT_CELLS_PER_ROW * FONT_CELL)
+}
+
+/// 8 px cells times scale. Small letters show as capitals.
+pub fn Ui.text(mut ui: Ui, x: f32, y: f32, scale: f32, s: str, rgba: V4) {
+    let size = FONT_CELL.to_f32() * scale
+    let left = x
+    for i in 0..s.len() {
+        let byte = s.byte(i)
+        let c: u8 = if byte >= 'a' && byte <= 'z' { byte - 'a' + 'A' } else { byte }
+        if c > ' ' && c <= '_' { // else a space, or not in the font
+            let (cell_x, cell_y) = ui_font_cell(c)
+            let uv = v2(cell_x.to_f32() / UI_ATLAS_W, cell_y.to_f32() / UI_ATLAS_H)
+            let uv_end = v2(uv.x + FONT_CELL.to_f32() / UI_ATLAS_W, uv.y + FONT_CELL.to_f32() / UI_ATLAS_H)
+            ui_quad(mut ui, left, y, size, size, uv, uv_end, rgba)
+        }
+        left += size
+    }
+}
+
+/// Only some rows of one character (' ' to '_'), 0 to 7 from the top. x and y are where all of it would start.
+pub fn Ui.glyph_rows(mut ui: Ui, x: f32, y: f32, scale: f32, c: u8, from: i32, rows: i32, rgba: V4) {
+    if rows <= 0 { return }
+    let (cell_x, cell_y) = ui_font_cell(c)
+    let u = cell_x.to_f32() / UI_ATLAS_W
+    let v = (cell_y + from).to_f32() / UI_ATLAS_H
+    ui_quad(mut ui, x, fma(from.to_f32(), scale, y), FONT_CELL.to_f32() * scale, rows.to_f32() * scale, v2(u, v),
+        v2(u + FONT_CELL.to_f32() / UI_ATLAS_W, v + rows.to_f32() / UI_ATLAS_H), rgba)
+}
+
+pub fn Ui.icon(mut ui: Ui, x: f32, y: f32, scale: f32, icon: UiIcon) {
+    let u = (UI_ICONS_LEFT + icon.index() * FONT_CELL).to_f32() / UI_ATLAS_W
+    let v = UI_ICONS_TOP.to_f32() / UI_ATLAS_H
+    let side = FONT_CELL.to_f32() * scale
+    ui.sprite(x, y, side, side,
+        v4(u, v, u + FONT_CELL.to_f32() / UI_ATLAS_W, v + FONT_CELL.to_f32() / UI_ATLAS_H), v4(1.0, 1.0, 1.0, 1.0))
+}
+
+priv fn ui_shaded(c: V4, k: f32) -> V4 {
+    v4(std.f32.min(c.x * k, 1.0), std.f32.min(c.y * k, 1.0), std.f32.min(c.z * k, 1.0), c.w)
+}
+
+priv fn ui_int_rect(mut ui: Ui, x: i32, y: i32, w: i32, h: i32, rgba: V4) {
+    ui.rect(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32(), rgba)
+}
+
+/// Painted metal in the machine's manner: a lit upper edge, a shaded lower one.
+pub fn Ui.plate(mut ui: Ui, x: i32, y: i32, w: i32, h: i32, scale: i32, paint: V4) {
+    ui_int_rect(mut ui, x, y, w, h, paint)
+    ui_int_rect(mut ui, x, y, w, scale, ui_shaded(paint, 1.12))
+    ui_int_rect(mut ui, x, y + h - scale, w, scale, ui_shaded(paint, 0.6))
+    ui_int_rect(mut ui, x, y + scale, scale, h - 2 * scale, ui_shaded(paint, 1.06))
+    ui_int_rect(mut ui, x + w - scale, y + scale, scale, h - 2 * scale, ui_shaded(paint, 0.72))
+}
+
+/// A screw, 3 font pixels wide.
+pub fn Ui.screw(mut ui: Ui, x: i32, y: i32, scale: i32, paint: V4) {
+    ui_int_rect(mut ui, x, y, 3 * scale, 3 * scale, ui_shaded(paint, 0.55))
+    ui_int_rect(mut ui, x, y + scale, 3 * scale, scale, ui_shaded(paint, 0.3))
+}
+
+pub fn ui_text_width(s: str, scale: f32) -> f32 {
+    (s.len() * FONT_CELL.to_u64()).to_f32() * scale
+}
+
+/// Draws the batch; crt darkens every third pixel row.
+pub fn Ui.end(ui: Ui, crt: bool) needs { Gl } {
+    Gl.use_program(ui.shader)
+    Gl.uniform2f(ui.screen_size_uniform, ui.screen_w.to_f32(), ui.screen_h.to_f32())
+    Gl.uniform1i(ui.crt_uniform, if crt { 1 } else { 0 })
+    Gl.active_texture(GL_TEXTURE0)
+    Gl.bind_texture(GL_TEXTURE_2D, ui.atlas)
+
+    Gl.bind_vertex_array(ui.vao)
+    Gl.bind_buffer(GL_ARRAY_BUFFER, ui.vbo)
+    gl_buffer_floats(GL_ARRAY_BUFFER, ui.batch, GL_STREAM_DRAW)
+
+    Gl.disable(GL_DEPTH_TEST)
+    Gl.disable(GL_CULL_FACE)
+    Gl.enable(GL_BLEND)
+    Gl.blend_func(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+    Gl.draw_arrays(GL_TRIANGLES, 0, (ui.batch.len() / UI_VERTEX_FLOATS).to_i32())
+
+    // The world needs blending off; draw() turns depth testing and culling on itself.
+    Gl.disable(GL_BLEND)
+}

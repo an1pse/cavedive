@@ -1,0 +1,668 @@
+namespace cave
+
+// Specters: where they are, what they hear and what they do. Blind: nothing here looks for the player, except to land a hit.
+
+priv const DRIFT_SPEED: f32 = 1.0 // blocks/s
+priv const HUNT_SPEED: f32 = 4.9
+priv const DRILLED_SPEED: f32 = 1.5 // with the drill on it, in place of HUNT_SPEED
+priv const LIGHT_SLOWING: f32 = 0.6 // of HUNT_SPEED, in claimed light
+priv const SILENCE_TIME: f32 = 3.0 // without hearing anything, before a hunter searches
+priv const SEARCH_TIME: f32 = 8.0 // waiting at the spot
+priv const CALL_STEPS: u8 = 24 // how far a drill kill is heard; no more than FLOOD_RADIUS
+priv const NOTICE_RANGE: f32 = 1.0 // noticed this near, whatever the noise
+priv const ROCK_HEARING: f32 = 3.0 // through rock a noise is heard within 1/ROCK_HEARING of it in a straight line
+priv const BURN_COOLING: f32 = 0.5 // per second in the dark
+priv const ROOM_REACH: f32 = 1.0 // the machine room destroys a body this near its box
+priv const HIT_RANGE: f32 = 1.5 // between the bodies' centres
+priv const LUNGE_TIME: f32 = 0.4
+priv const LUNGE_EASE: f32 = 0.2 // the lunge falls back over this
+priv const REST_TIME: f32 = 1.1
+priv const SLEEP_RANGE: f32 = 64.0
+priv const ANGER_TIME: f32 = 0.33
+priv const RETURN_TIME: f32 = 300.0 // of game time
+priv const RETURN_RETRY: f32 = 1.0
+priv const RETURN_PLAYER_GAP: f32 = 32.0
+priv const ROOM_GAP: f32 = 24.0 // wild ones are placed this far from the room
+priv const PLAYER_GAP: f32 = 24.0 // and from the player, at the start; a cache's own too
+priv const WILD_GAP: f32 = 24.0 // and from each other, if SPACING_TRIES find it
+priv const SPACING_TRIES: i32 = 200
+priv const PLACE_TRIES: i32 = 2000
+priv const GATHER_STEPS: i32 = 12 // from the cache
+priv const GATHER_ROAM: f32 = 5.0 // from where it gathered, until it hears something
+priv const GATHER_EVERY: f32 = 1.0
+priv const ORPHAN_RANGE: f32 = 48.0 // a cache's own leaves once the cache is gone and the player this far
+priv const SPACING: f32 = 0.6 // they try not to come nearer each other than this
+priv const PAUSE_CHANCE: f32 = 0.1 // per cell drifted
+priv const STRAIGHT_CHANCE: f32 = 0.75
+priv const TRAPPED_WAIT: f32 = 0.25 // before one with nowhere dark looks again
+priv const FILLS_PER_FRAME: i32 = 4
+priv const SPECTER_MAX_STEP: f32 = 0.1 // longest dt believed
+priv const FOOT: f32 = 0.45 // a resting body's foot is this far below its cell's centre
+priv const PLAYER_CENTRE: f32 = 0.9 // above the player's feet
+priv const DEBUG_STEPS: i32 = 12 // from the player, the debug aid's
+
+priv const SPECTER_SIDES: [Cell; 6] = [
+    Cell { x: -1, y: 0, z: 0 },
+    Cell { x: 1, y: 0, z: 0 },
+    Cell { x: 0, y: -1, z: 0 },
+    Cell { x: 0, y: 1, z: 0 },
+    Cell { x: 0, y: 0, z: -1 },
+    Cell { x: 0, y: 0, z: 1 },
+]
+
+/// The player's feet, Player.noise, and Combat.drilled.
+@derive(Copy)
+pub struct SpecterFrame {
+    pub dt: f32
+    pub feet: V3 = V3 {}
+    pub noise: f32 = 0.0
+    pub drilled: u32 = 0
+}
+
+priv fn specter_chance(mut s: Sim) -> f32 { (s.specters.rng.next() >> 8).to_f32() / 16777216.0 }
+
+priv fn specter_at_cell(c: Cell) -> V3 { v3(c.x.to_f32(), c.y.to_f32() - FOOT, c.z.to_f32()) }
+
+priv fn specter_cell_of(foot: V3) -> Cell { cell(block_coord(foot.x), block_coord(foot.y + FOOT), block_coord(foot.z)) }
+
+priv fn specter_centre(p: Specter) -> V3 { v3(p.position.x, p.position.y + SPECTER_HEIGHT / 2.0, p.position.z) }
+
+priv fn specter_lit(s: Sim, c: Cell) -> bool { territory_claimed(s.light, s.world, c.x, c.y, c.z) }
+
+priv fn specter_block_end(v: f32) -> i32 { std.f32.ceil(v + 0.5).to_i32() - 1 }
+
+// Whether the whole body fits everywhere on the straight way from a to b: the box around both holds nothing that stops it.
+priv fn specter_way_clear(w: World, a: V3, b: V3) -> bool {
+    let lo = v3(std.f32.min(a.x, b.x) - SPECTER_HALF_WIDTH, std.f32.min(a.y, b.y), std.f32.min(a.z, b.z) - SPECTER_HALF_WIDTH)
+    let hi = v3(std.f32.max(a.x, b.x) + SPECTER_HALF_WIDTH, std.f32.max(a.y, b.y) + SPECTER_HEIGHT,
+                std.f32.max(a.z, b.z) + SPECTER_HALF_WIDTH)
+    for x in block_coord(lo.x)..=specter_block_end(hi.x) {
+        for y in block_coord(lo.y)..=specter_block_end(hi.y) {
+            for z in block_coord(lo.z)..=specter_block_end(hi.z) {
+                if w.blocks_player(x, y, z) { return false }
+            }
+        }
+    }
+    true
+}
+
+// Flood.toward within the frame's limit: the slot, or None if the flood has to wait. Valid only until the next call.
+priv fn specter_ask(mut s: Sim, goal: Cell) -> Option<u64> {
+    if !s.flood.ready(s.world, goal) {
+        if s.specters.fills >= FILLS_PER_FRAME { return .None }
+        s.specters.fills += 1
+    }
+    .Some(s.flood.toward(s.world, goal))
+}
+
+// Of the cells in the flood around `from`: the nearest to `toward` in a straight line, or without one the fewest steps to a
+// cell that isn't claimed. None if there is none.
+priv fn specter_best_cell(s: Sim, f: u64, from: Cell, toward: Option<Cell>) -> Option<Cell> {
+    let best = std.i32.MAX
+    let out: Option<Cell> = .None
+    for dz in -FLOOD_RADIUS..=FLOOD_RADIUS {
+        for dy in -FLOOD_RADIUS..=FLOOD_RADIUS {
+            for dx in -FLOOD_RADIUS..=FLOOD_RADIUS {
+                let c = from.add(cell(dx, dy, dz))
+                let steps = s.flood.dist(f, c)
+                if steps == FLOOD_NONE { continue }
+                let score = steps.to_i32()
+                if toward is .Some(t) {
+                    let d = c.sub(t)
+                    score = d.x * d.x + d.y * d.y + d.z * d.z
+                }
+                if score >= best || (toward.is_none() && specter_lit(s, c)) { continue }
+                best = score
+                out = .Some(c)
+            }
+        }
+    }
+    out
+}
+
+// A living one is there already: none is put down nearer than SPACING.
+priv fn specter_taken(s: Specters, at: V3) -> bool {
+    for o in s.list {
+        if o.mood != .Dying && o.position.distance(at) < SPACING { return true }
+    }
+    false
+}
+
+// p is the i'th of the list.
+priv fn specter_crowded(s: Specters, p: Specter, i: u64, to: V3) -> bool {
+    for k in 0..s.list.len() {
+        let o = s.list[k]
+        if k == i || o.mood == .Dying { continue }
+        let d = o.position.distance(to)
+        if d < SPACING && d < o.position.distance(p.position) {
+            // Of two coming at each other, the earlier in the list goes through.
+            if k < i || o.position.distance(specter_at_cell(o.to)) < 0.01 { return true }
+        }
+    }
+    false
+}
+
+priv fn specter_yaw(dx: f32, dz: f32) -> f32 { atan2(dz, dx) * 180.0 / PI }
+
+// Up to `budget` blocks straight toward `aim`, and what is left of it; None if another is in the way.
+priv fn specter_glide(s: Specters, mut p: Specter, i: u64, aim: V3, budget: f32) -> Option<f32> {
+    let d = aim.sub(p.position)
+    let far = d.norm()
+    let step = std.f32.min(far, budget)
+    let to = if far <= budget { aim } else { p.position.add(d.scale(step / far)) }
+    if specter_crowded(s, p, i, to) { return .None }
+    if std.f32.abs(d.x) + std.f32.abs(d.z) > 0.001 { p.yaw = specter_yaw(d.x, d.z) }
+    p.position = to
+    .Some(budget - step)
+}
+
+// Goes on to the cell it was last making for: what one does whose flood has to wait.
+priv fn specter_go_on(s: Sim, mut p: Specter, i: u64, budget: f32) {
+    let aim = specter_at_cell(p.to)
+    if specter_way_clear(s.world, p.position, aim) {
+        let _ = specter_glide(s.specters, mut p, i, aim, budget)
+    } else {
+        p.to = specter_cell_of(p.position)
+    }
+}
+
+// Along the flood toward its goal, from centre to centre, cutting a corner where the whole body fits. True once it can get no
+// nearer.
+priv fn specter_follow(s: Sim, mut p: Specter, i: u64, f: u64, budget: f32) -> bool {
+    let left = budget
+    for _ in 0..4 {
+        let at = specter_cell_of(p.position)
+        p.to = at
+        let next = s.flood.next(f, at)
+        if next is .Some(n) && specter_way_clear(s.world, p.position, specter_at_cell(n)) {
+            p.to = n
+            if s.flood.next(f, n) is .Some(after) && specter_way_clear(s.world, p.position, specter_at_cell(after)) {
+                p.to = after
+            }
+        }
+        if p.position.distance(specter_at_cell(p.to)) < 0.0001 { return next.is_none() }
+        let aim = specter_at_cell(p.to)
+        let .Some(rest) = specter_glide(s.specters, mut p, i, aim, left) else { return true }
+        left = rest
+        if left < 0.0001 { break }
+    }
+    false
+}
+
+// Makes for p.goal, or with no way through to it, for the nearest point it can reach. True once there.
+priv fn specter_chase(mut s: Sim, mut p: Specter, i: u64, budget: f32) -> bool {
+    let at = specter_cell_of(p.position)
+    let f = specter_ask(mut s, p.goal)
+    if f is .Some(slot) && s.flood.dist(slot, at) == FLOOD_NONE {
+        if !p.stopped || p.stop_edits != s.world.edits.len() {
+            if specter_ask(mut s, at) is .Some(here) {
+                p.stop = specter_best_cell(s, here, at, .Some(p.goal)) ?? at
+                p.stopped = true
+                p.stop_edits = s.world.edits.len()
+            }
+        }
+        f = if p.stopped { specter_ask(mut s, p.stop) } else { .None }
+        if f is .Some(near) && s.flood.dist(near, at) == FLOOD_NONE {
+            p.stopped = false
+            f = .None
+        }
+    }
+    let .Some(way) = f else {
+        specter_go_on(s, mut p, i, budget)
+        return false
+    }
+    specter_follow(s, mut p, i, way, budget)
+}
+
+priv fn specter_set_goal(mut p: Specter, goal: Cell) {
+    if p.goal == goal { return }
+    p.goal = goal
+    p.stopped = false
+}
+
+// The next cell of a calm one that is in the dark: a neighbour in the dark, straight on if it can.
+priv fn specter_wander(mut s: Sim, mut p: Specter, at: Cell) {
+    let open = [Cell {}; 6]
+    let n: u64 = 0
+    let back: Option<u64> = .None
+    let ahead: Option<u64> = .None
+    for i in 0..6 {
+        let c = at.add(SPECTER_SIDES[i])
+        if !body_fits(s.world, c) || specter_lit(s, c) { continue }
+        if p.posted {
+            let post = specter_at_cell(p.post)
+            let d = specter_at_cell(c).distance(post)
+            if d > GATHER_ROAM && d >= p.position.distance(post) { continue }
+        }
+        if c == p.from { back = .Some(n) }
+        if c.sub(at) == at.sub(p.from) { ahead = .Some(n) }
+        open[n] = c
+        n += 1
+    }
+    if n == 0 {
+        p.pause = 1.0
+        return
+    }
+    let pick: u64 = 0
+    let straight = ahead.is_some() && specter_chance(mut s) < STRAIGHT_CHANCE
+    if straight {
+        pick = ahead ?? 0
+    } else {
+        // Not back the way it came, while there is another.
+        let skip: Option<u64> = if n > 1 { back } else { .None }
+        let choices = if skip.is_some() { n - 1 } else { n }
+        pick = s.specters.rng.next().to_u64() % choices
+        if skip is .Some(b) && pick >= b { pick += 1 }
+    }
+    p.from = at
+    p.to = open[pick]
+}
+
+// A calm one: drifts in the dark, and in the light makes for the nearest dark cell.
+priv fn specter_drift(mut s: Sim, mut p: Specter, i: u64, dt: f32) {
+    let at = specter_cell_of(p.position)
+    if !specter_way_clear(s.world, p.position, specter_at_cell(p.to)) { p.to = at }
+    let left = DRIFT_SPEED * dt
+    if p.position.distance(specter_at_cell(p.to)) < 0.0001 {
+        if specter_lit(s, at) {
+            p.retry -= dt
+            if p.retry > 0.0 { return }
+            let .Some(f) = specter_ask(mut s, at) else { return }
+            let .Some(found) = specter_best_cell(s, f, at, .None) else {
+                p.retry = TRAPPED_WAIT
+                return
+            }
+            let dark = found
+            while s.flood.dist(f, dark) > 1 { // back to the first step
+                let .Some(n) = s.flood.next(f, dark) else { break }
+                dark = n
+            }
+            p.from = at
+            p.to = dark
+        } else {
+            if p.pause > 0.0 {
+                p.pause -= dt
+                return
+            }
+            specter_wander(mut s, mut p, at)
+            if specter_chance(mut s) < PAUSE_CHANCE { p.pause = fma(2.0, specter_chance(mut s), 1.0) }
+        }
+    }
+    let aim = specter_at_cell(p.to)
+    let _ = specter_glide(s.specters, mut p, i, aim, left)
+}
+
+// With the cells it was heading for put back to where it is.
+priv fn specter_settle(mut p: Specter) {
+    p.to = specter_cell_of(p.position)
+    p.from = p.to
+}
+
+// A block put where one is pushes it to a cell beside.
+priv fn specter_unstick(w: World, mut p: Specter, dt: f32) -> bool {
+    let at = specter_cell_of(p.position)
+    if body_fits(w, at) { return false }
+    for i in 0..6 {
+        let c = at.add(SPECTER_SIDES[i])
+        if !body_fits(w, c) { continue }
+        let d = specter_at_cell(c).sub(p.position)
+        let far = d.norm()
+        let step = HUNT_SPEED * dt
+        p.position = if far <= step { specter_at_cell(c) } else { p.position.add(d.scale(step / far)) }
+        p.to = c
+        break
+    }
+    true
+}
+
+priv fn specter_by_room(w: World, p: Specter) -> bool {
+    if !w.has_machine { return false }
+    for i in 0..3 {
+        let half = if i == 1 { 0.0 } else { SPECTER_HALF_WIDTH }
+        let top = if i == 1 { SPECTER_HEIGHT } else { half }
+        if p.position.at(i) + top < w.room_min.at(i).to_f32() - 0.5 - ROOM_REACH { return false }
+        if p.position.at(i) - half > w.room_max.at(i).to_f32() + 0.5 + ROOM_REACH { return false }
+    }
+    true
+}
+
+priv fn specter_in_reach(w: World, p: Specter, player_centre: V3) -> bool {
+    let from = specter_centre(p)
+    let d = player_centre.sub(from)
+    let far = d.norm()
+    far <= HIT_RANGE && (far < 0.001 || w.raycast_solid(from, d.scale(1.0 / far), far).is_none())
+}
+
+// Sound, and only sound.
+priv fn specter_hears(mut s: Sim, p: Specter, f: SpecterFrame, player_cell: Cell) -> bool {
+    let ear = v3(f.feet.x, f.feet.y + PLAYER_CENTRE, f.feet.z)
+    let d = specter_centre(p).distance(ear)
+    if d <= NOTICE_RANGE || d <= f.noise / ROCK_HEARING { return true }
+    if !(f.noise > 0.0) { return false }
+    let .Some(flood) = specter_ask(mut s, player_cell) else { return false }
+    s.flood.dist(flood, specter_cell_of(p.position)).to_f32() <= f.noise
+}
+
+@derive(Copy)
+priv struct SpecterStep {
+    hit: bool = false // the player
+    end: Option<KilledBy> = .None // what destroyed it
+}
+
+// One living specter's step. p is a copy of the i'th, which the caller puts back.
+priv fn specter_live(mut s: Sim, mut p: Specter, i: u64, f: SpecterFrame, dt: f32, player_cell: Cell) -> SpecterStep {
+    let heard = specter_hears(mut s, p, f, player_cell)
+    if heard {
+        p.mood = .Hunting
+        specter_set_goal(mut p, player_cell)
+        p.silent = 0.0
+        p.posted = false
+    } else if p.mood == .Hunting {
+        p.silent += dt
+        if p.silent >= SILENCE_TIME {
+            p.mood = .Searching
+            p.waited = 0.0
+        }
+    }
+
+    let at = specter_cell_of(p.position)
+    if !specter_unstick(s.world, mut p, dt) {
+        let speed = HUNT_SPEED * (if specter_lit(s, at) { LIGHT_SLOWING } else { 1.0 })
+        if p.seed == f.drilled { speed = std.f32.min(speed, DRILLED_SPEED) }
+        if p.mood == .Calm {
+            specter_drift(mut s, mut p, i, dt)
+        } else if specter_chase(mut s, mut p, i, speed * dt) {
+            if p.mood == .Called {
+                p.mood = .Searching
+                p.waited = 0.0
+            } else if p.mood == .Searching {
+                p.waited += dt
+                if p.waited >= SEARCH_TIME {
+                    p.mood = .Calm
+                    specter_settle(mut p)
+                }
+            }
+        }
+    }
+    if heard { p.yaw = specter_yaw(f.feet.x - p.position.x, f.feet.z - p.position.z) } // unheard, it faces where it goes
+
+    if specter_by_room(s.world, p) { return SpecterStep { end: .Some(.Room) } }
+    p.burn = if specter_lit(s, specter_cell_of(p.position)) { p.burn + dt } else { std.f32.max(fma(-BURN_COOLING, dt, p.burn), 0.0) }
+    if p.burn >= BURN_TIME - 0.001 { // the sum of many steps falls a little short
+        p.burn = BURN_TIME
+        return SpecterStep { end: .Some(.Light) }
+    }
+
+    let ear = v3(f.feet.x, f.feet.y + PLAYER_CENTRE, f.feet.z)
+    if p.rest > 0.0 {
+        p.rest -= dt
+        p.lunge = std.f32.max(p.lunge - dt / LUNGE_EASE, 0.0)
+    }
+    if p.lunging {
+        p.swing += dt
+        p.lunge = std.f32.min(p.swing / LUNGE_TIME, 1.0)
+        if p.swing < LUNGE_TIME - 0.001 { return SpecterStep {} }
+        p.lunging = false
+        p.rest = REST_TIME - 0.001
+        return SpecterStep { hit: specter_in_reach(s.world, p, ear) }
+    }
+    if p.mood == .Hunting && p.rest <= 0.0 && specter_in_reach(s.world, p, ear) {
+        p.lunging = true
+        p.swing = 0.0
+    }
+    SpecterStep {}
+}
+
+/// A wild one, for tests and captures; its index in the list, until the next update.
+pub fn specter_add(mut s: Sim, at: V3, mood: Mood) -> u64 {
+    s.specters.next_seed = s.specters.next_seed.wrapping_add(1)
+    let home = specter_cell_of(at)
+    s.specters.list.push(Specter {
+        position: at, mood, wild: true, seed: s.specters.next_seed, to: home, from: home, goal: home
+    })
+    s.specters.list.len() - 1
+}
+
+/// The debug aid's: a calm one DEBUG_STEPS from the player, as far ahead as it can be, outside the count, so that
+/// specters_left doesn't count it. False if there is no such cell.
+pub fn specter_debug_place(mut s: Sim, feet: V3, front: V3) -> bool {
+    let p = block_containing(v3(feet.x, feet.y + 0.5, feet.z))
+    let f = s.flood.toward(s.world, p)
+    let best_at = V3 {}
+    let best = std.f32.NEG_INFINITY
+    for dz in -DEBUG_STEPS..=DEBUG_STEPS {
+        for dy in -DEBUG_STEPS..=DEBUG_STEPS {
+            for dx in -DEBUG_STEPS..=DEBUG_STEPS {
+                let c = p.add(cell(dx, dy, dz))
+                if s.flood.dist(f, c).to_i32() != DEBUG_STEPS || specter_lit(s, c) || specter_taken(s.specters, specter_at_cell(c)) {
+                    continue
+                }
+                let ahead = specter_at_cell(c).sub(feet).normalize().dot(front)
+                if ahead > best {
+                    best = ahead
+                    best_at = specter_at_cell(c)
+                }
+            }
+        }
+    }
+    if best == std.f32.NEG_INFINITY { return false }
+    let i = specter_add(mut s, best_at, .Calm)
+    s.specters.list[i].wild = false // no cache is at its home, so it counts for nothing
+    true
+}
+
+priv fn specter_near_room(w: World, p: V3, gap: f32) -> bool {
+    if !w.has_machine { return false }
+    let q = p
+    for i in 0..3 {
+        q = q.with(i, std.f32.min(std.f32.max(p.at(i), w.room_min.at(i).to_f32() - 0.5), w.room_max.at(i).to_f32() + 0.5))
+    }
+    p.distance(q) < gap
+}
+
+// A wild one in the dark, in a tunnel joined to the machine room. False if PLACE_TRIES find no cell.
+priv fn specter_place_wild(mut s: Sim, player_feet: V3, player_gap: f32) -> bool {
+    let spaced: i32 = 0
+    for _ in 0..PLACE_TRIES {
+        let .Some(c) = s.flood.reach_pick(s.specters.rng.next()) else { return false }
+        let p = specter_at_cell(c)
+        if !body_fits(s.world, c) || specter_lit(s, c) || specter_near_room(s.world, p, ROOM_GAP)
+            || p.distance(player_feet) < player_gap {
+            continue
+        }
+        let near = false
+        if spaced < SPACING_TRIES {
+            for o in s.specters.list {
+                if o.wild && p.distance(o.position) < WILD_GAP { near = true }
+            }
+        }
+        if near {
+            spaced += 1
+            continue
+        }
+        let i = specter_add(mut s, p, .Calm)
+        s.specters.list[i].yaw = 360.0 * specter_chance(mut s)
+        return true
+    }
+    false
+}
+
+// Each cache's own, in the nearest dark cells, made while the player is away.
+priv fn specter_gather(mut s: Sim, player_feet: V3) {
+    for k in 0..s.caches.len() {
+        let c = s.caches[k]
+        let missing = c.specters
+        for o in s.specters.list {
+            if !o.wild && o.mood != .Dying && o.home == c.pos { missing -= 1 }
+        }
+        if missing <= 0 || c.pos.to_v3().distance(player_feet) < PLAYER_GAP { continue }
+        let .Some(f) = specter_ask(mut s, c.pos) else { return }
+        let r = GATHER_STEPS + 2 // and the 2 that a flood's goal may move
+        for _ in 0..missing {
+            let best = GATHER_STEPS + 1
+            let found: Option<Cell> = .None
+            for dz in -r..=r {
+                for dy in -r..=r {
+                    for dx in -r..=r {
+                        let at = c.pos.add(cell(dx, dy, dz))
+                        let d = s.flood.dist(f, at).to_i32()
+                        if d >= best || specter_lit(s, at) || specter_at_cell(at).distance(player_feet) < PLAYER_GAP { continue }
+                        if specter_taken(s.specters, specter_at_cell(at)) { continue }
+                        best = d
+                        found = .Some(at)
+                    }
+                }
+            }
+            let .Some(post) = found else { break }
+            let i = specter_add(mut s, specter_at_cell(post), .Calm)
+            s.specters.list[i].wild = false
+            s.specters.list[i].posted = true
+            s.specters.list[i].home = c.pos
+            s.specters.list[i].post = post
+        }
+    }
+}
+
+// Takes away those that are done dying, and a cache's own left behind.
+priv fn specter_sweep(mut s: Sim, player_feet: V3) {
+    let i = s.specters.list.len()
+    while i > 0 {
+        i -= 1
+        let p = s.specters.list[i]
+        if p.held { continue }
+        let done = if p.mood == .Dying {
+            p.dying >= (if p.burn >= BURN_TIME { BURNT_SHOWN } else { DYING_SHOWN })
+        } else {
+            !p.wild && p.mood == .Calm && cache_at(s, p.home).is_none()
+                && p.position.distance(player_feet) >= ORPHAN_RANGE
+        }
+        if done { let _ = try s.specters.list.swap_remove(i) }
+    }
+}
+
+/// The hits landed on the player in this step: 0 or 1. Indices change only here.
+pub fn specters_update(mut s: Sim, f: SpecterFrame) -> i32 {
+    let dt = std.f32.min(f.dt, SPECTER_MAX_STEP)
+    if !(dt > 0.0) { return 0 }
+    specter_sweep(mut s, f.feet)
+    let player_cell = block_containing(v3(f.feet.x, f.feet.y + 0.5, f.feet.z))
+
+    let hits: i32 = 0
+    for i in 0..s.specters.list.len() {
+        let p = s.specters.list[i]
+        if p.held { continue }
+        if p.mood == .Dying {
+            s.specters.list[i].dying += dt
+            continue
+        }
+        let want: f32 = if p.mood == .Calm { 0.0 } else { 1.0 }
+        p.anger += std.f32.min(std.f32.max(want - p.anger, -dt / ANGER_TIME), dt / ANGER_TIME)
+        if p.position.distance(f.feet) > SLEEP_RANGE {
+            s.specters.list[i] = p
+            continue
+        }
+        let step = specter_live(mut s, mut p, i, f, dt, player_cell)
+        s.specters.list[i] = p
+        if step.end is .Some(by) { specter_kill(mut s, i, by) }
+        if step.hit { hits = 1 }
+    }
+
+    if s.specters.quiet {
+        s.specters.fills = 0
+        return hits
+    }
+    let i = s.specters.returns.len()
+    while i > 0 {
+        i -= 1
+        if s.game.game_time < s.specters.returns[i] { continue }
+        if specter_place_wild(mut s, f.feet, RETURN_PLAYER_GAP) {
+            let _ = try s.specters.returns.swap_remove(i)
+        } else {
+            s.specters.returns[i] = s.game.game_time + RETURN_RETRY
+        }
+    }
+    if s.game.specters_left > 0 {
+        s.specters.gather_wait -= dt
+        if s.specters.gather_wait <= 0.0 {
+            s.specters.gather_wait = GATHER_EVERY
+            specter_gather(mut s, f.feet)
+        }
+    }
+    s.specters.fills = 0
+    hits
+}
+
+/// None, and none come: captures.
+pub fn Specters.clear_all(mut s: Specters) {
+    s.list.clear()
+    s.returns.clear()
+    s.fills = 0
+    s.next_seed = 0 // a capture's looks the same however many came before it
+    s.quiet = true
+}
+
+/// Places game.specters_left wild ones afresh, none near the player. Calls reach_fill, so the light must be in place.
+pub fn specters_reset(mut s: Sim, seed: u32, player: V3) {
+    s.specters.clear_all()
+    s.specters.quiet = false
+    s.specters.gather_wait = 0.0
+    s.specters.rng = Rng { state: if seed == 0 { 1 } else { seed } }
+    let spawn = spawn_point()
+    s.flood.reach_fill(s.world, block_containing(v3(spawn.x, spawn.y + 0.5, spawn.z)))
+    for _ in 0..s.game.specters_left {
+        if !specter_place_wild(mut s, player, PLAYER_GAP) { s.specters.returns.push(s.game.game_time + RETURN_RETRY) }
+    }
+}
+
+// Keeps its lunge, so that it dies in the pose it had; a dying one never strikes.
+priv fn specter_die(mut p: Specter) {
+    p.mood = .Dying
+    p.dying = 0.0
+    p.lunging = false
+}
+
+/// Counts, returns and calls; the entry goes on dying for a while.
+pub fn specter_kill(mut s: Sim, i: u64, by: KilledBy) {
+    if i >= s.specters.list.len() || s.specters.list[i].mood == .Dying { return }
+    specter_die(mut s.specters.list[i])
+    let p = s.specters.list[i]
+    if !p.wild {
+        if cache_at(s, p.home) is .Some(k) && s.caches[k].specters > 0 { s.caches[k].specters -= 1 }
+    } else if by == .Blade {
+        if s.game.specters_left > 0 {
+            s.game.specters_left -= 1
+            if s.game.specters_left == 0 { // the cave is clear
+                for o in mut s.specters.list {
+                    if o.mood != .Dying { specter_die(mut o) }
+                }
+                for c in mut s.caches { c.specters = 0 }
+                s.specters.returns.clear()
+            }
+        }
+    } else if s.game.specters_left > 0 {
+        s.specters.returns.push(s.game.game_time + RETURN_TIME)
+    }
+    if by != .Drill { return }
+    let spot = specter_cell_of(p.position)
+    // Never waits, so that the call is made here and now; the next update fills one fewer.
+    if !s.flood.ready(s.world, spot) { s.specters.fills += 1 }
+    let f = s.flood.toward(s.world, spot)
+    for o in mut s.specters.list {
+        if o.mood == .Dying || s.flood.dist(f, specter_cell_of(o.position)) > CALL_STEPS { continue }
+        o.mood = .Called
+        o.posted = false
+        specter_set_goal(mut o, spot)
+    }
+}
+
+/// After a loss.
+pub fn specters_calm(mut s: Specters) {
+    for p in mut s.list {
+        if p.mood == .Dying { continue }
+        p.mood = .Calm
+        p.lunge = 0.0
+        p.lunging = false
+        p.rest = 0.0
+        specter_settle(mut p)
+    }
+}

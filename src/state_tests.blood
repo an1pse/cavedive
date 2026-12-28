@@ -1,0 +1,19 @@
+namespace cave
+
+priv fn touch(mut l: Light, w: World, i: u64) {
+    if w.blocks[i] == AIR { l.grids[1][i] = 3 }
+    l.pending[3].push(i.to_u32())
+}
+
+test "a rule can change one part of the state while it reads another" {
+    let s = Sim.new()
+    touch(mut s.light, s.world, 7)
+    assert s.light.grids[1][7] == 3
+    assert s.light.pending[3].len() == 1
+    let _ = s.world.edit(5, 6, 7, STONE)
+    assert s.world.get(5, 6, 7) == STONE
+    s.specters.list.push(Specter { position: v3(5.0, 6.0, 7.0) })
+    for p in mut s.specters.list { p.burn = 1.0 }
+    s.specters.list[0].yaw = 90.0
+    assert s.specters.list[0].burn == 1.0 && s.specters.guard(cell(5, 6, 7)) && !s.specters.guard(cell(50, 6, 7))
+}

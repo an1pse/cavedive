@@ -1,0 +1,50 @@
+namespace cave
+
+priv fn matrixtest_mix(h: u64, m: Mat4) -> u64 {
+    let out = h
+    for i in 0..4 {
+        let c = m.col[i]
+        for f in [c.x, c.y, c.z, c.w] { out = (out ^ f.to_bits().to_u64()).wrapping_mul(1099511628211) }
+    }
+    out
+}
+
+priv const MATRIXTEST_ASPECTS: [f32; 8] = [0.5, 1.0, 1.3333334, 1.6, 1.7777778, 1.7786459, 2.3333333, 3.5]
+
+// The hashes were taken from cglm's matrices, over the same arguments.
+test "projections and the blade's matrices are pinned, to the bit" {
+    let persp: u64 = 1469598103934665603
+    let blade: u64 = 1469598103934665603
+    for i in 0..8 {
+        let a = MATRIXTEST_ASPECTS[i]
+        for k in 0..21 { blade = matrixtest_mix(blade, blade_mvp(a, -0.4, k.to_f32() * 0.11, k.to_f32() / 20.0)) }
+        for f in 0..11 {
+            persp = matrixtest_mix(persp, mat4_perspective(radians((40 + f * 5).to_f32()), a, 0.1, 500.0))
+        }
+    }
+    assert persp == 0xc7acb3e8ba44597c
+    assert blade == 0x20686cb83bf6869f
+}
+
+test "a matrix times its inverse is the identity" {
+    let m = mat4_perspective(1.0, 1.6, 0.1, 500.0).mul(mat4_look_at(v3(3.0, 4.0, 5.0), v3(1.0, 1.0, 1.0), v3(0.0, 1.0, 0.0)))
+    let one = m.inverse().mul(m)
+    let want = Mat4.identity()
+    for i in 0..4 {
+        let got = one.col[i]
+        let w = want.col[i]
+        assert (got.x - w.x).abs() < 1.0e-3 && (got.y - w.y).abs() < 1.0e-3
+        assert (got.z - w.z).abs() < 1.0e-3 && (got.w - w.w).abs() < 1.0e-3
+    }
+}
+
+test "the view's planes hold what is ahead and not what is behind" {
+    let view = mat4_look_at(V3 {}, v3(0.0, 0.0, -1.0), v3(0.0, 1.0, 0.0))
+    let planes = frustum_planes(mat4_perspective(1.0, 1.0, 0.1, 100.0).mul(view))
+    let outside: i32 = 0
+    for p in 0..6 {
+        assert planes[p].z * -10.0 + planes[p].w >= 0.0
+        if planes[p].z * 10.0 + planes[p].w < 0.0 { outside += 1 }
+    }
+    assert outside > 0
+}

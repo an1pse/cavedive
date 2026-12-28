@@ -1,0 +1,493 @@
+namespace cave
+
+priv const MESHTEST_FACE: u64 = 48 // floats: 6 vertices
+
+priv fn meshtest_floats(mut m: Mesh, w: World, beacons: Vec<PlacedBeacon>, chunk: u64) -> u64 {
+    m.items.clear()
+    chunk_mesh(mut m, w, beacons, chunk)
+    m.items.len()
+}
+
+/// The floats of one chunk without beacons.
+priv fn meshtest_plain(mut m: Mesh, w: World, chunk: u64) -> u64 { meshtest_floats(mut m, w, [], chunk) }
+
+priv fn meshtest_world_faces(mut m: Mesh, w: World) -> u64 {
+    let floats: u64 = 0
+    for i in 0..GRID_AREA { floats += meshtest_plain(mut m, w, i) }
+    floats / MESHTEST_FACE
+}
+
+priv fn check_meshtest_near(got: f32, want: f32, eps: f64) {
+    assert (got.to_f64() - want.to_f64()).abs() <= eps
+}
+
+priv fn meshtest_point(v: Vec<f32>, at: u64) -> V3 { v3(v[at], v[at + 1], v[at + 2]) }
+
+/// The block whose tile a face shows: the machine's screen and keys are only on its front (+Z).
+priv fn meshtest_shown_on(b: u8, n: V3) -> u8 {
+    if b == MACHINE_SCREEN || b == MACHINE_KEYS {
+        if n.z == 1.0 { b } else { MACHINE_BODY }
+    } else {
+        b
+    }
+}
+
+// One quad of a cube centred on (5, 5, 5): size, winding, and the tile shown whole, upright and unmirrored.
+priv fn check_meshtest_face(v: Vec<f32>, face: u64, b: u8, half: f32) {
+    let n = meshtest_point(v, face + 3)
+    let tile = meshtest_shown_on(b, n).to_i32() - 1
+    let u0 = (tile % 8).to_f32() * ATLAS_TILE_U
+    let v0 = (tile / 8).to_f32() * ATLAS_TILE_V
+    let umin: f32 = 1.0
+    let umax: f32 = 0.0
+    let vmin: f32 = 1.0
+    let vmax: f32 = 0.0
+
+    check_meshtest_near(n.dot(n), 1.0, 1.0e-6)
+    for i in 0..6 {
+        let at = face + i * VERTEX_FLOATS
+        let d = meshtest_point(v, at).sub(v3(5.0, 5.0, 5.0))
+        for a in 0..3 {
+            check_meshtest_near(d.at(a).abs(), half, 1.0e-5)
+            assert v[at + 3 + a] == n.at(a)
+        }
+        check_meshtest_near(d.dot(n), half, 1.0e-5)
+        umin = std.f32.min(umin, v[at + 6])
+        umax = std.f32.max(umax, v[at + 6])
+        vmin = std.f32.min(vmin, v[at + 7])
+        vmax = std.f32.max(vmax, v[at + 7])
+        // v grows downward in the image, so the top of a side face has the smaller v.
+        if n.y == 0.0 { assert (d.y > 0.0) == (v[at + 7] < v0 + ATLAS_TILE_V / 2.0) }
+    }
+    // Strictly inside the tile, so rounding can't reach a neighbour, yet less than 1/10 texel short of its edges.
+    let su = 0.1 / ATLAS_W.to_f32()
+    let sv = 0.1 / ATLAS_H.to_f32()
+    assert umin > u0
+    assert umin < u0 + su
+    assert umax < u0 + ATLAS_TILE_U
+    assert umax > u0 + ATLAS_TILE_U - su
+    assert vmin > v0
+    assert vmin < v0 + sv
+    assert vmax < v0 + ATLAS_TILE_V
+    assert vmax > v0 + ATLAS_TILE_V - sv
+
+    for t in 0..2 {
+        let p0 = face + 3 * t * VERTEX_FLOATS
+        let p1 = p0 + VERTEX_FLOATS
+        let p2 = p1 + VERTEX_FLOATS
+        let e1 = meshtest_point(v, p1).sub(meshtest_point(v, p0))
+        let e2 = meshtest_point(v, p2).sub(meshtest_point(v, p0))
+        assert e1.cross(e2).dot(n) > 0.0 // counter-clockwise from outside
+        // The image's y axis points down, so an unmirrored texture turns the other way in UV space.
+        assert (v[p1 + 6] - v[p0 + 6]) * (v[p2 + 7] - v[p0 + 7]) - (v[p2 + 6] - v[p0 + 6]) * (v[p1 + 7] - v[p0 + 7]) < 0.0
+    }
+}
+
+/// Opposite faces pair up.
+priv fn check_meshtest_pairs(v: Vec<f32>) {
+    let sum = V3 {}
+    for f in 0..v.len() / MESHTEST_FACE {
+        for a in 0..3 { sum = sum.with(a, sum.at(a) + (a + 1).to_f32() * v[f * MESHTEST_FACE + 3 + a]) }
+    }
+    assert sum == V3 {}
+}
+
+test "a vertex is eight floats" {
+    assert VERTEX_FLOATS == 8
+}
+
+test "a block on its own meshes as a cube with its tile on every face" {
+    let w = World.new()
+    let m = Mesh { items: [] }
+    for b in SOFT..BLOCK_COUNT {
+        if block_is_ladder(b) { continue } // not cubes
+        if b == LAMP || b == CACHE || b == BEACON { continue } // models
+        if block_is_machine(b) { continue } // drawn as one model, not by cell
+        w.fill(AIR)
+        let _ = w.edit(5, 5, 5, b)
+        assert meshtest_plain(mut m, w, 0) == 6 * MESHTEST_FACE
+        for f in 0..m.items.len() / MESHTEST_FACE { check_meshtest_face(m.items, f * MESHTEST_FACE, b, 0.5) }
+        check_meshtest_pairs(m.items)
+    }
+}
+
+// A lamp or a cache in the middle of the chunk meshes as its model: every box's six faces, within the cell plus the bounds.
+test "a lamp and a cache mesh as their models" {
+    let blocks: [u8; 2] = [LAMP, CACHE]
+    let models: [ModelId; 2] = [.Lamp, .Cache]
+    let w = World.new()
+    let m = Mesh { items: [] }
+    for i in 0..2 {
+        let def = model_def(models[i])
+        w.fill(AIR)
+        let _ = w.edit(5, 5, 5, blocks[i])
+        assert meshtest_plain(mut m, w, 0) == def.count * 36 * VERTEX_FLOATS
+        for k in 0..m.items.len() / VERTEX_FLOATS {
+            for a in 0..3 {
+                assert m.items[k * VERTEX_FLOATS + a] >= 5.0 + def.lo.at(a) - 1.0e-5
+                assert m.items[k * VERTEX_FLOATS + a] <= 5.0 + def.hi.at(a) + 1.0e-5
+            }
+        }
+    }
+}
+
+/// The meshed beacon with a list entry of `colour` (-1: no entry).
+priv fn meshtest_beacon(mut w: World, colour: i32) -> Vec<f32> {
+    w.fill(AIR)
+    let beacons: Vec<PlacedBeacon> = []
+    if colour >= 0 { beacons.push(PlacedBeacon { pos: cell(5, 5, 5), colour }) }
+    let _ = w.edit(5, 5, 5, BEACON)
+    let m = Mesh { items: [] }
+    assert meshtest_floats(mut m, w, beacons, 0) == model_def(.Beacon).count * 36 * VERTEX_FLOATS
+    m.items.clone()
+}
+
+// Gem faces take the art of the entry's colour, 16 pixels apart; with no entry, which a valid state never has, the first.
+test "a beacon's gem takes its colour's art" {
+    let w = World.new()
+    let first = meshtest_beacon(mut w, 0)
+    let fourth = meshtest_beacon(mut w, 4)
+    let none = meshtest_beacon(mut w, -1)
+    assert fourth.len() == first.len()
+    let shifted: i32 = 0
+    for v in 0..first.len() / VERTEX_FLOATS {
+        let i = v * VERTEX_FLOATS
+        for k in 0..VERTEX_FLOATS {
+            if k == 6 { continue }
+            assert fourth[i + k] == first[i + k]
+        }
+        let du = fourth[i + 6] - first[i + 6]
+        if du.abs() > 1.0e-7 {
+            check_meshtest_near(du, 4.0 * MODEL_GEM_STRIDE.to_f32() / ATLAS_W.to_f32(), 1.0e-6)
+            shifted += 1
+        }
+    }
+    assert shifted > 0
+    assert none.len() == first.len()
+    for i in 0..first.len() { assert none[i] == first[i] }
+}
+
+// The machine's 27 cells mesh to nothing, and rock against them shows no face there.
+test "the machine meshes to nothing and hides the rock against it" {
+    let w = World.new()
+    for dz in 0..3i32 {
+        for dy in 0..3i32 {
+            for dx in 0..3i32 {
+                let b = if dz < 2 {
+                    MACHINE_BODY
+                } else if dy > 0 {
+                    MACHINE_SCREEN
+                } else if dx == 1 {
+                    MACHINE_KEYS
+                } else {
+                    MACHINE_PANEL
+                }
+                let _ = w.write(10 + dx, 10 + dy, 10 + dz, b)
+            }
+        }
+    }
+    let m = Mesh { items: [] }
+    assert meshtest_plain(mut m, w, 0) == 0
+    let _ = w.write(13, 11, 11, STONE) // against the machine's +x side
+    assert meshtest_plain(mut m, w, 0) == 5 * MESHTEST_FACE
+    for k in 0..m.items.len() / VERTEX_FLOATS {
+        let at = k * VERTEX_FLOATS
+        let p = meshtest_point(m.items, at)
+        assert !(p.x < 12.5 - 1.0e-4 && p.y > 9.5 + 1.0e-4 && p.y < 12.5 - 1.0e-4 && p.z > 9.5 + 1.0e-4 && p.z < 12.5 - 1.0e-4)
+        assert m.items[at + 3] != -1.0 || p.x > 12.5 + 1.0e-4 // no -x face at the machine's side
+    }
+}
+
+/// The axis a ladder's rails run along, the one it is thin along, and its box.
+@derive(Copy)
+priv struct MeshtestLadder {
+    kind: u8
+    run: u64
+    thin: u64
+    lo: V3
+    hi: V3
+}
+
+priv const MESHTEST_LADDERS: [MeshtestLadder; 6] = [
+    MeshtestLadder { kind: LADDER_PX, run: 1, thin: 0, lo: V3 { x: 0.375, y: -0.5, z: -0.5 }, hi: V3 { x: 0.5, y: 0.5, z: 0.5 } }
+    MeshtestLadder { kind: LADDER_NX, run: 1, thin: 0, lo: V3 { x: -0.5, y: -0.5, z: -0.5 }, hi: V3 { x: -0.375, y: 0.5, z: 0.5 } }
+    MeshtestLadder { kind: LADDER_PZ, run: 1, thin: 2, lo: V3 { x: -0.5, y: -0.5, z: 0.375 }, hi: V3 { x: 0.5, y: 0.5, z: 0.5 } }
+    MeshtestLadder { kind: LADDER_NZ, run: 1, thin: 2, lo: V3 { x: -0.5, y: -0.5, z: -0.5 }, hi: V3 { x: 0.5, y: 0.5, z: -0.375 } }
+    MeshtestLadder { kind: BRIDGE_X, run: 0, thin: 1, lo: V3 { x: -0.5, y: 0.3125, z: -0.5 }, hi: V3 { x: 0.5, y: 0.5, z: 0.5 } }
+    MeshtestLadder { kind: BRIDGE_Z, run: 2, thin: 1, lo: V3 { x: -0.5, y: 0.3125, z: -0.5 }, hi: V3 { x: 0.5, y: 0.5, z: 0.5 } }
+]
+
+// One face of a ladder at (5, 5, 5). The art is known from test-side numbers: rails at texels 2-3 and 12-13 along the whole
+// tile, rungs on rows 1-2 of every four. BRIDGE_X's tile has the rails along u, the other five along v.
+priv fn check_meshtest_ladder_face(v: Vec<f32>, face: u64, l: MeshtestLadder) {
+    let run = l.run
+    let thin = l.thin
+    let n = meshtest_point(v, face + 3)
+    let out: u64 = 0
+    while n.at(out) == 0.0 { out += 1 }
+    check_meshtest_near(n.dot(n), 1.0, 1.0e-6)
+
+    let lo = v3(9.0, 9.0, 9.0)
+    let hi = v3(-9.0, -9.0, -9.0)
+    let tlo: [f32; 2] = [999.0, 999.0]
+    let thi: [f32; 2] = [-1.0, -1.0]
+    let tile = (v[face + 7] * ATLAS_H.to_f32() / ATLAS_TILE_TEXELS.to_f32()).to_i32() * ATLAS_TILES_PER_ROW
+        + (v[face + 6] * ATLAS_W.to_f32() / ATLAS_TILE_TEXELS.to_f32()).to_i32()
+    assert tile >= LADDER_PX.to_i32() - 1 && tile <= BRIDGE_Z.to_i32() - 1
+    for k in 0..6 {
+        let at = face + k * VERTEX_FLOATS
+        for a in 0..3 {
+            lo = lo.with(a, std.f32.min(lo.at(a), v[at + a] - 5.0))
+            hi = hi.with(a, std.f32.max(hi.at(a), v[at + a] - 5.0))
+            assert v[at + 3 + a] == n.at(a)
+        }
+        let texel: [f32; 2] = [
+            v[at + 6] * ATLAS_W.to_f32() - (tile % 8 * 16).to_f32()
+            v[at + 7] * ATLAS_H.to_f32() - (tile / 8 * 16).to_f32()
+        ]
+        for c in 0..2 {
+            tlo[c] = std.f32.min(tlo[c], texel[c])
+            thi[c] = std.f32.max(thi[c], texel[c])
+        }
+    }
+    for a in 0..3 {
+        // The faces beside the rails sit on them, two texels in from the cell's sides. The others are the box's.
+        let beside = out != run && out != thin
+        let side = if beside { n.at(out) * 0.375 } else if n.at(out) > 0.0 { l.hi.at(a) } else { l.lo.at(a) }
+        let slack: f64 = if beside { 0.002 } else { 1.0e-5 } // the UV inset shifts the rails a little
+        check_meshtest_near(lo.at(a), if a == out { side } else { l.lo.at(a) }, slack)
+        check_meshtest_near(hi.at(a), if a == out { side } else { l.hi.at(a) }, slack)
+    }
+
+    for t in 0..2 {
+        let p0 = face + 3 * t * VERTEX_FLOATS
+        let p1 = p0 + VERTEX_FLOATS
+        let p2 = p1 + VERTEX_FLOATS
+        let e1 = meshtest_point(v, p1).sub(meshtest_point(v, p0))
+        let e2 = meshtest_point(v, p2).sub(meshtest_point(v, p0))
+        assert e1.cross(e2).dot(n) > 0.0
+    }
+
+    // Which texel coordinate grows along the rails: u on BRIDGE_X's tile, v on the others.
+    let rail: u64 = if tile == BRIDGE_X.to_i32() - 1 { 0 } else { 1 }
+    let over = 1 - rail
+    for k in 1..6 {
+        let q = face + k * VERTEX_FLOATS
+        if out != run && v[face + run] != v[q + run] {
+            // Most of the tile along the rails.
+            assert (v[face + 6 + rail] - v[q + 6 + rail]).abs() > 12.0 / (if rail == 1 { ATLAS_H } else { ATLAS_W }).to_f32()
+        }
+        if out != run && v[face + run] == v[q + run] { assert v[face + 6 + rail] == v[q + 6 + rail] }
+    }
+    // The wide faces show the whole tile, the edges beside the rails a rail, and the ends the two rails cut across.
+    let want_lo: [f32; 2] = [0.0, 0.0]
+    let want_hi: [f32; 2] = [16.0, 16.0]
+    if out == run {
+        want_lo[rail] = 3.0
+        want_hi[rail] = 5.0
+    } else if out != thin {
+        want_lo[over] = 2.0
+        want_hi[over] = 4.0
+    }
+    for c in 0..2 {
+        assert tlo[c] > want_lo[c]
+        assert tlo[c] < want_lo[c] + 0.1
+        assert thi[c] < want_hi[c]
+        assert thi[c] > want_hi[c] - 0.1
+    }
+}
+
+test "ladders and bridges mesh as thin boxes, and lose the joints between cells of one kind" {
+    let w = World.new()
+    let m = Mesh { items: [] }
+    for i in 0..6 {
+        let l = MESHTEST_LADDERS[i]
+        w.fill(AIR)
+        let _ = w.edit(5, 5, 5, l.kind)
+        assert meshtest_plain(mut m, w, 0) == 6 * MESHTEST_FACE
+        for f in 0..m.items.len() / MESHTEST_FACE { check_meshtest_ladder_face(m.items, f * MESHTEST_FACE, l) }
+        check_meshtest_pairs(m.items)
+
+        // Joined along the rails, two cells lose the ends that meet. Side by side, or beside another type, they keep
+        // everything.
+        let other = if l.kind == LADDER_PX { LADDER_NX } else { LADDER_PX }
+        for axis in 0..3 {
+            let next = cell(5, 5, 5).with(axis, 6)
+            let _ = w.edit(next.x, next.y, next.z, l.kind)
+            assert meshtest_plain(mut m, w, 0) == (if axis == l.run { 10 } else { 12 }) * MESHTEST_FACE
+            if axis == l.run {
+                for f in 0..m.items.len() / MESHTEST_FACE {
+                    let at = f * MESHTEST_FACE
+                    if m.items[at + 3 + axis] != 0.0 { // only the far ends are left
+                        check_meshtest_near(m.items[at + axis], if m.items[at + 3 + axis] > 0.0 { 6.5 } else { 4.5 }, 1.0e-5)
+                    }
+                }
+            }
+            let _ = w.edit(next.x, next.y, next.z, other)
+            assert meshtest_plain(mut m, w, 0) == 12 * MESHTEST_FACE
+            let _ = w.edit(next.x, next.y, next.z, AIR)
+        }
+    }
+}
+
+priv fn meshtest_sizes(mut m: Mesh, w: World) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..GRID_AREA { out.push(meshtest_plain(mut m, w, i)) }
+    out
+}
+
+// Checks that a change at (x, z) left alone the mesh of every chunk that affected_chunks doesn't name. `before` has the
+// sizes from before the change.
+priv fn check_meshtest_affected(mut m: Mesh, w: World, before: Vec<u64>, x: i32, z: i32) {
+    let affected = affected_chunks(x, z)
+    for i in 0..GRID_AREA {
+        if !affected.contains(i) { assert meshtest_plain(mut m, w, i) == before[i] }
+    }
+}
+
+// Bridges across a chunk border: the joint there is hidden from both sides, and placing or removing either cell is re-meshed
+// in both chunks.
+test "a bridge across a chunk border hides its joint, and both chunks are affected" {
+    let w = World.new()
+    let m = Mesh { items: [] }
+    for axis in [0u64, 2] {
+        let bridge = if axis == 0 { BRIDGE_X } else { BRIDGE_Z }
+        let low: u64 = 0
+        let high: u64 = if axis == 0 { 1 } else { WORLD_SIZE.to_u64() }
+        for added in 63..=64i32 {
+            let at = cell(10, 20, 10).with(axis, added)
+            let there = cell(10, 20, 10).with(axis, 127 - added)
+            w.fill(AIR)
+            let _ = w.edit(there.x, there.y, there.z, bridge)
+            assert meshtest_plain(mut m, w, low) + meshtest_plain(mut m, w, high) == 6 * MESHTEST_FACE
+            let before = meshtest_sizes(mut m, w)
+            let _ = w.edit(at.x, at.y, at.z, bridge)
+            assert meshtest_plain(mut m, w, low) == 5 * MESHTEST_FACE
+            assert meshtest_plain(mut m, w, high) == 5 * MESHTEST_FACE
+            check_meshtest_affected(mut m, w, before, at.x, at.z)
+            let joined = meshtest_sizes(mut m, w)
+            let _ = w.edit(at.x, at.y, at.z, AIR)
+            assert meshtest_plain(mut m, w, low) + meshtest_plain(mut m, w, high) == 6 * MESHTEST_FACE
+            check_meshtest_affected(mut m, w, joined, at.x, at.z)
+        }
+    }
+}
+
+test "objects that don't fill their cells hide no rock, and are hidden by none" {
+    let w = World.new()
+    let m = Mesh { items: [] }
+    // Rock and the object beside it both keep all six faces.
+    let objects: [u8; 8] = [LAMP, CACHE, LADDER_PX, LADDER_NX, LADDER_PZ, LADDER_NZ, BRIDGE_X, BRIDGE_Z]
+    for i in 0..8 {
+        // A model's faces are its boxes' six each; a ladder's or bridge's are six in all.
+        let faces: u64 = if i == 0 { model_def(.Lamp).count * 6 } else if i == 1 { model_def(.Cache).count * 6 } else { 6 }
+        w.fill(AIR)
+        let _ = w.edit(5, 5, 5, STONE)
+        let _ = w.edit(6, 5, 5, objects[i])
+        assert meshtest_plain(mut m, w, 0) == (6 + faces) * MESHTEST_FACE
+
+        // Walled in, the object still has six and each wall around it has one.
+        w.fill(STONE)
+        let _ = w.edit(5, 5, 5, objects[i])
+        assert meshtest_plain(mut m, w, 0) == (6 + faces) * MESHTEST_FACE
+    }
+
+    w.fill(AIR)
+    let _ = w.edit(5, 5, 5, STONE)
+    let _ = w.edit(6, 5, 5, AGATE_HARD)
+    assert meshtest_plain(mut m, w, 0) == 10 * MESHTEST_FACE // the two touching faces are hidden
+}
+
+// A hole on either side of a chunk border gets five walls from its own chunk and one from the chunk next door.
+test "a hole at a chunk border is walled by both chunks" {
+    let w = World.new()
+    let m = Mesh { items: [] }
+    for axis in [0u64, 2] {
+        let low: u64 = 0
+        let high: u64 = if axis == 0 { 1 } else { WORLD_SIZE.to_u64() }
+        for side in 63..=64i32 {
+            let at = cell(10, 20, 30).with(axis, side)
+            w.fill(STONE)
+            let _ = w.edit(at.x, at.y, at.z, AIR)
+            assert meshtest_plain(mut m, w, low) == (if side == 63 { 5 } else { 1 }) * MESHTEST_FACE
+            assert meshtest_plain(mut m, w, high) == (if side == 64 { 5 } else { 1 }) * MESHTEST_FACE
+        }
+    }
+}
+
+test "a cleared mesh is reused for the next chunk, and starts empty" {
+    let w = World.new()
+    let _ = w.edit(5, 5, 5, STONE)
+    let _ = w.edit(9, 5, 5, STONE)
+    let _ = w.edit(70, 5, 5, STONE)
+    let m = Mesh { items: [] }
+    assert meshtest_plain(mut m, w, 0) == 12 * MESHTEST_FACE
+    let room = m.items.cap()
+    assert meshtest_plain(mut m, w, 1) == 6 * MESHTEST_FACE
+    assert m.items.cap() == room
+    for k in 0..m.items.len() / VERTEX_FLOATS { check_meshtest_near(m.items[k * VERTEX_FLOATS], 6.0, 0.51) } // x of its own block
+}
+
+test "the world's edges are solid to the mesher alone" {
+    let w = World.new()
+    let m = Mesh { items: [] }
+    w.fill(STONE)
+    assert meshtest_world_faces(mut m, w) == 0
+    assert w.get(-1, 5, 5) == AIR // only the mesher sees rock out there
+
+    // Opposite corner blocks show only the three faces that look inward.
+    w.fill(AIR)
+    let _ = w.edit(0, 0, 0, BOUNDARY)
+    assert meshtest_world_faces(mut m, w) == 3
+    let _ = w.edit(WORLD_BLOCKS - 1, CHUNK_SIZE - 1, WORLD_BLOCKS - 1, BOUNDARY)
+    assert meshtest_world_faces(mut m, w) == 6
+    let far = Mesh { items: [] }
+    assert meshtest_plain(mut m, w, 0) >= 3 * MESHTEST_FACE
+    assert meshtest_plain(mut far, w, GRID_AREA - 1) >= 3 * MESHTEST_FACE
+    for f in 0..3 {
+        for a in 0..3 {
+            assert m.items[f * MESHTEST_FACE + 3 + a] >= 0.0
+            assert far.items[f * MESHTEST_FACE + 3 + a] <= 0.0
+        }
+    }
+}
+
+/// 64-bit FNV-1a over the bits of every chunk's floats, and how many there are.
+priv fn meshtest_hash(w: World, beacons: Vec<PlacedBeacon>) -> (u64, u64) {
+    let m = Mesh { items: [] }
+    let h: u64 = 1469598103934665603
+    let total: u64 = 0
+    for i in 0..GRID_AREA {
+        let _ = meshtest_floats(mut m, w, beacons, i)
+        total += m.items.len()
+        for f in m.items { h = (h ^ f.to_bits().to_u64()).wrapping_mul(1099511628211) }
+    }
+    (h, total)
+}
+
+// The numbers are of chunk_mesh: first over the generated world, then with 40000 blocks of every type
+// strewn over the first chunks, ladders, bridges and listed beacons among them.
+test "the meshes of WORLD_SEED are pinned, to the bit" {
+    let w = World.new()
+    w.generate(WORLD_SEED)
+    let (hash, total) = meshtest_hash(w, [])
+    assert total == 139298976
+    assert hash == 0x26fe4c49f42c6b03
+
+    let r = Rng { state: 12345 }
+    let beacons: Vec<PlacedBeacon> = []
+    for _ in 0..40000 {
+        let x = r.below(80)
+        let y = r.below(64)
+        let z = r.below(80)
+        let b = (r.next() % BLOCK_COUNT.to_u32()).to_u8()
+        let _ = w.write(x, y, z, b)
+        if b == BEACON {
+            let colour = r.below(6)
+            beacons.push(PlacedBeacon { pos: cell(x, y, z), colour })
+        }
+    }
+    let (mixed, floats) = meshtest_hash(w, beacons)
+    assert floats == 161161728
+    assert mixed == 0xbe436956e4a691e3
+}

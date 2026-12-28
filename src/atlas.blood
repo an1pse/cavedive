@@ -1,0 +1,47 @@
+namespace cave
+
+// Pictures, and the textures made of them.
+
+
+/// A PNG from the app bundle's Resources folder (elsewhere, from beside the program). .None, said on stderr, on failure.
+pub fn picture_load(name: str) -> Option<Picture> needs { Sdl, std.sys.Fs, std.sys.Stdio } {
+    let base = sdl_base_path() ?? ""
+    let path = "$base$name"
+    let bytes = std.sys.Fs.read(path) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("Couldn't load the picture $path: can't open it")
+            return .None
+        }
+    }
+    let picture = png_decode(bytes) catch {
+        PngError { reason } => {
+            std.sys.Stdio.eprintln("Couldn't load the picture $path: $reason")
+            return .None
+        }
+    }
+    .Some(picture)
+}
+
+/// Nearest filtering.
+pub fn texture_create(rgba: [u8], w: i32, h: i32) -> u32 needs { Gl } {
+    let texture = gl_gen_texture()
+    Gl.bind_texture(GL_TEXTURE_2D, texture)
+    Gl.tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
+    Gl.tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
+    Gl.tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+    Gl.tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+    Gl.tex_image_2d(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, .Some(rgba))
+    texture
+}
+
+/// The game can't draw without the atlas: .None, said on stderr, means it must stop.
+pub fn atlas_load() -> Option<u32> needs { Sdl, Gl, std.sys.Fs, std.sys.Stdio } {
+    let picture = picture_load("atlas.png")?
+    let w = picture.width
+    let h = picture.height
+    if w != ATLAS_W || h != ATLAS_H {
+        std.sys.Stdio.eprintln("The texture atlas atlas.png is ${w}x$h, expected ${ATLAS_W}x$ATLAS_H")
+        return .None
+    }
+    .Some(texture_create(picture.rgba, w, h))
+}

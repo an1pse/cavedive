@@ -1,0 +1,496 @@
+namespace cave
+
+// The file, little-endian: magic, u32 version, u32 seed, the fields of Game in order (i32, enums too; f32; u8 for bool),
+// except that has_blade is written before specters_left,
+// feet (3 f32), yaw, pitch, u32 count and the edits (i32 index, u8 type), u32 count and the caches (i32 x, y, z, units,
+// u8 specters),
+// u32 count and the placed ladders (i32 x, y, z of the first cell, u8 type, u8 length),
+// u32 count and the placed beacons (i32 x, y, z, u8 colour), in the order of s.beacons.
+// Edits are in ascending order of index, one per cell. Caches and ladders follow the order of the edits of their (first) cells.
+// Any change to this, a new field of Game included, needs a new SAVE_VERSION. Version 2, which had no ladders, neither
+// Game.ladders nor the list, still loads, and so does version 3, which had no Game.beacons and no beacons. Both load with no
+// beacons. A beacon in hand, or a BEACON cell among the edits, is therefore refused in them: neither has any stock or list
+// entry to go with it. Version 4 had no Game.specters_left and has_blade, and no specters byte per cache. Versions 2 to 4 load
+// with no blade, every wild specter left, and at each cache the number for the saved stake.
+priv const SAVE_MAGIC: [u8; 4] = b"CDSV"
+priv const SAVE_VERSION: u32 = 5
+priv const SAVE_OLDEST_VERSION: u32 = 2
+priv const SAVE_EDIT_BYTES: u64 = 5
+priv const SAVE_CACHE_BYTES: u64 = 17
+priv const SAVE_OLD_CACHE_BYTES: u64 = 16 // before version 5
+priv const SAVE_LADDER_BYTES: u64 = 14
+priv const SAVE_BEACON_BYTES: u64 = 13
+// A cell holds a cache, part of a ladder or a beacon, never more than one, and a cache takes the most bytes.
+priv const SAVE_MOST_BYTES: u64 = 1024 + 16_777_216 * (5 + 17)
+
+/// Where the player of a loaded game stands and looks.
+@derive(Copy, Eq, Show)
+pub struct SavedPlace {
+    pub feet: V3
+    pub yaw: f32
+    pub pitch: f32
+}
+
+// A parsed file. The `_at` fields are where the raw entries of each list start in it.
+priv struct SaveData {
+    seed: u32
+    game: Game
+    cache_bytes: u64 // of one entry, by the file's version
+    place: SavedPlace
+    edits_at: u64
+    n_edits: u64
+    caches_at: u64
+    n_caches: u64
+    ladders_at: u64
+    n_ladders: u64
+    beacons_at: u64
+    n_beacons: u64
+}
+
+// --- Writing
+
+priv fn save_put_i32(mut out: std.bytes.Bytes, v: i32) { out.push_u32_le(v.to_u32()) }
+priv fn save_put_f32(mut out: std.bytes.Bytes, v: f32) { out.push_u32_le(std.f32.to_bits(v)) }
+priv fn save_put_bool(mut out: std.bytes.Bytes, v: bool) { out.push_byte(if v { 1 } else { 0 }) }
+
+priv fn save_held_number(h: Held) -> i32 {
+    match h {
+        .Tool => 0
+        .Lamp => 1
+        .Ladder => 2
+        .Beacon => 3
+    }
+}
+
+// x, y and z of a cell, then the cell of an index. Wrapping: a state that isn't valid must be refused, not trap.
+priv fn save_put_cell(mut out: std.bytes.Bytes, c: Cell) {
+    save_put_i32(mut out, c.x)
+    save_put_i32(mut out, c.y)
+    save_put_i32(mut out, c.z)
+}
+
+priv fn save_index(c: Cell) -> i32 {
+    c.x.wrapping_add(c.y.wrapping_mul(512)).wrapping_add(c.z.wrapping_mul(32768))
+}
+
+// The world already holds the last write to each cell, so the log only has to say which cells changed.
+// That makes at most one entry per logged edit, and one cache entry per cache.
+priv fn save_put_edits(mut out: std.bytes.Bytes, mut cache_entries: std.bytes.Bytes, s: Sim) {
+    let cells: Vec<i32> = Vec.with_capacity(s.world.edits.len())
+    for e in s.world.edits { cells.push(e.index) }
+    cells.sort()
+    let n: u64 = 0
+    for i in 0..cells.len() {
+        if n == 0 || cells[i] != cells[n - 1] {
+            cells[n] = cells[i]
+            n += 1
+        }
+    }
+
+    out.push_u32_le(n.to_u32())
+    for i in 0..n {
+        let c = cell_from_index(cells[i].to_u64())
+        let b = s.world.at(c)
+        save_put_i32(mut out, cells[i])
+        out.push_byte(b)
+        if b != CACHE { continue }
+        let .Some(m) = cache_at(s, c) else { continue }
+        save_put_cell(mut cache_entries, c)
+        save_put_i32(mut cache_entries, s.caches[m].units)
+        cache_entries.push_byte(s.caches[m].specters.to_u8())
+    }
+}
+
+// Sorted, because the records' own order depends on what was dug, and saving a loaded game must give the same file.
+priv fn save_put_ladders(mut out: std.bytes.Bytes, ladders: Vec<Ladder>) {
+    let sorted: Vec<Ladder> = ladders.clone()
+    sorted.sort_by { a, b => save_index(a.start).cmp(save_index(b.start)) }
+    out.push_u32_le(sorted.len().to_u32())
+    for r in sorted {
+        save_put_cell(mut out, r.start)
+        out.push_byte(r.kind)
+        out.push_byte(r.length.to_u8())
+    }
+}
+
+priv fn save_put_game(mut out: std.bytes.Bytes, g: Game) {
+    save_put_i32(mut out, g.credits)
+    save_put_i32(mut out, g.stake)
+    save_put_i32(mut out, g.tool_tier)
+    save_put_bool(mut out, g.has_lantern)
+    save_put_i32(mut out, g.pack_tier)
+    save_put_i32(mut out, g.lamps)
+    save_put_i32(mut out, save_held_number(g.held))
+    save_put_i32(mut out, g.carried)
+    save_put_f32(mut out, g.fuel)
+    save_put_f32(mut out, g.dark)
+    save_put_bool(mut out, g.machine_owned)
+    save_put_f32(mut out, g.game_time)
+    save_put_i32(mut out, g.ladders)
+    save_put_i32(mut out, g.beacons)
+    save_put_bool(mut out, g.has_blade)
+    save_put_i32(mut out, g.specters_left)
+}
+
+priv fn save_encode(s: Sim, place: SavedPlace) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(SAVE_MAGIC)
+    out.push_u32_le(SAVE_VERSION)
+    out.push_u32_le(s.world.seed)
+    save_put_game(mut out, s.game)
+    save_put_f32(mut out, place.feet.x)
+    save_put_f32(mut out, place.feet.y)
+    save_put_f32(mut out, place.feet.z)
+    save_put_f32(mut out, place.yaw)
+    save_put_f32(mut out, place.pitch)
+
+    let cache_entries = std.bytes.Bytes.new()
+    save_put_edits(mut out, mut cache_entries, s)
+    out.push_u32_le(s.caches.len().to_u32())
+    out.push_bytes(cache_entries.view_of())
+    save_put_ladders(mut out, s.ladders)
+    out.push_u32_le(s.beacons.len().to_u32())
+    for b in s.beacons {
+        save_put_cell(mut out, b.pos)
+        out.push_byte(b.colour.to_u8())
+    }
+    out
+}
+
+// --- Reading. Every take is None once the file is too short, and parsing stops there.
+
+// Only for four bytes inside the file.
+priv fn save_u32_at(bytes: [u8], at: u64) -> u32 {
+    bytes[at].to_u32() | bytes[at + 1].to_u32() << 8 | bytes[at + 2].to_u32() << 16 | bytes[at + 3].to_u32() << 24
+}
+
+priv fn save_i32_at(bytes: [u8], at: u64) -> i32 { save_u32_at(bytes, at).to_i32() }
+
+priv fn save_cell_at(bytes: [u8], at: u64) -> Cell {
+    cell(save_i32_at(bytes, at), save_i32_at(bytes, at + 4), save_i32_at(bytes, at + 8))
+}
+
+priv fn save_take_u8(bytes: [u8], mut at: u64) -> Option<u8> {
+    if at >= bytes.len() { return .None }
+    let v = bytes[at]
+    at += 1
+    .Some(v)
+}
+
+priv fn save_take_u32(bytes: [u8], mut at: u64) -> Option<u32> {
+    if bytes.len() - at < 4 { return .None }
+    let v = save_u32_at(bytes, at)
+    at += 4
+    .Some(v)
+}
+
+priv fn save_take_i32(bytes: [u8], mut at: u64) -> Option<i32> {
+    let v = save_take_u32(bytes, mut at)?
+    .Some(v.to_i32())
+}
+
+priv fn save_take_f32(bytes: [u8], mut at: u64) -> Option<f32> {
+    let v = save_take_u32(bytes, mut at)?
+    .Some(std.f32.from_bits(v))
+}
+
+priv fn save_take_bool(bytes: [u8], mut at: u64) -> Option<bool> {
+    let v = save_take_u8(bytes, mut at)?
+    if v > 1 { return .None }
+    .Some(v == 1)
+}
+
+priv fn save_take_game(bytes: [u8], mut at: u64, version: u32) -> Option<Game> {
+    let g = Game {}
+    g.credits = save_take_i32(bytes, mut at)?
+    g.stake = save_take_i32(bytes, mut at)?
+    g.tool_tier = save_take_i32(bytes, mut at)?
+    g.has_lantern = save_take_bool(bytes, mut at)?
+    g.pack_tier = save_take_i32(bytes, mut at)?
+    g.lamps = save_take_i32(bytes, mut at)?
+    let held = save_take_i32(bytes, mut at)?
+    g.held = match held {
+        0 => .Tool
+        1 => .Lamp
+        2 => .Ladder
+        3 => .Beacon
+        _ => return .None
+    }
+    g.carried = save_take_i32(bytes, mut at)?
+    g.fuel = save_take_f32(bytes, mut at)?
+    g.dark = save_take_f32(bytes, mut at)?
+    g.machine_owned = save_take_bool(bytes, mut at)?
+    g.game_time = save_take_f32(bytes, mut at)?
+    if version >= 3 { g.ladders = save_take_i32(bytes, mut at)? }
+    if version >= 4 { g.beacons = save_take_i32(bytes, mut at)? } // so that a beacon in hand isn't valid in versions 2 and 3
+    g.specters_left = SPECTERS_WILD
+    if version >= 5 {
+        g.has_blade = save_take_bool(bytes, mut at)?
+        g.specters_left = save_take_i32(bytes, mut at)?
+    }
+    if !g.valid() { return .None }
+    .Some(g)
+}
+
+// A count, then that many entries: where they start, and the count. Dividing keeps a huge count from overflowing.
+priv fn save_take_entries(bytes: [u8], mut at: u64, entry_bytes: u64) -> Option<(u64, u64)> {
+    let count = save_take_u32(bytes, mut at)?.to_u64()
+    if count > (bytes.len() - at) / entry_bytes { return .None }
+    let start = at
+    at += count * entry_bytes
+    .Some((start, count))
+}
+
+// The block that contains the position is inside the world. NaN fails.
+priv fn save_place_in_world(p: V3) -> bool {
+    let edge = WORLD_BLOCKS.to_f32() - 0.5
+    let top = CHUNK_SIZE.to_f32() - 0.5
+    p.x >= -0.5 && p.x < edge && p.y >= -0.5 && p.y < top && p.z >= -0.5 && p.z < edge
+}
+
+// Blocks that only generation makes. An edit neither creates nor replaces one.
+priv fn save_pinned_block(b: u8) -> bool { b == BOUNDARY || block_is_machine(b) }
+
+priv fn save_edits_and_caches_valid(bytes: [u8], d: SaveData) -> bool {
+    let last: i32 = -1
+    let n_caches: u64 = 0
+    for i in 0..d.n_edits {
+        let e = d.edits_at + i * SAVE_EDIT_BYTES
+        let index = save_i32_at(bytes, e)
+        let kind = bytes[e + 4]
+        if index <= last || index >= WORLD_VOLUME.to_i32() { return false }
+        last = index
+
+        let c = cell_from_index(index.to_u64())
+        if kind >= BLOCK_COUNT || save_pinned_block(kind) || gen_pinned(c.x, c.y, c.z) { return false }
+        if kind != CACHE { continue }
+
+        // Generation makes no CACHE blocks, so the entries must match these edits one to one.
+        if n_caches == d.n_caches { return false }
+        let m = d.caches_at + n_caches * d.cache_bytes
+        n_caches += 1
+        if save_cell_at(bytes, m) != c { return false }
+        if save_i32_at(bytes, m + 12) <= 0 { return false }
+        if d.cache_bytes == SAVE_CACHE_BYTES && bytes[m + 16].to_i32() > SPECTERS_PER_CACHE_MAX { return false }
+    }
+    n_caches == d.n_caches
+}
+
+priv fn save_ladder_at(bytes: [u8], at: u64) -> Ladder {
+    Ladder { start: save_cell_at(bytes, at), kind: bytes[at + 12], length: bytes[at + 13].to_i32() }
+}
+
+// Its cells can be computed, and all are inside the world.
+priv fn save_ladder_fits(r: Ladder) -> bool {
+    if !block_is_ladder(r.kind) || r.length < 1 || r.length > LADDER_MAX { return false }
+    if !in_world(r.start.x, r.start.y, r.start.z) { return false }
+    let end = r.cell(r.length - 1)
+    in_world(end.x, end.y, end.z)
+}
+
+// Which of the edits has this index. The edits are in ascending order.
+priv fn save_find_edit(bytes: [u8], d: SaveData, index: i32) -> Option<u64> {
+    let lo: u64 = 0
+    let hi = d.n_edits
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let found = save_i32_at(bytes, d.edits_at + mid * SAVE_EDIT_BYTES)
+        if found == index { return .Some(mid) }
+        if found < index { lo = mid + 1 } else { hi = mid }
+    }
+    .None
+}
+
+// Claims the edit at a cell for a list entry: false if there is none of this type, or it is claimed already.
+priv fn save_cover(bytes: [u8], d: SaveData, mut covered: Vec<bool>, c: Cell, kind: u8) -> bool {
+    let .Some(n) = save_find_edit(bytes, d, save_index(c)) else { return false }
+    if bytes[d.edits_at + n * SAVE_EDIT_BYTES + 4] != kind || covered[n] { return false }
+    covered[n] = true
+    true
+}
+
+// Generation makes no ladder cells, so each one is an edit, and every such edit must be in exactly one record.
+// A version 2 file has no records, so any ladder cell in it fails here. Needs valid edits, because it searches them.
+priv fn save_ladders_valid(bytes: [u8], d: SaveData) -> bool {
+    let covered: Vec<bool> = Vec.filled(d.n_edits, false)
+    let last: i32 = -1
+    for i in 0..d.n_ladders {
+        let r = save_ladder_at(bytes, d.ladders_at + i * SAVE_LADDER_BYTES)
+        if !save_ladder_fits(r) || save_index(r.start) <= last { return false }
+        last = save_index(r.start)
+        for k in 0i32..r.length {
+            if !save_cover(bytes, d, mut covered, r.cell(k), r.kind) { return false }
+        }
+    }
+    for i in 0..d.n_edits {
+        if !covered[i] && block_is_ladder(bytes[d.edits_at + i * SAVE_EDIT_BYTES + 4]) { return false }
+    }
+    true
+}
+
+// Generation makes no BEACON cells, so each one is an edit, and every such edit must have exactly one entry, with a colour
+// the mesher's table has, used once. A version 2 or 3 file has no entries, so any BEACON cell in it fails here.
+// Needs valid edits, because it searches them. Judging the data before anything is applied leaves the game untouched on
+// refusal.
+priv fn save_beacons_valid(bytes: [u8], d: SaveData) -> bool {
+    if d.n_beacons > BEACON_MAX { return false }
+    let covered: Vec<bool> = Vec.filled(d.n_edits, false)
+    let seen: u32 = 0
+    for i in 0..d.n_beacons {
+        let at = d.beacons_at + i * SAVE_BEACON_BYTES
+        let c = save_cell_at(bytes, at)
+        let colour = bytes[at + 12]
+        if colour.to_u64() >= BEACON_MAX || seen & (1 << colour.to_u32()) != 0 { return false }
+        seen |= 1 << colour.to_u32()
+        if !in_world(c.x, c.y, c.z) || !save_cover(bytes, d, mut covered, c, BEACON) { return false }
+    }
+    for i in 0..d.n_edits {
+        if !covered[i] && bytes[d.edits_at + i * SAVE_EDIT_BYTES + 4] == BEACON { return false }
+    }
+    true
+}
+
+priv fn save_parse(bytes: [u8]) -> Option<SaveData> {
+    let at: u64 = 0
+    for want in SAVE_MAGIC {
+        if save_take_u8(bytes, mut at)? != want { return .None }
+    }
+    let version = save_take_u32(bytes, mut at)?
+    if version < SAVE_OLDEST_VERSION || version > SAVE_VERSION { return .None }
+    let seed = save_take_u32(bytes, mut at)?
+    let game = save_take_game(bytes, mut at, version)?
+    let x = save_take_f32(bytes, mut at)?
+    let y = save_take_f32(bytes, mut at)?
+    let z = save_take_f32(bytes, mut at)?
+    let yaw = save_take_f32(bytes, mut at)?
+    let pitch = save_take_f32(bytes, mut at)?
+    let place = SavedPlace { feet: v3(x, y, z), yaw, pitch }
+    if !save_place_in_world(place.feet) || !yaw.is_finite() || !pitch.is_finite() { return .None }
+
+    let (edits_at, n_edits) = save_take_entries(bytes, mut at, SAVE_EDIT_BYTES)?
+    let cache_bytes = if version >= 5 { SAVE_CACHE_BYTES } else { SAVE_OLD_CACHE_BYTES }
+    let (caches_at, n_caches) = save_take_entries(bytes, mut at, cache_bytes)?
+    let d = SaveData {
+        seed, game, cache_bytes, place, edits_at, n_edits, caches_at, n_caches,
+        ladders_at: 0, n_ladders: 0, beacons_at: 0, n_beacons: 0,
+    }
+    if version >= 3 {
+        let (start, count) = save_take_entries(bytes, mut at, SAVE_LADDER_BYTES)?
+        d.ladders_at = start
+        d.n_ladders = count
+    }
+    if version >= 4 {
+        let (start, count) = save_take_entries(bytes, mut at, SAVE_BEACON_BYTES)?
+        d.beacons_at = start
+        d.n_beacons = count
+    }
+    if at != bytes.len() || !save_edits_and_caches_valid(bytes, d) || !save_ladders_valid(bytes, d)
+        || !save_beacons_valid(bytes, d) {
+        return .None
+    }
+    .Some(d)
+}
+
+// The whole file. A folder, a pipe or a file too large to be a save is refused.
+priv fn save_read_file(path: str) -> Option<std.bytes.Bytes> needs { std.sys.Fs } {
+    let got = try std.sys.Fs.read_regular_bounded(path, SAVE_MOST_BYTES)
+    got.ok()
+}
+
+priv fn save_apply(mut s: Sim, bytes: [u8], d: SaveData) {
+    s.world.generate(d.seed)
+    for i in 0..d.n_edits {
+        let e = d.edits_at + i * SAVE_EDIT_BYTES
+        let index = save_i32_at(bytes, e)
+        let kind = bytes[e + 4]
+        let c = cell_from_index(index.to_u64())
+        let _ = s.world.write(c.x, c.y, c.z, kind)
+        s.world.edits.push(WorldEdit { index, kind })
+    }
+    s.caches.clear()
+    for i in 0..d.n_caches {
+        let m = d.caches_at + i * d.cache_bytes
+        let specters = if d.cache_bytes == SAVE_CACHE_BYTES { bytes[m + 16].to_i32() } else { stake_bonus(d.game.stake) }
+        s.caches.push(MineralCache { pos: save_cell_at(bytes, m), units: save_i32_at(bytes, m + 12), specters })
+    }
+    // Parsing already matched these entries to the BEACON edits written above, and every colour is below BEACON_MAX.
+    s.beacons.clear()
+    for i in 0..d.n_beacons {
+        let at = d.beacons_at + i * SAVE_BEACON_BYTES
+        s.beacons.push(PlacedBeacon { pos: save_cell_at(bytes, at), colour: bytes[at + 12].to_i32() })
+    }
+    s.ladders.clear()
+    for i in 0..d.n_ladders { s.ladders.push(save_ladder_at(bytes, d.ladders_at + i * SAVE_LADDER_BYTES)) }
+    s.game = d.game
+    light_rebuild_all(mut s.light, s.world)
+}
+
+/// Whether the file is a save that save_read would load.
+pub fn save_valid(path: str) -> bool needs { std.sys.Fs } {
+    let .Some(bytes) = save_read_file(path) else { return false }
+    save_parse(bytes.view_of()).is_some()
+}
+
+/// Loads the save into `s`. None leaves `s` as it was.
+pub fn save_read(mut s: Sim, path: str) -> Option<SavedPlace> needs { std.sys.Fs } {
+    let bytes = save_read_file(path)?
+    let d = save_parse(bytes.view_of())?
+    save_apply(mut s, bytes.view_of(), d)
+    .Some(d.place)
+}
+
+// --- Replacing the file
+
+// Writes the file and waits until the data is on the disk: until then, a power cut after the rename could leave an empty
+// file. On macOS a stable sync is F_FULLFSYNC, with fsync where the file system doesn't know it. A file that fails is
+// removed, unless it couldn't be opened.
+priv fn save_write_file(path: str, bytes: [u8]) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let ok = try {
+        // Mode 0666 less the umask.
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, 0o666)?
+        let written = try {
+            std.sys.Fs.write_all(fd, bytes)?
+            std.sys.Fs.sync(fd, .Stable)?
+        }
+        let closed = try std.sys.Fs.close(move fd)
+        if written.is_err() || closed.is_err() {
+            let _ = try std.sys.Fs.remove(path)
+        }
+        written?
+        closed?
+        true
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("$e")
+            false
+        }
+    }
+    ok
+}
+
+// The new file takes the old one's place in one step, so the old one stays whole whatever fails.
+priv fn save_replace_file(path: str, bytes: [u8]) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let tmp = "$path.tmp"
+    if !save_write_file(tmp, bytes) { return false }
+    try {
+        std.sys.Fs.rename(tmp, path)?
+        true
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("$e")
+            let _ = try std.sys.Fs.remove(tmp)
+            false
+        }
+    }
+}
+
+/// Saves the game. False, with the reason on stderr, leaves any save already there as it was.
+pub fn save_write(s: Sim, path: str, feet: V3, yaw: f32, pitch: f32) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let bytes = save_encode(s, SavedPlace { feet, yaw, pitch })
+    // Never replace a good save with one that couldn't be loaded.
+    if save_parse(bytes.view_of()).is_none() {
+        std.sys.Stdio.eprintln("$path: the game's state isn't valid, so it wasn't saved")
+        return false
+    }
+    save_replace_file(path, bytes.view_of())
+}

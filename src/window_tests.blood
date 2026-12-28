@@ -1,0 +1,92 @@
+namespace cave
+
+// The bytes of an event are laid out as SDL's headers lay out SDL_Event; the offsets were printed by a C program.
+
+priv fn event_test_bytes(kind: u32) -> Vec<u8> {
+    let e: Vec<u8> = Vec.filled(SDL_EVENT_BYTES, 0)
+    event_test_put(mut e, 0, kind)
+    e
+}
+
+priv fn event_test_put(mut e: Vec<u8>, at: u64, value: u32) {
+    for i in 0..4 { e[at + i] = (value >> (8 * i.to_u32())).to_u8() }
+}
+
+priv fn event_test_float(mut e: Vec<u8>, at: u64, value: f32) {
+    event_test_put(mut e, at, std.f32.to_bits(value))
+}
+
+test "events decode from their offsets" {
+    assert sdl_decode_event(event_test_bytes(0x100)) == SdlEvent.Quit
+    assert sdl_decode_event(event_test_bytes(0x207)) == SdlEvent.PixelSizeChanged
+    assert sdl_decode_event(event_test_bytes(0x20E)) == SdlEvent.FocusGained
+    assert sdl_decode_event(event_test_bytes(0x20F)) == SdlEvent.FocusLost
+    assert sdl_decode_event(event_test_bytes(0x301)) == SdlEvent.Other
+
+    let key = event_test_bytes(0x300)
+    event_test_put(mut key, 24, 225)
+    assert sdl_decode_event(key) == SdlEvent.KeyDown { scancode: 225, repeat: false }
+    key[37] = 1
+    assert sdl_decode_event(key) == SdlEvent.KeyDown { scancode: 225, repeat: true }
+
+    let button = event_test_bytes(0x401)
+    button[24] = 3
+    button[26] = 2
+    event_test_float(mut button, 28, 10.5)
+    event_test_float(mut button, 32, 20.25)
+    assert sdl_decode_event(button) == SdlEvent.ButtonDown { button: 3, clicks: 2, x: 10.5, y: 20.25 }
+
+    let wheel = event_test_bytes(0x403)
+    event_test_put(mut wheel, 8, 7)
+    event_test_put(mut wheel, 12, 1)
+    event_test_float(mut wheel, 24, -1.5)
+    event_test_float(mut wheel, 28, 2.5)
+    assert sdl_decode_event(wheel) == SdlEvent.Wheel { timestamp: 4294967303, x: -1.5, y: 2.5 }
+
+    let motion = event_test_bytes(0x400)
+    event_test_put(mut motion, 24, 1)
+    event_test_float(mut motion, 28, 1.0)
+    event_test_float(mut motion, 32, 2.0)
+    event_test_float(mut motion, 36, 3.0)
+    event_test_float(mut motion, 40, -4.0)
+    assert sdl_decode_event(motion) == SdlEvent.Motion { buttons: 1, x: 1.0, y: 2.0, xrel: 3.0, yrel: -4.0 }
+}
+
+priv fn event_test_wheel(mut burst: WheelBurst, ms: u64, x: f32, y: f32, shift: bool) -> Option<WindowEvent> {
+    window_input(.Wheel { timestamp: ms * SDL_NS_PER_MS, x, y }, false, 2.0, shift, mut burst)
+}
+
+test "a burst of scrolling is passed on once" {
+    let burst = WheelBurst {}
+    assert event_test_wheel(mut burst, 1000, 0.0, 1.0, false) == Option.Some(WindowEvent.Wheel { y: 1.0 })
+    assert event_test_wheel(mut burst, 1100, 0.0, 1.0, false) == Option<WindowEvent>.None
+    assert event_test_wheel(mut burst, 1249, 0.0, -1.0, false) == Option<WindowEvent>.None
+    assert event_test_wheel(mut burst, 1399, 0.0, -1.0, false) == Option.Some(WindowEvent.Wheel { y: -1.0 })
+}
+
+test "a first step of nothing doesn't use up the burst, and Shift takes the sideways one" {
+    let burst = WheelBurst {}
+    assert event_test_wheel(mut burst, 1000, 3.0, 0.0, false) == Option<WindowEvent>.None
+    assert event_test_wheel(mut burst, 1010, 3.0, 0.0, true) == Option.Some(WindowEvent.Wheel { y: 3.0 })
+}
+
+test "what the mouse means depends on whether the pointer is shown" {
+    let burst = WheelBurst {}
+    let left = SdlEvent.ButtonDown { button: 1, clicks: 2, x: 10.0, y: 20.0 }
+    let right = SdlEvent.ButtonDown { button: 3, clicks: 1, x: 10.0, y: 20.0 }
+    let motion = SdlEvent.Motion { buttons: 1, x: 10.0, y: 20.0, xrel: 3.0, yrel: -4.0 }
+    assert window_input(left, false, 2.0, false, mut burst) == Option.Some(WindowEvent.MouseButton { button: 1 })
+    assert window_input(left, true, 2.0, false, mut burst) == Option.Some(WindowEvent.Clicked { at: v2(20.0, 40.0), again: true })
+    assert window_input(right, true, 2.0, false, mut burst) == Option<WindowEvent>.None
+    assert window_input(motion, true, 2.0, false, mut burst) == Option.Some(WindowEvent.PointerMoved { at: v2(20.0, 40.0), held: true })
+    assert window_input(motion, false, 2.0, false, mut burst) == Option.Some(WindowEvent.Look { dx: 3.0, dy: -4.0 })
+    let held = SdlEvent.KeyDown { scancode: 4, repeat: true }
+    assert window_input(held, false, 2.0, false, mut burst) == Option<WindowEvent>.None
+}
+
+test "a capture's PPM: the header, then the rows from the top" {
+    let pixels: Vec<u8> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] // bottom row first
+    let rows: Vec<u8> = [7, 8, 9, 10, 11, 12, 1, 2, 3, 4, 5, 6]
+    assert std.slice.eq(ppm_encode(2, 2, pixels).view_of()[11..], rows)
+    assert std.slice.eq(ppm_encode(2, 2, pixels).view_of()[0..11], b"P6\n2 2\n255\n")
+}

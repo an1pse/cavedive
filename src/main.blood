@@ -1,0 +1,5 @@
+namespace cave
+
+pub fn main() -> u8 {
+    provide { Sdl, Gl, std.sys.Host } { app_run() }
+}

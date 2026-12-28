@@ -1,0 +1,573 @@
+namespace cave
+
+// The menus: what they say, where it is drawn, and what keys and the pointer do in them.
+
+priv const MINERAL_NAME: str = "RED" // placeholder; in capitals, like every line
+
+priv const ITEM_SELL: i32 = 0
+priv const ITEM_TOOL: i32 = 1
+priv const ITEM_LANTERN: i32 = 2
+priv const ITEM_PACK: i32 = 3
+priv const ITEM_BUY_LAMP: i32 = 4
+priv const ITEM_BUY_LADDER: i32 = 5
+priv const ITEM_BUY_BEACON: i32 = 6
+priv const ITEM_BUY_BLADE: i32 = 7
+priv const ITEM_STAKE: i32 = 8
+priv const ITEM_CLOSE: i32 = 9
+priv const MACHINE_ITEMS: i32 = 10
+
+priv const ITEM_RESUME: i32 = 0
+priv const ITEM_SETTINGS: i32 = 1
+priv const ITEM_SAVE_QUIT: i32 = 2
+priv const ITEM_NEW_GAME: i32 = 3
+priv const PAUSE_ITEMS: i32 = 4
+
+priv const ITEM_VOLUME: i32 = 0
+priv const ITEM_CROUCH: i32 = 1
+priv const ITEM_FOV: i32 = 2
+priv const ITEM_BACK: i32 = 3
+priv const SETTINGS_ITEMS: i32 = 4
+
+pub const FONT_CELL: i32 = 8 // atlas pixels, and the width and height of a character at scale 1
+pub const MENU_COLS: i32 = 48 // one more than a line's characters at most
+pub const MENU_MAX_LINES: i32 = 20 // at least as many as any screen has
+pub const MENU_SLOT_CELLS: i32 = 20 // a slider's length in characters
+
+// Sizes are in font pixels; the scale turns them into whole screen pixels.
+priv const SCREEN_FONT_PIXELS: i32 = 240 // screen height in font pixels, above the minimum scale
+priv const MIN_SCALE: i32 = 2 // unless the screen doesn't fit
+priv const GLYPH_H: i32 = 7
+priv const REST_RADIUS: i32 = 4 // a pointer this near its last click hasn't moved on
+
+// The machine's screen, 224 high in all.
+priv const FACE_W: i32 = 400
+priv const FACE_TOP: i32 = 41 // the eyes, the hood's lip and the glass above the title
+priv const FACE_FOOT: i32 = 11 // the glass under the last line, and the lip
+priv const FACE_PAD: i32 = 7 // beside the lines
+priv const ICON_COL: i32 = 10 // left of the text
+priv const ROW_H: i32 = 12
+priv const ROW_TEXT: i32 = 3
+priv const RULE_H: i32 = 4
+priv const PACK_H: i32 = 8
+
+// The panel of keys. A key's box includes its front edge.
+priv const PANEL_W: i32 = 200
+priv const PANEL_MARGIN: i32 = 16 // from the window's left edge
+priv const PANEL_PAD: i32 = 8
+priv const PANEL_TITLE_H: i32 = 14
+priv const KEY_PAD: i32 = 4
+priv const KEY_H: i32 = 16
+priv const KEY_GAP: i32 = 2
+priv const SLIDER_KEY_H: i32 = 28
+priv const SLOT_TOP: i32 = 14 // from the top of its key
+priv const SLOT_H: i32 = 8
+
+// What the machine's eyes do, in seconds.
+priv const EYES_OPEN_TIME: f32 = 0.2
+priv const EYES_SHUT_TIME: f32 = 0.15
+priv const GAZE_RATE: f32 = 30.0 // of the way to the selected row, per second
+priv const BLINK_EVERY: f32 = 4.2
+priv const BLINK_TIME: f32 = 0.16
+priv const MOOD_TIME: f32 = 0.6
+priv const MOOD_EASE: f32 = 0.08
+priv const EMPTYING_TIME: f32 = 0.4 // of a pack just sold
+priv const EYES_NARROW: f32 = 0.3
+priv const EYES_WIDE: f32 = 1.35
+
+priv const TOOL_NAMES: [str; 3] = ["DRILL", "BETTER DRILL", "BEST DRILL"]
+
+priv const MENU_RULE: str = "-----------------------------------------------"
+priv const MENU_DOTS: str = "..............................................."
+
+/// What a key or a click leaves the caller to do.
+@derive(Copy, Eq, Show)
+pub enum MenuAction { Nothing, Close, SaveQuit, NewGame, SaveSettings }
+
+/// The keys the menus know.
+@derive(Copy, Eq, Show)
+pub enum MenuKey { W, Up, S, Down, A, Left, D, Right, Return, Space, E, Escape, Other }
+
+/// For the caller to play, after it has taken the settings' volume.
+@derive(Copy, Eq, Show)
+pub enum MenuSound { Key, Sell, Buy }
+
+/// highlight: the selected line.
+pub struct MenuLines {
+    pub lines: Vec<str>
+    pub highlight: i32 = 0
+}
+
+/// In pixels.
+@derive(Copy, Eq, Show)
+pub struct MenuBox {
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub w: i32 = 0
+    pub h: i32 = 0
+}
+
+pub struct MenuLayout {
+    pub lines: i32 // how many menu_lines gives
+    pub first: i32 // the line of the first item
+    pub scale: i32
+    pub text_x: i32
+    pub text_dy: i32
+    pub frame: MenuBox // everything but the hood's sides
+    pub line: Vec<MenuBox>
+    pub pack: MenuBox // the machine's: the carried agate, under SELL
+}
+
+priv fn menu_item_count(k: MenuKind) -> i32 {
+    match k {
+        .Machine => MACHINE_ITEMS
+        .Pause => PAUSE_ITEMS
+        .Settings => SETTINGS_ITEMS
+        .Closed => 0
+    }
+}
+
+/// The machine also refills the fuel and may spare a lamp.
+pub fn menu_open(mut m: Menu, kind: MenuKind, mut g: Game) -> MenuSound {
+    m = Menu { open: kind }
+    if kind == .Machine {
+        g.fuel = g.fuel_max()
+        m.spared = g.lifeline()
+    }
+    .Key
+}
+
+// What a row of the machine's screen sells.
+priv fn menu_econ(item: i32) -> Option<Econ> {
+    if item == ITEM_TOOL { .Some(.Tool) }
+    else if item == ITEM_LANTERN { .Some(.Lantern) }
+    else if item == ITEM_PACK { .Some(.Pack) }
+    else if item == ITEM_BUY_LAMP { .Some(.Lamp) }
+    else if item == ITEM_BUY_LADDER { .Some(.Ladder) }
+    else if item == ITEM_BUY_BEACON { .Some(.Beacon) }
+    else if item == ITEM_BUY_BLADE { .Some(.Blade) }
+    else if item == ITEM_STAKE { .Some(.Stake) }
+    else { .None }
+}
+
+priv fn menu_machine_activate(item: i32, mut g: Game) -> MenuAction {
+    if item == ITEM_CLOSE { return .Close }
+    if item == ITEM_SELL {
+        let _ = g.sell()
+    } else if menu_econ(item) is .Some(kind) {
+        let _ = g.buy(kind)
+    }
+    .Nothing
+}
+
+priv fn menu_pause_activate(mut m: Menu) -> MenuAction {
+    if m.selected == ITEM_RESUME { return .Close }
+    if m.selected == ITEM_SETTINGS {
+        m = Menu { open: .Settings }
+        return .Nothing
+    }
+    if m.selected == ITEM_SAVE_QUIT { return .SaveQuit }
+    if m.selected == ITEM_NEW_GAME {
+        m.confirming = !m.confirming
+        return if m.confirming { .Nothing } else { .NewGame }
+    }
+    .Nothing
+}
+
+priv fn menu_settings_leave(mut m: Menu) -> MenuAction {
+    m = Menu { open: .Pause, selected: ITEM_SETTINGS }
+    .SaveSettings
+}
+
+// The least and most of a settings item that is a slider.
+priv fn menu_slider_range(item: i32) -> Option<(i32, i32)> {
+    if item == ITEM_VOLUME { .Some((0, 100)) }
+    else if item == ITEM_FOV { .Some((FOV_MIN, FOV_MAX)) }
+    else { .None }
+}
+
+priv fn menu_on_slider(m: Menu) -> bool { m.open == .Settings && menu_slider_range(m.selected).is_some() }
+
+priv fn menu_slider_set(mut s: Settings, item: i32, value: i32) -> Option<MenuSound> {
+    let .Some(range) = menu_slider_range(item) else { return .None }
+    let to = if value < range.0 { range.0 } else if value > range.1 { range.1 } else { value }
+    let at = if item == ITEM_FOV { s.fov } else { s.volume }
+    if to == at { return .None }
+    if item == ITEM_FOV { s.fov = to } else { s.volume = to }
+    .Some(.Key) // at the new volume
+}
+
+// A or D on the settings page.
+priv fn menu_adjust(m: Menu, mut s: Settings, by: i32) -> Option<MenuSound> {
+    if menu_slider_range(m.selected).is_some() {
+        let at = if m.selected == ITEM_FOV { s.fov } else { s.volume }
+        return menu_slider_set(mut s, m.selected, std.i32.saturating_add(at, by * SETTING_STEP))
+    }
+    if m.selected != ITEM_CROUCH { return .None }
+    s.toggle_crouch = !s.toggle_crouch
+    .Some(.Key)
+}
+
+priv fn menu_activate(mut m: Menu, mut g: Game, mut s: Settings) -> (MenuAction, Option<MenuSound>) {
+    let carried = g.carried
+    let refused = m.open == .Machine && match menu_econ(m.selected) {
+        .Some(kind) => (g.next_cost(kind) ?? -1) > g.credits
+        .None => false
+    }
+    let credits = g.credits // a sale raises them, a purchase lowers them, and what can't be afforded leaves them be
+    let act: MenuAction = .Nothing
+    if m.open == .Machine {
+        act = menu_machine_activate(m.selected, mut g)
+    } else if m.open == .Pause {
+        act = menu_pause_activate(mut m)
+    } else if m.selected == ITEM_BACK {
+        act = menu_settings_leave(mut m)
+    } else if m.selected == ITEM_CROUCH {
+        s.toggle_crouch = !s.toggle_crouch
+    }
+    let sold = m.open == .Machine && carried > g.carried
+    if refused || sold {
+        m.mood = if sold { .Sold } else { .Refused }
+        m.mood_time = 0.0
+        m.sold = carried
+    }
+    let sound: MenuSound = if g.credits > credits { .Sell } else if g.credits < credits { .Buy } else { .Key }
+    (act, .Some(sound))
+}
+
+priv fn menu_move_selection(mut m: Menu, by: i32) {
+    let n = menu_item_count(m.open)
+    m.selected = (m.selected + by + n) % n
+    m.confirming = false
+}
+
+/// Buys and sells by itself. The action is for the caller to do, closing the menu included.
+pub fn menu_key(mut m: Menu, mut g: Game, mut s: Settings, key: MenuKey) -> (MenuAction, Option<MenuSound>) {
+    if m.open == .Closed { return (.Nothing, .None) }
+    m.dragging = false
+    match key {
+        .W | .Up => {
+            menu_move_selection(mut m, -1)
+            (.Nothing, .Some(.Key))
+        }
+        .S | .Down => {
+            menu_move_selection(mut m, 1)
+            (.Nothing, .Some(.Key))
+        }
+        .A | .Left => (.Nothing, if m.open == .Settings { menu_adjust(m, mut s, -1) } else { .None })
+        .D | .Right => (.Nothing, if m.open == .Settings { menu_adjust(m, mut s, 1) } else { .None })
+        .Return | .Space => menu_activate(mut m, mut g, mut s)
+        .E => if m.open == .Machine { (.Close, .Some(.Key)) } else { (.Nothing, .None) }
+        .Escape => {
+            if m.open == .Settings { return (menu_settings_leave(mut m), .Some(.Key)) }
+            if !m.confirming { return (.Close, .Some(.Key)) }
+            m.confirming = false
+            (.Nothing, .Some(.Key))
+        }
+        .Other => (.Nothing, .None)
+    }
+}
+
+// A line holds no more than MENU_COLS - 1 characters.
+priv fn menu_clip(move line: str) -> str {
+    let most = (MENU_COLS - 1).to_u64()
+    if line.len() > most { line[0..most].clone() } else { line }
+}
+
+// "LABEL ..... 40CR", filling the line; no cost reads MAXED.
+priv fn menu_priced_line(label: str, cost: Option<i32>) -> str {
+    let price: str = if cost is .Some(c) { "${c}CR" } else { "MAXED" }
+    let used = 1 + 2 + label.len() + price.len()
+    let room = MENU_COLS.to_u64()
+    let dots = if used < room { room - used } else { 0 }
+    "$label ${MENU_DOTS[0..dots]} $price"
+}
+
+// In credits, without zeros at the end: 5, 5.2 or 25.
+priv fn menu_rate(g: Game) -> str {
+    let h = rate_hundredths(g.stake)
+    let whole = h / 100
+    let part = h % 100
+    if part == 0 { "$whole" }
+    else if part % 10 == 0 { "$whole.${part / 10}" }
+    else if part < 10 { "$whole.0$part" }
+    else { "$whole.$part" }
+}
+
+// The line of a tool or pack names the tier on sale, or the one owned once it is maxed.
+priv fn menu_machine_item_line(item: i32, g: Game) -> str {
+    if item == ITEM_SELL {
+        "SELL ${g.carried} $MINERAL_NAME @ ${menu_rate(g)}CR = ${g.sale_total()}CR"
+    } else if item == ITEM_TOOL {
+        let cost = g.next_cost(.Tool)
+        let tier = g.tool_tier + (if cost.is_some() { 1 } else { 0 })
+        menu_priced_line(TOOL_NAMES[tier.to_u64()], cost)
+    } else if item == ITEM_LANTERN {
+        if g.has_lantern { "LANTERN: OWNED" } else { menu_priced_line("LANTERN", g.next_cost(.Lantern)) }
+    } else if item == ITEM_PACK {
+        let cost = g.next_cost(.Pack)
+        let shown = Game { pack_tier: g.pack_tier + (if cost.is_some() { 1 } else { 0 }) }
+        menu_priced_line("PACK: CARRY ${shown.capacity()}", cost)
+    } else if item == ITEM_BUY_LAMP {
+        menu_priced_line("PLACEABLE LAMP (HAVE ${g.lamps})", g.next_cost(.Lamp))
+    } else if item == ITEM_BUY_LADDER {
+        menu_priced_line("LADDER (HAVE ${g.ladders})", g.next_cost(.Ladder))
+    } else if item == ITEM_BUY_BEACON {
+        menu_priced_line("BEACON (HAVE ${g.beacons})", g.next_cost(.Beacon))
+    } else if item == ITEM_BUY_BLADE {
+        if g.has_blade { "SEVERANCE BLADE: OWNED" } else { menu_priced_line("SEVERANCE BLADE", g.next_cost(.Blade)) }
+    } else if item == ITEM_STAKE {
+        let cost = g.next_cost(.Stake)
+        menu_priced_line(if cost.is_some() { "STAKE: BUY 1% OF THIS MACHINE" } else { "STAKE: 100% OWNED" }, cost)
+    } else {
+        "CLOSE"
+    }
+}
+
+priv fn menu_pause_item_line(item: i32, confirming: bool) -> str {
+    if item == ITEM_RESUME { "RESUME" }
+    else if item == ITEM_SETTINGS { "SETTINGS" }
+    else if item == ITEM_SAVE_QUIT { "SAVE AND QUIT" }
+    else if confirming { "NEW GAME? SELECT AGAIN" }
+    else { "NEW GAME" }
+}
+
+// The label, and the value at the slot's right end.
+priv fn menu_settings_item_line(item: i32, s: Settings) -> str {
+    let label: str = if item == ITEM_VOLUME { "SOUND VOLUME" }
+        else if item == ITEM_CROUCH { "CROUCH" }
+        else if item == ITEM_FOV { "FIELD OF VIEW" }
+        else { "BACK" }
+    let value: str = if item == ITEM_VOLUME { "${s.volume}%" }
+        else if item == ITEM_CROUCH { if s.toggle_crouch { "TOGGLE" } else { "HOLD" } }
+        else if item == ITEM_FOV { "${s.fov}" }
+        else { "" }
+    if value.is_empty() { return label }
+    let width = MENU_SLOT_CELLS.to_u64()
+    let line = label
+    while line.len() + value.len() < width { line.push(" ") }
+    line.push(value)
+    line
+}
+
+// The one place that decides what the machine says. The story's lines belong here, and may read the game: the stake, the
+// losses to come.
+priv fn machine_speech(m: Menu) -> str {
+    if m.spared { return "THE MACHINE SPARES YOU A LAMP" }
+    "UNSPENT CREDITS ARE AT RISK IN THE DARK"
+}
+
+priv fn menu_footer_line(g: Game) -> str {
+    let line = "CREDITS ${g.credits}  RATE ${menu_rate(g)}CR"
+    if !g.has_blade { return line }
+    let left = "  SPECTERS LEFT ${g.specters_left}"
+    if line.len() + left.len() >= MENU_COLS.to_u64() { left = "  SPECTERS ${g.specters_left}" } // a fortune in credits
+    line.push(left)
+    line
+}
+
+/// No lines while no menu is open.
+pub fn menu_lines(m: Menu, g: Game, s: Settings) -> MenuLines {
+    let lines: Vec<str> = []
+    let items = menu_item_count(m.open)
+    let machine = m.open == .Machine
+    if items == 0 { return MenuLines { lines } }
+
+    if !machine { lines.push(if m.open == .Pause { "PAUSED" } else { "SETTINGS" }) }
+    else if g.machine_owned { lines.push("THIS MACHINE IS YOURS") }
+    else { lines.push("ASSAY & EXCHANGE  STAKE ${g.stake}%") }
+    if machine { lines.push(machine_speech(m)) }
+    lines.push(MENU_RULE.clone())
+
+    let highlight = lines.len().to_i32() + m.selected
+    for i in 0..items {
+        if machine { lines.push(menu_clip(menu_machine_item_line(i, g))) }
+        else if m.open == .Pause { lines.push(menu_pause_item_line(i, m.confirming)) }
+        else { lines.push(menu_clip(menu_settings_item_line(i, s))) }
+    }
+
+    if machine {
+        lines.push(MENU_RULE.clone())
+        lines.push(menu_clip(menu_footer_line(g)))
+    }
+    MenuLines { lines, highlight }
+}
+
+priv fn menu_scaled(b: MenuBox, s: i32, x: i32, y: i32) -> MenuBox {
+    MenuBox { x: x + b.x * s, y: y + b.y * s, w: b.w * s, h: b.h * s }
+}
+
+pub fn menu_layout_for(m: Menu, g: Game, s: Settings, px_w: i32, px_h: i32) -> MenuLayout {
+    let text = menu_lines(m, g, s)
+    let n = text.lines.len().to_i32()
+    let first = text.highlight - m.selected
+    let machine = m.open == .Machine
+    let w = if machine { FACE_W } else { PANEL_W }
+    let pad = if machine { FACE_PAD } else { PANEL_PAD }
+
+    // In font pixels first, from the frame's corner.
+    let line: Vec<MenuBox> = []
+    let pack = MenuBox {}
+    let y = if machine { FACE_TOP } else { PANEL_PAD }
+    for i in 0..n {
+        let item = i - first
+        let is_item = item >= 0 && item < menu_item_count(m.open)
+        let h = if i == 1 + (if machine { 1 } else { 0 }) || (machine && i == n - 2) { RULE_H }
+            else if machine { ROW_H }
+            else if !is_item { PANEL_TITLE_H }
+            else if m.open == .Settings && menu_slider_range(item).is_some() { SLIDER_KEY_H }
+            else { KEY_H }
+        line.push(MenuBox { x: pad, y, w: w - 2 * pad, h })
+        y += h + (if is_item && !machine { KEY_GAP } else { 0 })
+        if machine && item == ITEM_SELL {
+            pack = MenuBox { x: pad, y, w: w - 2 * pad, h: PACK_H }
+            y += PACK_H
+        }
+    }
+    let height = y + (if machine { FACE_FOOT } else { PANEL_PAD - KEY_GAP })
+
+    let scale = px_h / SCREEN_FONT_PIXELS
+    if scale < MIN_SCALE { scale = MIN_SCALE }
+    while scale > 1 && ((if machine { FACE_W } else { PANEL_MARGIN + PANEL_W }) * scale > px_w || height * scale > px_h) {
+        scale -= 1
+    }
+    let left = if machine { (px_w - w * scale) / 2 } else { PANEL_MARGIN * scale }
+    let top = (px_h - height * scale) / 2
+    for b in mut line { b = menu_scaled(b, scale, left, top) }
+    MenuLayout {
+        lines: n
+        first
+        scale
+        text_x: left + (pad + (if machine { ICON_COL } else { KEY_PAD })) * scale
+        text_dy: ROW_TEXT * scale
+        frame: MenuBox { x: left, y: top, w: w * scale, h: height * scale }
+        line
+        pack: menu_scaled(pack, scale, left, top)
+    }
+}
+
+// An empty box for a line that the screen doesn't have.
+priv fn menu_line_box(l: MenuLayout, line: i32) -> MenuBox {
+    if line >= 0 && line < l.lines { l.line[line.to_u64()] } else { MenuBox {} }
+}
+
+/// The box of the slider on that line.
+pub fn menu_slot(l: MenuLayout, line: i32) -> MenuBox {
+    MenuBox {
+        x: l.text_x
+        y: menu_line_box(l, line).y + SLOT_TOP * l.scale
+        w: MENU_SLOT_CELLS * FONT_CELL * l.scale
+        h: SLOT_H * l.scale
+    }
+}
+
+/// The middle of the selected row.
+pub fn menu_spot(m: Menu, g: Game, s: Settings, px_w: i32, px_h: i32) -> V2 {
+    let l = menu_layout_for(m, g, s, px_w, px_h)
+    let b = menu_line_box(l, l.first + m.selected)
+    v2(b.x.to_f32() + b.w.to_f32() / 2.0, (b.y + l.text_dy).to_f32() + (GLYPH_H * l.scale).to_f32() / 2.0)
+}
+
+priv fn menu_inside(b: MenuBox, at: V2) -> bool {
+    at.x >= b.x.to_f32() && at.x < (b.x + b.w).to_f32() && at.y >= b.y.to_f32() && at.y < (b.y + b.h).to_f32()
+}
+
+// The item drawn at a pixel.
+priv fn menu_item_at(m: Menu, g: Game, s: Settings, at: V2, px_w: i32, px_h: i32) -> Option<i32> {
+    let l = menu_layout_for(m, g, s, px_w, px_h)
+    for i in 0..menu_item_count(m.open) {
+        if menu_inside(menu_line_box(l, l.first + i), at) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn menu_selected_slot(m: Menu, g: Game, s: Settings, px_w: i32, px_h: i32) -> MenuBox {
+    let l = menu_layout_for(m, g, s, px_w, px_h)
+    menu_slot(l, l.first + m.selected)
+}
+
+// How far along the selected slider's slot a pixel is: 0 to 1 on it, and beyond its ends less or more.
+priv fn menu_along_slot(m: Menu, g: Game, s: Settings, x: f32, px_w: i32, px_h: i32) -> f32 {
+    let slot = menu_selected_slot(m, g, s, px_w, px_h)
+    (x - slot.x.to_f32()) / slot.w.to_f32()
+}
+
+priv fn menu_slide(m: Menu, mut s: Settings, along: f32) -> Option<MenuSound> {
+    let .Some(range) = menu_slider_range(m.selected) else { return .None }
+    let a = if along < 0.0 { 0.0 } else if along > 1.0 { 1.0 } else { along }
+    let steps = (a * (range.1 - range.0).to_f32() / SETTING_STEP.to_f32() + 0.5).to_i32()
+    menu_slider_set(mut s, m.selected, range.0 + steps * SETTING_STEP)
+}
+
+/// The pointer is at this pixel; held: the left button is still down.
+pub fn menu_point(mut m: Menu, g: Game, mut s: Settings, at: V2, held: bool, px_w: i32, px_h: i32) -> Option<MenuSound> {
+    if m.open == .Closed { return .None }
+    m.dragging = m.dragging && held
+    if m.dragging { return menu_slide(m, mut s, menu_along_slot(m, g, s, at.x, px_w, px_h)) }
+    // A purchase can move the rows under a pointer at rest, and the next click must not buy from the one that is then there.
+    if m.open == .Machine && m.clicked != 0 {
+        let dx = at.x - m.clicked_at.x
+        let dy = at.y - m.clicked_at.y
+        let scale = menu_layout_for(m, g, s, px_w, px_h).scale
+        if std.f32.sqrt(dx * dx + dy * dy) < (REST_RADIUS * scale).to_f32() { return .None }
+        m.clicked = 0
+    }
+    let item = menu_item_at(m, g, s, at, px_w, px_h)
+    if (item ?? -1) != m.selected { m.confirming = false }
+    if item is .Some(i) { m.selected = i }
+    .None
+}
+
+/// The left button went down. again: soon after the last time, as in a double-click. Returns what menu_key returns.
+pub fn menu_click(mut m: Menu, mut g: Game, mut s: Settings, at: V2, again: bool, px_w: i32, px_h: i32) -> (MenuAction, Option<MenuSound>) {
+    if m.open == .Closed { return (.Nothing, .None) }
+    let .Some(item) = menu_item_at(m, g, s, at, px_w, px_h) else { return (.Nothing, .None) }
+    let _ = menu_point(mut m, g, mut s, at, false, px_w, px_h) // not held, so it makes no sound
+    if menu_on_slider(m) {
+        let along = menu_along_slot(m, g, s, at.x, px_w, px_h)
+        let end = 1.0 / MENU_SLOT_CELLS.to_f32()
+        m.dragging = along >= -end && along <= 1.0 + end && at.y >= menu_selected_slot(m, g, s, px_w, px_h).y.to_f32()
+        return (.Nothing, if m.dragging { menu_slide(m, mut s, along) } else { .None })
+    }
+    // Elsewhere the rest of a double-click does nothing: it would delete the save, or act on the page that the first click
+    // opened.
+    let rest = again && m.open != .Machine && (m.clicked == 0 || m.clicked == item + 1)
+    m.clicked = item + 1
+    m.clicked_at = at
+    if rest { (.Nothing, .None) } else { menu_activate(mut m, mut g, mut s) }
+}
+
+/// Once a frame, open or not.
+pub fn menu_step(mut m: Menu, dt: f32) {
+    m.shutting = std.f32.max(m.shutting - dt, 0.0)
+    if m.open == .Closed { return }
+    m.time += dt
+    m.gaze = fma(m.selected.to_f32() - m.gaze, std.f32.min(dt * GAZE_RATE, 1.0), m.gaze)
+    m.mood_time += dt
+    if m.mood_time >= MOOD_TIME { m.mood = .Nothing }
+}
+
+/// Closes the menu.
+pub fn menu_shut(mut m: Menu) {
+    m.shut_from = menu_eyes(m)
+    m.shutting = if m.open == .Machine { EYES_SHUT_TIME } else { 0.0 }
+    m.open = .Closed
+}
+
+/// How open the machine's eyes are: 0 shut, 1 open, above 1 wide.
+pub fn menu_eyes(m: Menu) -> f32 {
+    if m.shutting > 0.0 { return m.shut_from * m.shutting / EYES_SHUT_TIME }
+    if m.time < EYES_OPEN_TIME { return m.time / EYES_OPEN_TIME }
+    if m.mood != .Nothing {
+        let eased = std.f32.min(std.f32.min(m.mood_time, MOOD_TIME - m.mood_time) / MOOD_EASE, 1.0)
+        let toward = if m.mood == .Sold { EYES_WIDE } else { EYES_NARROW }
+        return fma(toward - 1.0, eased, 1.0)
+    }
+    let blink = m.time % BLINK_EVERY - (BLINK_EVERY - BLINK_TIME)
+    if blink > 0.0 { std.f32.abs(fma(blink / BLINK_TIME, 2.0, -1.0)) } else { 1.0 }
+}
+
+/// Units in the pack; one just sold empties bit by bit.
+pub fn menu_pack_shown(m: Menu, g: Game) -> i32 {
+    if m.mood != .Sold || m.mood_time >= EMPTYING_TIME { return g.carried }
+    std.f32.ceil(fma(m.sold.to_f32(), 1.0 - m.mood_time / EMPTYING_TIME, -0.001)).to_i32()
+}

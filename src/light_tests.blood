@@ -1,0 +1,420 @@
+namespace cave
+
+// macOS's rand(), whose series the pinned counts come from.
+@derive(Copy)
+priv struct LightDice { state: u64 }
+
+priv fn light_test_roll(mut d: LightDice, lo: i32, hi: i32) -> i32 {
+    d.state = d.state * 16807 % 2147483647
+    lo + (d.state % (hi - lo + 1).to_u64()).to_i32()
+}
+
+priv fn light_test_set(mut w: World, x: i32, y: i32, z: i32, b: u8) {
+    let _ = w.edit(x, y, z, b)
+}
+
+priv fn light_test_change(mut w: World, mut l: Light, x: i32, y: i32, z: i32, b: u8) {
+    light_test_set(mut w, x, y, z, b)
+    light_block_changed(mut l, w, cell(x, y, z))
+}
+
+priv fn light_test_player(mut l: Light, w: World, x: i32, y: i32, z: i32, level: u8) {
+    light_set_player(mut l, w, cell(x, y, z), level)
+}
+
+priv fn light_test_carve_x(mut w: World, x0: i32, x1: i32, y: i32, z: i32) {
+    for x in x0..=x1 { light_test_set(mut w, x, y, z, AIR) }
+}
+
+priv fn light_test_carve_z(mut w: World, z0: i32, z1: i32, x: i32, y: i32) {
+    for z in z0..=z1 { light_test_set(mut w, x, y, z, AIR) }
+}
+
+// Rock with a corridor along x 10..40 at y 10, z 10, and one along z 10..20 at x 20.
+priv fn light_test_corridor() -> (World, Light) {
+    let w = World.new()
+    w.fill(STONE)
+    let l = Light.new()
+    l.init()
+    light_test_carve_x(mut w, 10, 40, 10, 10)
+    light_test_carve_z(mut w, 10, 20, 20, 10)
+    (w, l)
+}
+
+priv fn light_test_machine(mut w: World) {
+    w.has_machine = true
+    w.machine_light = cell(30, 10, 10)
+}
+
+priv fn expect_tint_near(actual: V3, x: f64, y: f64, z: f64) {
+    assert std.f64.abs(actual.x.to_f64() - x) <= 1e-4
+    assert std.f64.abs(actual.y.to_f64() - y) <= 1e-4
+    assert std.f64.abs(actual.z.to_f64() - z) <= 1e-4
+}
+
+priv fn expect_same_tint(actual: V3, want: V3) {
+    expect_tint_near(actual, want.x.to_f64(), want.y.to_f64(), want.z.to_f64())
+}
+
+// With a lamp at (10, 10, 10), in the corridor along x.
+priv fn expect_tints(mut w: World, mut l: Light) {
+    let ambient = v3(AMBIENT_R, AMBIENT_G, AMBIENT_B)
+    expect_same_tint(l.tint_at(cell(30, 30, 30), 1.0), ambient) // inside rock, unlit
+    expect_same_tint(l.tint_at(cell(-5, 10, 10), 1.0), ambient) // outside the world
+    let lit = l.tint_at(cell(10, 10, 10), 1.0) // level 14
+    assert lit.x > lit.y && lit.y > lit.z && lit.x > 1.0 // warm, and bright enough to clamp
+    for x in 11i32..=24 {
+        let next = l.tint_at(cell(x, 10, 10), 1.0)
+        assert next.x < lit.x && next.y < lit.y && next.z < lit.z
+        lit = next
+    }
+
+    // the brightest warm light is at full strength, and only the brighter of the two warm sources counts
+    light_test_player(mut l, w, 10, 10, 10, 15)
+    expect_tint_near(
+        l.tint_at(cell(10, 10, 10), 1.0),
+        3.5 + AMBIENT_R.to_f64(), 3.5 * 0.88 + AMBIENT_G.to_f64(), 3.5 * 0.70 + AMBIENT_B.to_f64(),
+    )
+    light_test_player(mut l, w, 10, 10, 10, 3)
+    let both = l.tint_at(cell(10, 10, 10), 1.0)
+    light_test_player(mut l, w, 10, 10, 10, 0)
+    let lamp = l.tint_at(cell(10, 10, 10), 1.0)
+    expect_same_tint(both, lamp)
+    assert l.tint_at(cell(10, 10, 10), 0.9).x < lamp.x
+}
+
+test "lamp light spreads, stops at rock, turns corners, and goes with the lamp; its tint is warm" {
+    let (w, l) = light_test_corridor()
+    light_test_set(mut w, 10, 10, 10, LAMP)
+    light_rebuild_all(mut l, w)
+    expect_tints(mut w, mut l)
+    assert l.get(LIGHT_FIXED, 10, 10, 10) == 14
+    assert l.get(LIGHT_FIXED, 11, 10, 10) == 13
+    assert l.get(LIGHT_FIXED, 23, 10, 10) == 1
+    assert l.get(LIGHT_FIXED, 24, 10, 10) == 0
+    assert l.get(LIGHT_FIXED, 10, 11, 10) == 0
+    // around a corner: corridor x 10..20 at z=10, then z 10..20 at x=20
+    assert l.get(LIGHT_FIXED, 20, 10, 10) == 4
+    assert l.get(LIGHT_FIXED, 20, 10, 13) == 1
+    assert l.get(LIGHT_FIXED, 20, 10, 14) == 0
+    // a wall at x=15, then digging it
+    light_test_change(mut w, mut l, 15, 10, 10, STONE)
+    assert l.get(LIGHT_FIXED, 15, 10, 10) == 0
+    assert l.get(LIGHT_FIXED, 16, 10, 10) == 0
+    light_test_change(mut w, mut l, 15, 10, 10, AIR)
+    assert l.get(LIGHT_FIXED, 16, 10, 10) == 8
+    // removing the lamp
+    light_test_change(mut w, mut l, 10, 10, 10, AIR)
+    assert l.get(LIGHT_FIXED, 12, 10, 10) == 0
+    assert l.get(LIGHT_FIXED, 23, 10, 10) == 0 // the furthest cell it lit
+}
+
+test "flicker wavers a little around 1, never more than the sum of its two waves" {
+    for i in 0i32..1000 { assert std.f32.abs(light_flicker(i.to_f32() * 0.037) - 1.0) <= 0.0451 }
+}
+
+test "the player's light is its own channel, moves, and follows digging" {
+    let (w, l) = light_test_corridor()
+    light_rebuild_all(mut l, w)
+    // separate from the fixed channels, and moves
+    light_test_player(mut l, w, 20, 10, 10, 8)
+    assert l.get(LIGHT_PLAYER, 20, 10, 10) == 8
+    assert l.get(LIGHT_PLAYER, 25, 10, 10) == 3
+    assert l.get(LIGHT_PLAYER, 28, 10, 10) == 0
+    assert l.claimed(20, 10, 10) == 0
+    light_test_player(mut l, w, 30, 10, 10, 8)
+    assert l.get(LIGHT_PLAYER, 22, 10, 10) == 0
+    assert l.get(LIGHT_PLAYER, 26, 10, 10) == 4
+
+    // digging and filling next to a source that stays put
+    assert l.get(LIGHT_PLAYER, 30, 11, 10) == 0
+    light_test_change(mut w, mut l, 30, 11, 10, AIR)
+    assert l.get(LIGHT_PLAYER, 30, 11, 10) == 7
+    light_test_change(mut w, mut l, 30, 11, 10, STONE)
+    assert l.get(LIGHT_PLAYER, 30, 11, 10) == 0
+    light_test_change(mut w, mut l, 33, 10, 10, STONE)
+    assert l.get(LIGHT_PLAYER, 32, 10, 10) == 6
+    assert l.get(LIGHT_PLAYER, 34, 10, 10) == 0
+    light_test_change(mut w, mut l, 33, 10, 10, AIR)
+    assert l.get(LIGHT_PLAYER, 34, 10, 10) == 4
+
+    // a source inside rock is dark, until it is dug out or moves away
+    light_test_player(mut l, w, 30, 12, 10, 8)
+    assert l.get(LIGHT_PLAYER, 30, 12, 10) == 0
+    assert l.get(LIGHT_PLAYER, 30, 10, 10) == 0
+    light_test_change(mut w, mut l, 30, 12, 10, AIR)
+    assert l.get(LIGHT_PLAYER, 30, 12, 10) == 8
+    light_test_change(mut w, mut l, 30, 12, 10, STONE)
+    assert l.get(LIGHT_PLAYER, 30, 12, 10) == 0
+    light_test_player(mut l, w, 30, 10, 10, 8)
+    assert l.get(LIGHT_PLAYER, 26, 10, 10) == 4
+
+    // the brightest source reaches 14 cells, and takes all of it along
+    light_test_player(mut l, w, 15, 10, 10, 15)
+    assert l.get(LIGHT_PLAYER, 29, 10, 10) == 1
+    light_test_player(mut l, w, 14, 10, 10, 15)
+    assert l.get(LIGHT_PLAYER, 29, 10, 10) == 0
+    assert l.get(LIGHT_PLAYER, 28, 10, 10) == 1
+
+    // outside the world, then off
+    light_test_player(mut l, w, -100, 10, 10, 8)
+    assert l.get(LIGHT_PLAYER, 30, 10, 10) == 0
+    light_test_player(mut l, w, 30, 10, 10, 5)
+    assert l.get(LIGHT_PLAYER, 26, 10, 10) == 1
+    light_test_player(mut l, w, 30, 10, 10, 0)
+    assert l.get(LIGHT_PLAYER, 30, 10, 10) == 0
+}
+
+test "the machine's light is claimed, green, and steady while warm light flickers" {
+    let (w, l) = light_test_corridor()
+    light_test_machine(mut w)
+    light_rebuild_all(mut l, w)
+    assert l.claimed(32, 10, 10) == 9
+    assert l.get(LIGHT_GREEN, 32, 10, 10) == 9
+    assert l.get(LIGHT_FIXED, 32, 10, 10) == 0
+    let glow = l.tint_at(cell(30, 10, 10), 1.0)
+    let later = l.tint_at(cell(30, 10, 10), 0.9)
+    let b = (std.f64.pow(0.87, 4.0) - std.f64.pow(0.87, 15.0)) / (1.0 - std.f64.pow(0.87, 15.0)) // level 11
+    expect_tint_near(glow, 0.65 * b + AMBIENT_R.to_f64(), 2.1 * b + AMBIENT_G.to_f64(), 0.95 * b + AMBIENT_B.to_f64())
+    expect_same_tint(later, glow)
+}
+
+test "the dirty box holds what changed, once" {
+    let (w, l) = light_test_corridor()
+    light_test_machine(mut w)
+    light_rebuild_all(mut l, w)
+    let all = l.take_dirty()
+    assert all == .Some(CellBox { lo: cell(0, 0, 0), hi: cell(WORLD_BLOCKS - 1, CHUNK_SIZE - 1, WORLD_BLOCKS - 1) })
+
+    light_test_change(mut w, mut l, 35, 10, 10, STONE)
+    let got = l.take_dirty()
+    assert got.is_some()
+    let box = got ?? CellBox { lo: cell(-1, -1, -1), hi: cell(-1, -1, -1) }
+    assert box.lo.x <= 35 && box.hi.x >= 35
+    assert box.lo.y >= 0 && box.lo.z >= 0
+    assert box.hi.x - box.lo.x < 64 // local, not the whole world
+    assert l.take_dirty().is_none()
+
+    light_test_player(mut l, w, 20, 10, 10, 8)
+    assert l.take_dirty().is_some()
+    light_test_player(mut l, w, 20, 10, 10, 8)
+    assert l.take_dirty().is_none() // unchanged source
+}
+
+test "light comes back in across a box's border, and stops at the world's edge" {
+    let (w, l) = light_test_corridor()
+    light_test_machine(mut w)
+    light_rebuild_all(mut l, w)
+    light_test_carve_x(mut w, 60, 70, 10, 10)
+    light_test_change(mut w, mut l, 60, 10, 10, LAMP)
+    assert l.get(LIGHT_FIXED, 66, 10, 10) == 8
+
+    light_test_carve_x(mut w, 1, 5, 1, 1)
+    light_test_set(mut w, 1, 1, 1, LAMP)
+    light_rebuild_all(mut l, w)
+    light_block_changed(mut l, w, cell(1, 1, 1))
+    assert l.get(LIGHT_FIXED, 1, 1, 1) == 14
+    assert l.get(LIGHT_FIXED, 0, 1, 1) == 0
+    assert l.get(LIGHT_FIXED, -1, 1, 1) == 0
+    assert l.get(LIGHT_FIXED, WORLD_BLOCKS, 1, 1) == 0
+    assert l.get(LIGHT_FIXED, 1, CHUNK_SIZE, 1) == 0
+}
+
+test "init darkens every channel and puts the player's light out" {
+    let (w, l) = light_test_corridor()
+    light_test_machine(mut w)
+    light_test_carve_x(mut w, 60, 70, 10, 10)
+    light_rebuild_all(mut l, w)
+    light_test_player(mut l, w, 62, 10, 10, 8)
+    l.init()
+    let lit: u64 = 0
+    for ch in 0..LIGHT_CHANNELS {
+        for level in l.grids[ch] {
+            if level != 0 { lit += 1 }
+        }
+    }
+    assert lit == 0
+    light_rebuild_all(mut l, w)
+    assert l.get(LIGHT_PLAYER, 62, 10, 10) == 0
+}
+
+// The carved area spans the chunk border at x = 63/64 and touches the world's y = 0 and z = 0 faces.
+// The compared region is wider than any light can reach out of it.
+priv const LT_AX0: i32 = 50
+priv const LT_AX1: i32 = 80
+priv const LT_AY1: i32 = 5
+priv const LT_AZ1: i32 = 11
+
+priv fn light_test_region(l: Light) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for ch in 0..LIGHT_CHANNELS {
+        for z in 0..=LT_AZ1 + 17 {
+            for y in 0..=LT_AY1 + 17 {
+                for x in LT_AX0 - 17..=LT_AX1 + 17 { out.push(l.get(ch, x, y, z)) }
+            }
+        }
+    }
+    out
+}
+
+test "local relighting equals a full rebuild, and the dirty box holds every cell that changed" {
+    let w = World.new()
+    w.fill(STONE)
+    w.has_machine = true
+    w.machine_light = cell(70, 2, 5)
+    let l = Light.new()
+    let dice = LightDice { state: 7 }
+    // A third of the rock stays, so light has to wind around it and single blocks matter.
+    for z in 0..=LT_AZ1 {
+        for y in 0..=LT_AY1 {
+            for x in LT_AX0..=LT_AX1 {
+                if light_test_roll(mut dice, 0, 2) != 0 { light_test_set(mut w, x, y, z, AIR) }
+            }
+        }
+    }
+    light_test_set(mut w, 70, 2, 5, AIR)
+    l.init()
+    light_rebuild_all(mut l, w)
+    let before = light_test_region(l)
+
+    let changed: [u64; 3] = [0, 0, 0]
+    let bad_steps: u64 = 0
+    for step in 0..200 {
+        let _ = l.take_dirty()
+        let x = light_test_roll(mut dice, LT_AX0, LT_AX1)
+        let y = light_test_roll(mut dice, 0, LT_AY1)
+        let z = light_test_roll(mut dice, 0, LT_AZ1)
+        let kind = light_test_roll(mut dice, 0, 9)
+        if kind < 2 {
+            let level = light_test_roll(mut dice, 0, 15).to_u8()
+            light_test_player(mut l, w, x, y, z, level)
+        } else if kind < 4 {
+            light_test_change(mut w, mut l, x, y, z, LAMP)
+        } else if kind < 6 {
+            // Take a lamp away if there is one; otherwise dig.
+            for _ in 0..400 {
+                if w.get(x, y, z) == LAMP { break }
+                x = light_test_roll(mut dice, LT_AX0, LT_AX1)
+                y = light_test_roll(mut dice, 0, LT_AY1)
+                z = light_test_roll(mut dice, 0, LT_AZ1)
+            }
+            light_test_change(mut w, mut l, x, y, z, AIR)
+        } else {
+            if kind == 9 { // bury or uncover the machine's light
+                x = 70
+                y = 2
+                z = 5
+            }
+            let b = if w.get(x, y, z) == STONE { AIR } else { STONE }
+            light_test_change(mut w, mut l, x, y, z, b)
+        }
+
+        let local = light_test_region(l)
+        let dirty = l.take_dirty()
+        light_rebuild_all(mut l, w)
+        let full = light_test_region(l)
+
+        let wrong: u64 = 0
+        let missed: u64 = 0
+        let i: u64 = 0
+        for ch in 0..LIGHT_CHANNELS {
+            for cz in 0..=LT_AZ1 + 17 {
+                for cy in 0..=LT_AY1 + 17 {
+                    for cx in LT_AX0 - 17..=LT_AX1 + 17 {
+                        if local[i] != full[i] { wrong += 1 }
+                        if local[i] != before[i] {
+                            changed[ch] += 1
+                            if dirty is .Some(d) {
+                                if cx < d.lo.x || cx > d.hi.x || cy < d.lo.y || cy > d.hi.y || cz < d.lo.z || cz > d.hi.z {
+                                    missed += 1
+                                }
+                            } else {
+                                missed += 1
+                            }
+                        }
+                        i += 1
+                    }
+                }
+            }
+        }
+        if wrong > 0 || missed > 0 {
+            bad_steps += 1
+        }
+        before = full
+    }
+    assert bad_steps == 0
+    for ch in 0..LIGHT_CHANNELS { assert changed[ch] > 1000 } // the series exercised every channel
+}
+
+test "light passes through ladders: a lamp under a bridge lights the cell above it" {
+    let w = World.new()
+    w.fill(STONE)
+    let l = Light.new()
+    l.init()
+    for z in 110i32..=120 {
+        for y in 8i32..=12 { light_test_carve_x(mut w, 110, 120, y, z) }
+    }
+    light_rebuild_all(mut l, w)
+    light_test_change(mut w, mut l, 115, 10, 115, BRIDGE_X)
+    light_test_change(mut w, mut l, 115, 9, 115, LAMP)
+    assert l.get(LIGHT_FIXED, 115, 10, 115) == 13
+    assert l.get(LIGHT_FIXED, 115, 11, 115) == 12
+}
+
+test "cell_from_index undoes cell_index" {
+    let cells: [Cell; 3] = [cell(0, 0, 0), cell(511, 63, 511), cell(17, 5, 300)]
+    for c in cells { assert cell_from_index(cell_index(c.x, c.y, c.z)) == c }
+}
+
+test "the machine room is claimed to its corners, and a block only puts out a ceiling light" {
+    let w = World.new()
+    w.generate(WORLD_SEED)
+    let l = Light.new()
+    l.init()
+    light_rebuild_all(mut l, w)
+    for z in w.room_min.z..=w.room_max.z {
+        for y in w.room_min.y..=w.room_max.y {
+            for x in w.room_min.x..=w.room_max.x {
+                if w.get(x, y, z) == AIR {
+                    assert territory_claimed(l, w, x, y, z)
+                    if y == 46 { assert l.claimed(x, y, z) >= CLAIM_LEVEL }
+                }
+            }
+        }
+    }
+    assert !territory_claimed(l, w, 256, 46, 300)
+    assert !w.in_room(263, 46, 256)
+    assert w.in_room(262, 49, 262)
+    for i in 0..ROOM_LIGHTS {
+        let c = w.room_lights[i]
+        assert l.get(LIGHT_FIXED, c.x, c.y, c.z) == ROOM_LIGHT_LEVEL
+    }
+    light_test_change(mut w, mut l, 252, 49, 252, STONE)
+    assert l.get(LIGHT_FIXED, 252, 49, 252) == 0
+    assert l.get(LIGHT_FIXED, 251, 49, 252) < 14
+    light_test_change(mut w, mut l, 252, 49, 252, AIR)
+    assert l.get(LIGHT_FIXED, 252, 49, 252) == ROOM_LIGHT_LEVEL
+    assert l.get(LIGHT_FIXED, 251, 49, 252) == ROOM_LIGHT_LEVEL - 1
+
+    w.has_machine = false
+    assert !w.in_room(256, 46, 256)
+    light_rebuild_all(mut l, w)
+    assert l.get(LIGHT_FIXED, 256, 49, 256) == 0
+}
+
+test "the world and its light are allocated once, however many games are started" {
+    let w = World.new()
+    let l = Light.new()
+    assert w.blocks.len() == WORLD_VOLUME
+    for ch in 0..LIGHT_CHANNELS { assert l.grids[ch].len() == WORLD_VOLUME }
+    w.generate(WORLD_SEED)
+    l.init()
+    light_rebuild_all(mut l, w)
+    let before = std.perf.heap_bytes()
+    for i in 0..3 {
+        w.generate(WORLD_SEED + i.to_u32())
+        l.init()
+        light_rebuild_all(mut l, w)
+    }
+    assert std.perf.heap_bytes() - before < WORLD_VOLUME
+}

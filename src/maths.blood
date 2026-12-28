@@ -1,0 +1,133 @@
+namespace cave
+
+// Numbers and vectors. How each sum rounds must never change: the caves that old saves were dug in depend on every bit.
+// `fma` rounds a product and a sum once, and is written out wherever that is meant. The trigonometry works in 64 bits and
+// rounds once.
+
+pub const PI: f32 = 3.141592
+pub const TAU_QUARTER: f32 = 1.5707964
+pub const TAU_HALF: f32 = 3.1415927
+
+pub fn fma(a: f32, b: f32, c: f32) -> f32 { std.f32.fma(a, b, c) }
+pub fn sin(x: f32) -> f32 { std.f64.sin(x.to_f64()).to_f32() }
+pub fn cos(x: f32) -> f32 { std.f64.cos(x.to_f64()).to_f32() }
+pub fn tan(x: f32) -> f32 { std.f64.tan(x.to_f64()).to_f32() }
+pub fn asin(x: f32) -> f32 { std.f64.asin(x.to_f64()).to_f32() }
+pub fn atan2(y: f32, x: f32) -> f32 { std.f64.atan2(y.to_f64(), x.to_f64()).to_f32() }
+pub fn pow(x: f32, y: f32) -> f32 { std.f64.pow(x.to_f64(), y.to_f64()).to_f32() }
+pub fn radians(degrees: f32) -> f32 { degrees * PI / 180.0 }
+pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 { std.f32.min(std.f32.max(x, lo), hi) }
+
+@derive(Copy, Eq, Show)
+pub struct V2 {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+}
+
+@derive(Copy, Eq, Show)
+pub struct V3 {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 0.0
+}
+
+@derive(Copy, Eq, Show)
+pub struct V4 {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub z: f32 = 0.0
+    pub w: f32 = 0.0
+}
+
+pub fn v2(x: f32, y: f32) -> V2 { V2 { x, y } }
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+pub fn v4(x: f32, y: f32, z: f32, w: f32) -> V4 { V4 { x, y, z, w } }
+
+pub fn V3.add(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+pub fn V3.sub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn V3.scale(a: V3, k: f32) -> V3 { v3(a.x * k, a.y * k, a.z * k) }
+pub fn V3.dot(a: V3, b: V3) -> f32 { fma(a.z, b.z, fma(a.x, b.x, a.y * b.y)) }
+pub fn V3.norm2(a: V3) -> f32 { a.dot(a) }
+pub fn V3.norm(a: V3) -> f32 { std.f32.sqrt(a.dot(a)) }
+pub fn V3.cross(a: V3, b: V3) -> V3 {
+    v3(fma(a.y, b.z, -(a.z * b.y)), fma(a.z, b.x, -(a.x * b.z)), fma(a.x, b.y, -(a.y * b.x)))
+}
+
+/// The zero vector for a vector that has no direction.
+pub fn V3.normalize(a: V3) -> V3 {
+    let n = a.norm()
+    if n < std.f32.EPSILON { V3 {} } else { a.scale(1.0 / n) }
+}
+
+/// Unlike `norm`, this sums the squares without fusing them.
+pub fn V3.distance(a: V3, b: V3) -> f32 {
+    let d = b.sub(a)
+    std.f32.sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+}
+
+/// The coordinate along axis 0, 1 or 2.
+@inline
+pub fn V3.at(a: V3, axis: u64) -> f32 {
+    if axis == 0 { a.x } else if axis == 1 { a.y } else { a.z }
+}
+
+@inline
+pub fn V3.with(a: V3, axis: u64, value: f32) -> V3 {
+    if axis == 0 { v3(value, a.y, a.z) } else if axis == 1 { v3(a.x, value, a.z) } else { v3(a.x, a.y, value) }
+}
+
+/// A block's place in the world, or a step between two.
+@derive(Copy, Eq, Show)
+pub struct Cell {
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub z: i32 = 0
+}
+
+pub fn cell(x: i32, y: i32, z: i32) -> Cell { Cell { x, y, z } }
+pub fn Cell.add(a: Cell, b: Cell) -> Cell { cell(a.x + b.x, a.y + b.y, a.z + b.z) }
+pub fn Cell.sub(a: Cell, b: Cell) -> Cell { cell(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn Cell.to_v3(a: Cell) -> V3 { v3(a.x.to_f32(), a.y.to_f32(), a.z.to_f32()) }
+
+@inline
+pub fn Cell.at(a: Cell, axis: u64) -> i32 {
+    if axis == 0 { a.x } else if axis == 1 { a.y } else { a.z }
+}
+
+@inline
+pub fn Cell.with(a: Cell, axis: u64, value: i32) -> Cell {
+    if axis == 0 { cell(value, a.y, a.z) } else if axis == 1 { cell(a.x, value, a.z) } else { cell(a.x, a.y, value) }
+}
+
+/// Blocks are centred on integer coordinates, so block i spans i - 0.5 to i + 0.5.
+pub fn block_coord(v: f32) -> i32 { std.f32.floor(v + 0.5).to_i32() }
+pub fn block_containing(p: V3) -> Cell { cell(block_coord(p.x), block_coord(p.y), block_coord(p.z)) }
+
+/// A small xorshift generator.
+@derive(Copy, Eq)
+pub struct Rng {
+    pub state: u32
+}
+
+/// Spreads neighbouring seeds apart; xorshift can't leave zero.
+pub fn Rng.from_seed(seed: u32) -> Rng {
+    let x: u32 = (seed ^ (seed >> 16)).wrapping_mul(0x45D9F3B).wrapping_add(0x9E3779B9)
+    x ^= x >> 16
+    Rng { state: if x == 0 { 1 } else { x } }
+}
+
+pub fn Rng.next(mut r: Rng) -> u32 {
+    let x = r.state
+    x ^= x << 13
+    x ^= x >> 17
+    x ^= x << 5
+    r.state = x
+    x
+}
+
+pub fn Rng.below(mut r: Rng, n: u32) -> i32 { (r.next() % n).to_i32() }
+
+pub fn Rng.range(mut r: Rng, lo: f32, hi: f32) -> f32 {
+    let drawn = (r.next() >> 8).to_f32()
+    lo + (hi - lo) * drawn / 16777216.0
+}

@@ -1,0 +1,36 @@
+namespace cave
+
+// A capture's picture: a binary PPM of the viewport.
+
+/// pixels: w * h RGB triples, the bottom row first, as glReadPixels gives them.
+pub fn ppm_encode(w: i32, h: i32, pixels: Vec<u8>) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(pixels.len() + 32)
+    out.push_str("P6\n$w $h\n255\n")
+    let row = w.to_u64() * 3
+    for i in 0..h.to_u64() {
+        let y = h.to_u64() - 1 - i
+        out.push_bytes(pixels.view_of()[y * row..(y + 1) * row])
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// False, said on stderr, if the file can't be written.
+pub fn screenshot_write(path: str) -> bool needs { Gl, std.sys.Fs, std.sys.Stdio } {
+    let viewport: [i32; 4] = [0, 0, 0, 0]
+    Gl.get_integerv(GL_VIEWPORT, mut viewport)
+    let w = viewport[2]
+    let h = viewport[3]
+    let pixels: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 3, 0)
+    Gl.pixel_storei(GL_PACK_ALIGNMENT, 1)
+    Gl.read_pixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, mut pixels)
+
+    try {
+        std.sys.Fs.write(path, ppm_encode(w, h, pixels))?
+        true
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("$path: can't write it")
+            false
+        }
+    }
+}

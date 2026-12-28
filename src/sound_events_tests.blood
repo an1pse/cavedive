@@ -1,0 +1,407 @@
+namespace cave
+
+priv const SE_DT: f32 = 1.0 / 60.0
+
+// Audio is off: every sound is missing and the rules go on without them.
+priv struct SoundEventRig {
+    rules: SoundRules
+    bank: SoundBank
+}
+
+priv fn SoundEventRig.new(seed: u32) -> SoundEventRig {
+    let g = SoundEventRig { rules: SoundRules.new(), bank: SoundBank.new() }
+    g.rules.tracing = true
+    g.restart(seed)
+    g
+}
+
+// A new session, and an empty trace.
+priv fn SoundEventRig.restart(mut g: SoundEventRig, seed: u32) {
+    let w = World.new()
+    g.rules.reset(w, seed)
+    g.rules.trace.clear()
+}
+
+priv fn SoundEventRig.run(mut g: SoundEventRig, f: SoundFrame) { g.rules.update(g.bank, f) }
+
+priv fn SoundEventRig.frames(mut g: SoundEventRig, f: SoundFrame, n: i32) {
+    for _ in 0..n { g.run(f) }
+}
+
+priv fn SoundEventRig.count(g: SoundEventRig, id: Sound) -> i32 {
+    let n: i32 = 0
+    for t in g.rules.trace {
+        if t.id == id && t.started { n += 1 }
+    }
+    n
+}
+
+// -1 for nothing heard of it.
+priv fn SoundEventRig.last_gain(g: SoundEventRig, id: Sound) -> f32 {
+    let gain: f32 = -1.0
+    for t in g.rules.trace {
+        if t.id == id { gain = t.gain }
+    }
+    gain
+}
+
+priv fn sound_events_near(actual: f32, want: f32, eps: f32) { assert std.f32.abs(actual - want) <= eps }
+
+test "steps by the floor and the stride, rungs on a ladder, breath in the dark" {
+    let g = SoundEventRig.new(1)
+    let f = SoundFrame { dt: SE_DT, on_ground: true, floor_tier: 0, dark: 1.0 }
+    f.walked = STRIDE * 0.4
+    g.run(f)
+    assert g.count(.StepSoft) == 0 // the bob is lowest half a stride in
+    f.walked = STRIDE * 0.2
+    g.run(f)
+    assert g.count(.StepSoft) == 1
+    f.floor_tier = 2
+    f.walked = STRIDE
+    g.run(f)
+    assert g.count(.StepHard) == 1
+    f.floor_tier = -1
+    f.walked = STRIDE
+    g.run(f)
+    assert g.count(.StepStone) == 1 // boundary and machine: stone
+    f.floor_tier = 2
+    f.in_menu = true
+    f.walked = STRIDE * 3.0
+    g.run(f)
+    assert g.count(.StepHard) == 1 // no steps in menus
+    f.in_menu = false
+    f.on_ladder = true
+    f.walked = 0.0
+    f.climbed = 0.75
+    g.run(f)
+    assert g.count(.Climb) == 1
+    f.walked = STRIDE * 3.0
+    f.climbed = 0.0
+    g.run(f)
+    assert g.count(.StepHard) == 1 // no steps on a ladder
+    f.walked = 0.0
+    // darkness
+    f.on_ladder = false
+    f.dark = 0.25
+    g.run(f)
+    sound_events_near(g.last_gain(.Breath), 0.75, 1e-5)
+    sound_events_near(g.last_gain(.CaveTone), 0.3 + 0.7 * 0.25, 1e-5)
+    // the beam: one hum a press, on whatever is worked
+    f.dark = 1.0
+    f.drill_in_hand = true
+    f.dig_held = true
+    f.in_reach = true
+    g.frames(f, 60)
+    assert g.count(.Beam) == 1
+    // Review Focus 3: a refused press clunks once
+    f.refused = true
+    g.frames(f, 60)
+    assert g.count(.Refused) == 1
+    f.refused = false
+    g.run(f)
+    f.refused = true
+    g.run(f) // the aim crossed back onto rock it can't dig: the same press
+    assert g.count(.Refused) == 1
+    f.dig_held = false
+    f.refused = false
+    g.run(f)
+    f.dig_held = true
+    f.refused = true
+    g.run(f)
+    assert g.count(.Refused) == 2
+    // a lamp in hand is not a drill
+    g.restart(3)
+    g.run(SoundFrame { dt: SE_DT, dark: 1.0, dig_held: true, in_reach: true })
+    assert g.count(.Beam) == 0
+}
+
+// One step a stride at walking speed, frame by frame, and none while standing still, wherever in the stride the player stopped.
+test "one step a stride, and none standing still" {
+    let g = SoundEventRig.new(4)
+    let f = SoundFrame { dt: SE_DT, on_ground: true, dark: 1.0, walked: STRIDE / 20.0 }
+    g.frames(f, 20 * 10)
+    assert g.count(.StepSoft) == 10
+    for _ in 0..20 {
+        f.walked = STRIDE / 20.0
+        g.run(f)
+        g.rules.trace.clear()
+        f.walked = 0.0
+        g.frames(f, 60)
+        assert g.count(.StepSoft) == 0
+    }
+}
+
+test "crouched steps and rungs are quieter" {
+    let g = SoundEventRig.new(8)
+    let f = SoundFrame { dt: SE_DT, on_ground: true, dark: 1.0, walked: STRIDE }
+    g.run(f)
+    let standing = g.last_gain(.StepSoft)
+    f.crouched = true
+    g.rules.trace.clear()
+    g.run(f)
+    assert g.count(.StepSoft) == 1
+    sound_events_near(g.last_gain(.StepSoft), 0.3 * standing, 1e-6)
+    f.walked = 0.0
+    f.on_ground = false
+    f.on_ladder = true
+    f.climbed = 0.75
+    g.rules.trace.clear()
+    g.run(f)
+    sound_events_near(g.last_gain(.Climb), 0.3, 1e-6)
+}
+
+test "the beam is on only with a block in reach under the crosshair" {
+    let g = SoundEventRig.new(5)
+    let f = SoundFrame { dt: SE_DT, dark: 1.0, drill_in_hand: true, dig_held: true }
+    g.frames(f, 120)
+    assert g.count(.Beam) == 0
+    f.in_reach = true
+    g.frames(f, 120)
+    assert g.count(.Beam) == 1
+    // a glance past the edge of a block doesn't start it again
+    f.in_reach = false
+    g.run(f)
+    f.in_reach = true
+    g.run(f)
+    sound_events_near(g.last_gain(.Beam), 1.0, 1e-5)
+    // aimed away for longer, the hum fades out and goes quiet
+    f.in_reach = false
+    g.frames(f, 30)
+    g.rules.trace.clear()
+    g.frames(f, 30)
+    sound_events_near(g.last_gain(.Beam), -1.0, 1e-5) // nothing heard of it
+}
+
+// Rock too hard for the drill, or agate with a full pack: the clunk alone, without the hum.
+test "a refused press is only a clunk" {
+    let g = SoundEventRig.new(6)
+    let f = SoundFrame { dt: SE_DT, dark: 1.0, drill_in_hand: true, dig_held: true, in_reach: true, refused: true }
+    g.frames(f, 120)
+    assert g.count(.Refused) == 1
+    assert g.count(.Beam) == 0
+    // the pack fills up in the middle of a press: the hum stops and the clunk says why
+    g.restart(6)
+    f.refused = false
+    g.frames(f, 120)
+    assert g.count(.Beam) == 1
+    f.refused = true
+    g.frames(f, 30)
+    assert g.count(.Refused) == 1
+    g.rules.trace.clear()
+    g.frames(f, 30)
+    sound_events_near(g.last_gain(.Beam), -1.0, 1e-5) // nothing heard of it
+}
+
+test "distant sounds now and then, fainter in the dark, and flames near a lamp" {
+    let g = SoundEventRig.new(7)
+    let f = SoundFrame { dt: SE_DT, on_ground: true, dark: 1.0, listener: v3(100.0, 40.0, 100.0) }
+    g.frames(f, 60 * 60)
+    let n = g.count(.Drip) + g.count(.Settle) + g.count(.Gust)
+    assert n >= 2 && n <= 8
+    for t in g.rules.trace {
+        if t.id != .Drip && t.id != .Settle && t.id != .Gust { continue }
+        assert t.at.is_some()
+        let at = t.at ?? V3 {}
+        let d = std.f32.hypot(at.x - 100.0, at.z - 100.0)
+        assert d >= 12.0 - 0.001 && d <= 20.0 + 0.001
+        assert t.variant >= 0 && t.variant < t.id.variants()
+    }
+    // in the dark they are fainter
+    f.dark = 0.0
+    g.rules.trace.clear()
+    g.frames(f, 60 * 60)
+    for t in g.rules.trace {
+        if t.id == .Drip && t.started { sound_events_near(t.gain, 0.3, 1e-5) }
+    }
+    // flames only near a lamp
+    g.rules.trace.clear()
+    let lamp = v3(101.0, 40.0, 100.0)
+    f.nearest_lamp = .Some(lamp)
+    g.run(f)
+    assert g.count(.Flame) == 1
+    g.run(f)
+    assert g.count(.Flame) == 1
+    f.nearest_lamp = .None
+    g.run(f)
+    f.nearest_lamp = .Some(lamp)
+    g.run(f)
+    assert g.count(.Flame) == 2
+}
+
+test "the one-shots, and the silence after losing" {
+    let g = SoundEventRig.new(9)
+    let f = SoundFrame { dt: SE_DT, dark: 1.0 }
+    let at = cell(1, 2, 3)
+    g.rules.broke(g.bank, at, SOFT)
+    assert g.count(.Break) == 1
+    assert g.count(.PickupAgate) == 0
+    g.rules.broke(g.bank, at, AGATE_HARD)
+    assert g.count(.Break) == 2
+    assert g.count(.PickupAgate) == 1
+    g.rules.broke(g.bank, at, LAMP)
+    g.rules.broke(g.bank, at, BEACON)
+    g.rules.broke(g.bank, at, LADDER_PX)
+    g.rules.broke(g.bank, at, CACHE)
+    assert g.count(.PickupItem) == 4
+    assert g.count(.Break) == 2
+    g.rules.placed(g.bank, at, LAMP, 0)
+    g.rules.placed(g.bank, at, BRIDGE_Z, 0)
+    g.rules.placed(g.bank, at, BEACON, 4)
+    assert g.count(.PlaceLamp) == 1
+    assert g.count(.PlaceLadder) == 1
+    assert g.count(.PlaceBeacon) == 1
+    for t in g.rules.trace {
+        if t.id == .PlaceBeacon { assert t.variant == 4 }
+    }
+    g.rules.menu(g.bank, .Key)
+    g.rules.menu(g.bank, .Sell)
+    g.rules.menu(g.bank, .Buy)
+    assert g.count(.KeyClick) == 1
+    assert g.count(.Sell) == 1
+    assert g.count(.Buy) == 1
+    // losing: the thud, then nothing else for a while, then everything again
+    g.rules.trace.clear()
+    g.rules.lost(g.bank)
+    assert g.count(.Lose) == 1
+    g.rules.broke(g.bank, at, SOFT)
+    g.rules.menu(g.bank, .Key)
+    assert g.count(.Break) == 0
+    assert g.count(.KeyClick) == 0
+    g.run(f)
+    sound_events_near(g.last_gain(.CaveTone), 0.0, 1e-6)
+    g.frames(f, 60 * 4)
+    sound_events_near(g.last_gain(.CaveTone), 1.0, 1e-5)
+    g.rules.broke(g.bank, at, SOFT)
+    assert g.count(.Break) == 1
+}
+
+test "a specter's voice cross-fades with its anger" {
+    let g = SoundEventRig.new(10)
+    let f = SoundFrame { dt: SE_DT, dark: 1.0 }
+    f.near.push(NearSpecter { at: v3(10.0, 0.0, 0.0), anger: 0.0, seed: 1 })
+    g.run(f)
+    g.run(f)
+    assert g.count(.SpecterWhisper) == 1
+    assert g.count(.SpecterHunt) == 1
+    sound_events_near(g.last_gain(.SpecterWhisper), 1.0, 1e-5)
+    sound_events_near(g.last_gain(.SpecterHunt), 0.0, 1e-5)
+    f.near[0].anger = 1.0
+    g.run(f)
+    sound_events_near(g.last_gain(.SpecterWhisper), 0.0, 1e-5)
+    sound_events_near(g.last_gain(.SpecterHunt), 1.0, 1e-5)
+    f.near[0].anger = 0.5
+    g.run(f)
+    let w = g.last_gain(.SpecterWhisper)
+    let h = g.last_gain(.SpecterHunt)
+    sound_events_near(w * w + h * h, 1.0, 1e-5)
+}
+
+test "the nearest three have the voices, deaths are heard once, and losing silences them" {
+    let s = Sim.new()
+    // five near: the nearest three, however the list is ordered
+    let x: [f32; 5] = [12.0, 4.0, 20.0, 8.0, 16.0]
+    for i in 0..5 { let _ = specter_add(mut s, v3(x[i], -SPECTER_HEIGHT / 2.0, 0.0), .Calm) }
+    let g = SoundEventRig.new(11)
+    let f = SoundFrame { dt: SE_DT, dark: 1.0 }
+    g.rules.hear_specters(g.bank, mut s.specters, mut f)
+    assert f.near.len() == 3
+    sound_events_near(f.near[0].at.x, 4.0, 1e-5)
+    sound_events_near(f.near[1].at.x, 8.0, 1e-5)
+    sound_events_near(f.near[2].at.x, 12.0, 1e-5)
+    g.run(f)
+    assert g.count(.SpecterWhisper) == 3
+    let first = f.near[0]
+    f.near[0] = f.near[1]
+    f.near[1] = first
+    g.rules.trace.clear()
+    g.run(f)
+    assert g.count(.SpecterWhisper) + g.count(.SpecterHunt) == 0
+    // one leaves the three for another: its loops stop and the newcomer's start
+    s.specters.list[1].position.x = 100.0
+    g.rules.hear_specters(g.bank, mut s.specters, mut f)
+    g.rules.trace.clear()
+    g.run(f)
+    assert g.count(.SpecterWhisper) == 1
+    assert g.count(.SpecterHunt) == 1
+    f.near.clear()
+    g.rules.trace.clear()
+    g.run(f)
+    sound_events_near(g.last_gain(.SpecterWhisper), -1.0, 1e-5) // stopped: nothing set on them
+
+    // after losing, silent for as long as everything else
+    f.near.push(first)
+    g.run(f)
+    g.rules.lost(g.bank)
+    g.rules.trace.clear()
+    g.frames(f, 100) // under LOST_HOLD
+    for t in g.rules.trace {
+        if t.id == .SpecterWhisper || t.id == .SpecterHunt { sound_events_near(t.gain, 0.0, 1e-6) }
+    }
+    g.frames(f, 60)
+    assert g.last_gain(.SpecterWhisper) > 0.5
+
+    // deaths: once each, only the nearest three of many, and none out of earshot
+    g.restart(12)
+    for i in 0..s.specters.list.len() { specter_kill(mut s, i, .Light) }
+    g.rules.hear_specters(g.bank, mut s.specters, mut f)
+    g.rules.hear_specters(g.bank, mut s.specters, mut f)
+    assert f.near.len() == 0
+    assert g.count(.SpecterDie) == 3
+    for t in g.rules.trace {
+        assert t.at.is_some()
+        let at = t.at ?? V3 {}
+        assert at.x < 17.0
+    }
+    s.specters.clear_all()
+    let _ = specter_add(mut s, v3(30.0, 0.0, 0.0), .Calm)
+    specter_kill(mut s, 0, .Light)
+    g.rules.trace.clear()
+    g.rules.hear_specters(g.bank, mut s.specters, mut f)
+    assert g.count(.SpecterDie) == 0
+}
+
+// Three that are first heard on the same frame must not read their file in step: a loop of one click sounds three times a turn.
+test "voices start at places of their own in the file" {
+    let g = SoundEventRig.new(14)
+    let samples: Vec<f32> = Vec.filled(4410, 0.0f32)
+    samples[0] = 1.0
+    g.bank.add(.SpecterWhisper, MixSound { samples, loops: true })
+    let f = SoundFrame { dt: SE_DT, dark: 1.0 }
+    for seed in 1u32..=3 { f.near.push(NearSpecter { at: v3(1.0, 0.0, 0.0), anger: 0.0, seed }) }
+    g.run(f)
+    let listener = MixListener { position: V3 {}, right: v3(1.0, 0.0, 0.0) }
+    let out: Vec<f32> = Vec.filled(2 * 4410, 0.0f32)
+    g.rules.mixer.mix(g.bank, listener, 1.0, mut out) // past the fade-in
+    g.rules.mixer.mix(g.bank, listener, 1.0, mut out)
+    let clicks: i32 = 0
+    for i in 0..4410 {
+        if std.f32.abs(out[2 * i]) + std.f32.abs(out[2 * i + 1]) > 0.001 { clicks += 1 }
+    }
+    assert clicks == 3
+}
+
+test "the fight's sounds: the beam, the overheating, the blade and a hit" {
+    let g = SoundEventRig.new(13)
+    let f = SoundFrame { dt: SE_DT, dark: 1.0, drill_in_hand: true, dig_held: true, fight: .Drilling }
+    g.frames(f, 90)
+    assert g.count(.Beam) == 1
+    g.rules.overheated(g.bank)
+    f.fight = .Overheated
+    g.run(f)
+    assert g.count(.Overheat) == 1
+    assert g.last_gain(.Beam) < 1.0 // fading out already
+    f.fight = .Nothing
+    f.in_reach = true
+    f.refused = true
+    g.frames(f, 30)
+    assert g.count(.Refused) == 0
+    g.rules.trace.clear()
+    g.run(f)
+    sound_events_near(g.last_gain(.Beam), -1.0, 1e-5)
+    g.rules.blade(g.bank, false)
+    g.rules.blade(g.bank, true)
+    g.rules.specter_hit(g.bank)
+    assert g.count(.BladeSwing) == 1
+    assert g.count(.BladeKill) == 1
+    assert g.count(.SpecterHit) == 1
+}

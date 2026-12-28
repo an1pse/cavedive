@@ -1,0 +1,247 @@
+namespace cave
+
+priv const PT_FRAME: f32 = 1.0 / 60.0
+priv const PT_FLOOR_Y: i32 = 20 // the floor's blocks; its top is at 20.5
+
+// What Player.noise heard during the last drive, frame by frame as the frame loop will ask.
+@derive(Copy)
+priv struct Heard {
+    jumps: i32 = 0
+    lands: i32 = 0
+    jump_noise: f32 = 0.0
+    land_noise: f32 = 0.0
+    fell: f32 = 0.0
+    loudest: f32 = 0.0
+}
+
+priv fn player_test_drive(mut s: Sim, input: PlayerInput, frames: i32) -> Heard {
+    let heard = Heard {}
+    for _ in 0..frames {
+        let from = s.player.position
+        player_drive(mut s.player, mut s.camera, s.world, input, PT_FRAME)
+        let walked = std.f32.hypot(s.player.position.x - from.x, s.player.position.z - from.z)
+        let noise = s.player.noise(walked, 0.0, PT_FRAME)
+        heard.loudest = std.f32.max(heard.loudest, noise)
+        if s.player.jumped {
+            heard.jumps += 1
+            heard.jump_noise = noise
+        }
+        if s.player.landed {
+            heard.lands += 1
+            heard.land_noise = noise
+            heard.fell = s.player.fell
+        }
+    }
+    heard
+}
+
+// An empty world with a stone floor, the player standing on it facing +x.
+priv fn player_test_reset(mut s: Sim) {
+    s.world.fill(AIR)
+    for x in 0i32..64 {
+        for z in 0i32..64 { let _ = s.world.write(x, PT_FLOOR_Y, z, STONE) }
+    }
+    s.camera.yaw = 0.0
+    s.camera.right = v3(0.0, 0.0, 1.0)
+    player_spawn(mut s.player, mut s.camera, v3(10.0, 20.501, 10.0))
+    let heard = player_test_drive(mut s, PlayerInput {}, 10)
+    assert s.player.on_ground
+    assert heard.lands == 0 // settling at a spawn is no landing
+}
+
+priv fn expect_near(actual: f32, want: f32, eps: f32) { assert std.f32.abs(actual - want) <= eps }
+
+test "walking and crouching: speed, eye height and noise" {
+    let s = Sim.new()
+    player_test_reset(mut s)
+    let input = PlayerInput { forward: 1.0, crouch: true }
+    let x = s.player.position.x
+    let _ = player_test_drive(mut s, input, 60)
+    expect_near(s.player.crouch, 1.0, 1e-5)
+    expect_near(s.camera.position.y - s.player.position.y, 1.1, 1e-4)
+    expect_near(s.player.position.x - x, 2.0, 0.05)
+    expect_near(s.player.noise(2.0 / 60.0, 0.0, PT_FRAME), 0.0, 0.0)
+    expect_near(s.player.noise(0.0, 1.5 / 60.0, PT_FRAME), 0.0, 0.0)
+    input.crouch = false
+    let _ = player_test_drive(mut s, input, 60)
+    expect_near(s.camera.position.y - s.player.position.y, 1.62, 1e-4)
+    expect_near(s.player.noise(4.5 / 60.0, 0.0, PT_FRAME), 10.0, 0.0)
+    expect_near(s.player.noise(0.0, 3.0 / 60.0, PT_FRAME), 10.0, 0.0)
+    expect_near(s.player.noise(0.0, 0.0, PT_FRAME), 0.0, 0.0) // standing still
+    expect_near(s.player.noise(0.05 * PT_FRAME, 0.0, PT_FRAME), 0.0, 0.0) // barely moving
+    s.player.flying = true
+    expect_near(s.player.noise(4.5 / 60.0, 0.0, PT_FRAME), 0.0, 0.0)
+}
+
+// What a specter 2 blocks off, with nothing between, is after a noise of this strength.
+priv fn player_test_listener(mut s: Sim, noise: f32) -> Mood {
+    s.specters.clear_all()
+    let i = specter_add(mut s, v3(s.player.position.x + 2.0, 20.55, s.player.position.z), .Calm)
+    let _ = specters_update(mut s, SpecterFrame { dt: PT_FRAME, feet: s.player.position, noise })
+    s.specters.list[i].mood
+}
+
+test "a jump is heard unless crouched, and so is its landing" {
+    let s = Sim.new()
+    for crouch in 0i32..2 {
+        for forward in 0i32..2 {
+            player_test_reset(mut s)
+            s.light.init()
+            light_rebuild_all(mut s.light, s.world)
+            s.flood.reach_fill(s.world, cell(0, 0, 0))
+            let quiet = crouch == 1
+            let loud: f32 = if quiet { 0.0 } else { 14.0 }
+            let input = PlayerInput { crouch: quiet }
+            let _ = player_test_drive(mut s, input, 30)
+            input.forward = forward.to_f32()
+            input.jump = true
+            let off = player_test_drive(mut s, input, 1)
+            assert off.jumps == 1
+            expect_near(off.jump_noise, loud, 0.0)
+            assert player_test_listener(mut s, off.jump_noise) == (if quiet { Mood.Calm } else { Mood.Hunting })
+            input.jump = false
+            let heard = player_test_drive(mut s, input, 60)
+            assert heard.lands == 1
+            expect_near(heard.fell, 1.45, 0.05)
+            expect_near(heard.land_noise, loud, 0.0) // back where it started, under 3 blocks
+            if quiet { expect_near(heard.loudest, 0.0, 0.0) }
+        }
+    }
+}
+
+// Shift let go or pressed in mid-air.
+test "a jump's noise goes by the take-off, the landing's by the landing" {
+    let s = Sim.new()
+    for crouch in 0i32..2 {
+        player_test_reset(mut s)
+        let down = crouch == 1
+        let _ = player_test_drive(mut s, PlayerInput { crouch: down }, 30)
+        let off = player_test_drive(mut s, PlayerInput { crouch: down, jump: true }, 1)
+        expect_near(off.jump_noise, if down { 0.0 } else { 14.0 }, 0.0)
+        let heard = player_test_drive(mut s, PlayerInput { crouch: !down }, 60)
+        assert heard.lands == 1
+        expect_near(heard.land_noise, if down { 14.0 } else { 0.0 }, 0.0)
+    }
+}
+
+// Lets go of the player `height` blocks above the floor.
+priv fn player_test_drop(mut s: Sim, height: f32, crouch: bool) -> Heard {
+    player_test_reset(mut s)
+    let input = PlayerInput { crouch }
+    let _ = player_test_drive(mut s, input, 30)
+    s.player.position.y += height
+    s.player.on_ground = false
+    let heard = player_test_drive(mut s, input, 120)
+    assert heard.lands == 1
+    heard
+}
+
+test "a crouched landing from 3 blocks or less is silent" {
+    let s = Sim.new()
+    expect_near(player_test_drop(mut s, 2.0, true).land_noise, 0.0, 0.0)
+    expect_near(player_test_drop(mut s, 3.0, true).land_noise, 0.0, 0.0)
+    let heard = player_test_drop(mut s, 4.0, true)
+    expect_near(heard.land_noise, 14.0, 0.0)
+    expect_near(heard.fell, 4.0, 0.01)
+    expect_near(player_test_drop(mut s, 2.0, false).land_noise, 14.0, 0.0)
+}
+
+// At heights where floats round differently.
+test "walking crouched off a ledge of exactly 3 blocks is silent" {
+    let s = Sim.new()
+    for top in 20i32..60 {
+        player_test_reset(mut s)
+        s.world.fill(AIR) // only the ledge and what is under it
+        for z in 0i32..64 {
+            for x in 0i32..=11 { let _ = s.world.write(x, top, z, STONE) }
+        }
+        for z in 0i32..64 {
+            for x in 12i32..64 { let _ = s.world.write(x, top - 3, z, STONE) }
+        }
+        player_spawn(mut s.player, mut s.camera, v3(10.0, top.to_f32() + 0.501, 10.0))
+        let _ = player_test_drive(mut s, PlayerInput { crouch: true }, 10)
+        let heard = player_test_drive(mut s, PlayerInput { forward: 1.0, crouch: true }, 120)
+        assert heard.lands == 1
+        expect_near(heard.fell, 3.0, 0.01)
+        expect_near(heard.land_noise, 0.0, 0.0)
+    }
+}
+
+test "standing up under a ceiling 2 blocks high doesn't move the player" {
+    let s = Sim.new()
+    player_test_reset(mut s)
+    for x in 0i32..64 {
+        for z in 0i32..64 { let _ = s.world.write(x, PT_FLOOR_Y + 3, z, STONE) }
+    }
+    let at = s.player.position
+    let _ = player_test_drive(mut s, PlayerInput { crouch: true }, 30)
+    let _ = player_test_drive(mut s, PlayerInput {}, 30)
+    expect_near(s.player.crouch, 0.0, 0.0)
+    expect_near(s.player.position.x, at.x, 0.0)
+    expect_near(s.player.position.y, at.y, 1e-5)
+    expect_near(s.player.position.z, at.z, 0.0)
+}
+
+priv fn player_test_update(mut s: Sim, shift: bool, mut ready: bool, frames: i32) {
+    for _ in 0..frames { player_update(mut s, Keys { crouch: shift }, mut ready, PT_FRAME) }
+}
+
+priv fn player_test_press(mut s: Sim) { s.player.crouch_pressed(s.settings) }
+
+test "crouch held or toggled; a change of mode, a spawn and flying end a toggle" {
+    let s = Sim.new()
+    player_test_reset(mut s)
+    let ready = true
+    // Held.
+    player_test_press(mut s)
+    player_test_update(mut s, true, mut ready, 10)
+    assert s.player.crouched
+    player_test_update(mut s, false, mut ready, 1)
+    assert !s.player.crouched
+    // Toggled: it stays down without the key, and through a menu.
+    s.settings.toggle_crouch = true
+    player_test_update(mut s, false, mut ready, 1)
+    assert !s.player.crouched // the presses before don't count
+    player_test_press(mut s)
+    player_test_update(mut s, true, mut ready, 1)
+    player_test_update(mut s, false, mut ready, 10)
+    assert s.player.crouched
+    s.menu.open = .Pause
+    player_test_update(mut s, false, mut ready, 10)
+    assert s.player.crouched
+    s.menu.open = .Closed
+    player_test_press(mut s)
+    player_test_update(mut s, true, mut ready, 10)
+    assert !s.player.crouched
+    // A change of mode, a spawn and flying each end it.
+    player_test_press(mut s)
+    s.settings.toggle_crouch = false
+    player_test_update(mut s, false, mut ready, 1)
+    assert !s.player.crouched
+    s.settings.toggle_crouch = true
+    player_test_update(mut s, false, mut ready, 1)
+    assert !s.player.crouched
+    player_test_press(mut s)
+    let feet = s.player.position
+    player_spawn(mut s.player, mut s.camera, feet)
+    player_test_update(mut s, false, mut ready, 1)
+    assert !s.player.crouched
+    s.player.flying = true
+    player_test_press(mut s)
+    s.player.flying = false
+    player_test_update(mut s, false, mut ready, 1)
+    assert !s.player.crouched
+}
+
+test "the camera starts level toward -z, turns with the mouse and stops short of straight up" {
+    let c = Camera {}
+    c.init()
+    expect_near(c.front.z, -1.0, 1e-6)
+    expect_near(c.right.x, 1.0, 1e-6)
+    c.mouse_dx = 900.0
+    c.mouse_dy = -2000.0
+    c.turn()
+    expect_near(c.yaw, 0.0, 1e-5)
+    expect_near(c.pitch, 89.0, 0.0)
+    expect_near(c.mouse_dx + c.mouse_dy, 0.0, 0.0)
+}

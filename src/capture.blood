@@ -1,0 +1,272 @@
+namespace cave
+
+// Pictures of a scene that the environment sets up, for checking the rendering.
+
+priv const SHOT_FRAMES: i32 = 30 // how many frames a capture draws before it is written
+
+/// Debug aids:
+///   CAVEDIVE_SHOT=out.ppm              save the back buffer after 30 frames and exit
+///   CAVEDIVE_CAMERA="x,y,z,yaw,pitch"  override the spawn camera
+///   CAVEDIVE_DARK=<0..1>               with CAVEDIVE_SHOT: tool in hand, no lantern, and the dark meter at this value
+///   CAVEDIVE_LADDERS=<0..99>           with CAVEDIVE_SHOT: how many ladders are in stock
+///   CAVEDIVE_BEACONS=<0..99>           with CAVEDIVE_SHOT: how many beacons are in stock
+///   CAVEDIVE_HELD=tool|lamp|ladder|beacon  with CAVEDIVE_SHOT: what is in hand; a ladder needs CAVEDIVE_LADDERS, a beacon
+///                                      CAVEDIVE_BEACONS
+///   CAVEDIVE_TOOL=0|1|2                with CAVEDIVE_SHOT: the tool's tier
+///   CAVEDIVE_LANTERN=1                 with CAVEDIVE_SHOT: wear the lantern, full
+///   CAVEDIVE_LADDER_DEMO=1             with CAVEDIVE_SHOT: a ladder of each form, beside the machine's room
+///   CAVEDIVE_BEACON_DEMO=1             with CAVEDIVE_SHOT: three beacons, colours 0 to 2, on the floor of the machine's room
+///   CAVEDIVE_OBJECT_DEMO=1             with CAVEDIVE_SHOT: a lamp, a cache of 3 units and a beacon on the floor of the machine's room
+///   CAVEDIVE_MENU=machine|pause|settings  with CAVEDIVE_SHOT: start with that screen open
+///   CAVEDIVE_SPECTER="x,y,z,yaw,calm|hunting|burning|dying"  with CAVEDIVE_SHOT: one specter with its foot there, held still
+///                                      in that state. A capture holds no other.
+///   CAVEDIVE_HOT=<0..1>                with CAVEDIVE_SHOT: the drill overheated, with this much of its cooling left
+///   CAVEDIVE_BEAM=1                    with CAVEDIVE_SHOT: the drill's beam is on, as if it dug what is under the crosshair
+///   CAVEDIVE_BLADE=1|swing             with CAVEDIVE_SHOT: the Severance Blade is owned; swing: held halfway through a swing
+///   CAVEDIVE_STAKE=<0..100>            with CAVEDIVE_SHOT: percent of the machine owned
+///   CAVEDIVE_CREDITS=<0..9999999>      with CAVEDIVE_SHOT
+///   CAVEDIVE_CARRIED=<0..60>           with CAVEDIVE_SHOT: agate in the pack, which is the smallest that holds it
+///   CAVEDIVE_PRESS=<0..9>              with CAVEDIVE_MENU: Enter is pressed on this item, counted from the top
+///   CAVEDIVE_NO_UI=1                   with CAVEDIVE_SHOT: no HUD and no menu, to compare the world alone
+///   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone, and with no menu open:
+///                                        K  a calm specter 12 steps away, one that the count of those left doesn't include
+///                                        B  the Severance Blade is owned
+///                                        C  5,000 CR more
+///                                        T  the stake at 100%, or again: back to 0
+/// CAVEDIVE_DARK applies first, then LADDERS and BEACONS, HELD, TOOL, HOT, BLADE and LANTERN change what they name, so they
+/// combine. Runs with CAVEDIVE_SHOT or CAVEDIVE_CAMERA never load or write a save.
+pub struct Capture {
+    pub shot: Option<str> // where the picture goes
+    pub placed: bool = false // CAVEDIVE_CAMERA is set
+    pub hides_ui: bool = false
+    pub beam: bool = false
+    pub frame: i32 = 0
+}
+
+/// A variable's value makes no sense.
+pub struct CaptureRefused { why: str }
+
+priv fn capture_set(name: str) -> bool needs { std.sys.Env } { std.sys.Env.var(name).is_some() }
+
+pub fn Capture.from_env() -> Capture needs { std.sys.Env } {
+    let shot = std.sys.Env.var("CAVEDIVE_SHOT")
+    let on = shot.is_some()
+    Capture {
+        shot
+        placed: capture_set("CAVEDIVE_CAMERA")
+        hides_ui: on && capture_set("CAVEDIVE_NO_UI")
+        beam: on && capture_set("CAVEDIVE_BEAM")
+    }
+}
+
+pub fn Capture.active(c: Capture) -> bool { c.shot.is_some() }
+pub fn Capture.may_save(c: Capture) -> bool { !c.active() && !c.placed }
+
+// A whole number from 0 to max.
+priv fn capture_number(name: str, max: i64) -> Option<i32> needs { std.sys.Env } fails { CaptureRefused } {
+    let .Some(text) = std.sys.Env.var(name) else { return .None }
+    let n = std.num.parse_i64(text) ?? -1
+    if n < 0 || n > max { fail CaptureRefused { why: "$name must be a whole number from 0 to $max" } }
+    .Some(n.to_i32())
+}
+
+priv fn capture_fraction(name: str) -> Option<f32> needs { std.sys.Env } fails { CaptureRefused } {
+    let .Some(text) = std.sys.Env.var(name) else { return .None }
+    let value = std.num.parse_f32(text) ?? -1.0
+    if !(value >= 0.0 && value <= 1.0) { fail CaptureRefused { why: "$name must be a number from 0 to 1" } }
+    .Some(value)
+}
+
+// Whether a variable that can only be 1 is set.
+priv fn capture_flag(name: str) -> bool needs { std.sys.Env } fails { CaptureRefused } {
+    let .Some(text) = std.sys.Env.var(name) else { return false }
+    if text != "1" { fail CaptureRefused { why: "$name must be 1" } }
+    true
+}
+
+// The numbers of a comma-separated list, or .None if one isn't a number.
+priv fn capture_floats(parts: [str]) -> Option<Vec<f32>> {
+    let out: Vec<f32> = []
+    for part in parts {
+        let value = std.num.parse_f32(part.trim()) ?? std.f32.NAN
+        if !std.f32.is_finite(value) { return .None }
+        out.push(value)
+    }
+    .Some(out)
+}
+
+priv fn capture_fill(mut w: World, lo: Cell, hi: Cell, b: u8) {
+    for z in lo.z..=hi.z {
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x { let _ = w.write(x, y, z, b) }
+        }
+    }
+}
+
+priv struct DemoLadder { feet: V3, front: V3, form: LadderForm }
+
+// The scene of CAVEDIVE_LADDER_DEMO, seen looking towards +x: a floor at y = 44, a trench across it, and behind the trench
+// a wall with a ledge. Play's own functions plan and place the ladders. False if one doesn't fit.
+priv fn ladder_demo_build(mut s: Sim) -> bool {
+    capture_fill(mut s.world, cell(264, 36, 244), cell(290, 58, 266), STONE) // whatever the cave has there
+    capture_fill(mut s.world, cell(267, 45, 248), cell(281, 54, 262), AIR) // the chamber
+    capture_fill(mut s.world, cell(274, 40, 248), cell(278, 44, 262), AIR) // the trench, 5 wide and 5 deep
+    capture_fill(mut s.world, cell(282, 50, 248), cell(286, 54, 262), AIR) // over the ledge
+    for at in [cell(280, 45, 252), cell(276, 40, 255), cell(283, 50, 257)] { let _ = s.world.write(at.x, at.y, at.z, LAMP) }
+    light_rebuild_all(mut s.light, s.world)
+
+    let clicks = [
+        DemoLadder { feet: v3(273.0, 44.501, 251.0), front: v3(1.0, 0.0, 0.0), form: .Across } // over the trench
+        DemoLadder { feet: v3(279.0, 44.501, 257.0), front: v3(-0.1, -1.0, 0.0), form: .Down } // down its far side
+        DemoLadder { feet: v3(280.0, 44.501, 254.0), front: v3(1.0, 0.0, 0.0), form: .Up } // up to the ledge
+    ]
+    s.game.ladders = 3
+    for click in clicks {
+        let eye = click.feet.add(v3(0.0, 1.62, 0.0))
+        let .Some(plan) = ladder_plan_for(s, eye, click.front.normalize(), click.feet) else { return false }
+        if plan.form != click.form || !ladder_place(mut s, plan) { return false }
+    }
+    true
+}
+
+priv fn on_floor(x: i32, z: i32) -> Option<Hit> { .Some(Hit { block: cell(x, 44, z), normal: cell(0, 1, 0) }) }
+
+// The scene of CAVEDIVE_BEACON_DEMO: three beacons on the floor, north of the spawn point, so that a camera on the room's
+// south side sees them ahead. False if one doesn't fit.
+priv fn beacon_demo_build(mut s: Sim) -> bool {
+    s.game.beacons = 3
+    beacon_place(mut s, on_floor(253, 255)) && beacon_place(mut s, on_floor(259, 254)) && beacon_place(mut s, on_floor(256, 254))
+}
+
+// The scene of CAVEDIVE_OBJECT_DEMO: a lamp, a cache and a beacon in a row on the floor, south of the machine, for a camera
+// on the room's south side. False if one doesn't fit.
+priv fn object_demo_build(mut s: Sim) -> bool {
+    s.game.lamps = 1
+    s.game.beacons = 1
+    place_lamp(mut s, on_floor(254, 257)) && cache_drop(mut s, cell(256, 45, 257), 3).is_some() && beacon_place(mut s, on_floor(258, 257))
+}
+
+// The specter of CAVEDIVE_SPECTER. False if the text makes no sense.
+priv fn capture_specter(mut s: Sim, text: str) -> bool {
+    let parts = text.split(",")
+    if parts.len() != 5 { return false }
+    let .Some(n) = capture_floats(parts[0..4]) else { return false }
+    let state: Option<(Mood, f32, f32, f32)> = match parts[4] {
+        "calm" => .Some((Mood.Calm, 0.0, 0.0, 0.0))
+        "hunting" => .Some((Mood.Hunting, 1.0, 0.0, 0.0))
+        "burning" => .Some((Mood.Hunting, 1.0, 2.0, 0.0))
+        "dying" => .Some((Mood.Dying, 1.0, 0.0, 0.3))
+        _ => .None
+    }
+    let .Some((mood, anger, burn, dying)) = state else { return false }
+    let i = specter_add(mut s, v3(n[0], n[1], n[2]), mood)
+    s.specters.list[i].yaw = n[3]
+    s.specters.list[i].anger = anger
+    s.specters.list[i].burn = burn
+    s.specters.list[i].dying = dying
+    s.specters.list[i].held = true
+    true
+}
+
+priv fn capture_held(mut g: Game) needs { std.sys.Env } fails { CaptureRefused } {
+    let .Some(name) = std.sys.Env.var("CAVEDIVE_HELD") else { return }
+    let item = match name {
+        "tool" => Held.Tool
+        "lamp" => Held.Lamp // a new game has one
+        "ladder" => Held.Ladder
+        "beacon" => Held.Beacon
+        _ => fail CaptureRefused { why: "CAVEDIVE_HELD must be tool, lamp, ladder or beacon" }
+    }
+    if g.select(item) { return }
+    if item == .Ladder { fail CaptureRefused { why: "CAVEDIVE_HELD=ladder needs CAVEDIVE_LADDERS of at least 1" } }
+    if item == .Beacon { fail CaptureRefused { why: "CAVEDIVE_HELD=beacon needs CAVEDIVE_BEACONS of at least 1" } }
+}
+
+// The demos' objects come from a stock of their own.
+priv fn capture_demos(mut s: Sim) needs { std.sys.Env } fails { CaptureRefused } {
+    let kept = s.game
+    let fits = true
+    if capture_flag("CAVEDIVE_LADDER_DEMO")? { fits = ladder_demo_build(mut s) }
+    if capture_flag("CAVEDIVE_BEACON_DEMO")? { fits = beacon_demo_build(mut s) && fits }
+    if capture_flag("CAVEDIVE_OBJECT_DEMO")? { fits = object_demo_build(mut s) && fits }
+    s.game = kept
+    if !fits { fail CaptureRefused { why: "An object of a CAVEDIVE_..._DEMO doesn't fit its scene" } }
+}
+
+// The state that a capture asks for.
+priv fn App.capture_aids(mut a: App) needs { std.sys.Env } fails { CaptureRefused } {
+    if capture_fraction("CAVEDIVE_DARK")? is .Some(dark) {
+        a.sim.game.held = .Tool
+        a.sim.game.has_lantern = false
+        a.sim.game.fuel = 0.0
+        a.sim.game.dark = dark
+    }
+    a.sim.game.ladders = capture_number("CAVEDIVE_LADDERS", 99)? ?? a.sim.game.ladders
+    a.sim.game.beacons = capture_number("CAVEDIVE_BEACONS", 99)? ?? a.sim.game.beacons
+    capture_held(mut a.sim.game)?
+    a.sim.game.tool_tier = capture_number("CAVEDIVE_TOOL", (TOOL_TIERS - 1).to_i64())? ?? a.sim.game.tool_tier
+    if capture_fraction("CAVEDIVE_HOT")? is .Some(hot) {
+        a.sim.combat.tier = a.sim.game.tool_tier // or the first frame would take it for a new drill, and cool it
+        a.sim.combat.hot = hot * OVERHEAT_TIME
+    }
+    if std.sys.Env.var("CAVEDIVE_BLADE") is .Some(blade) {
+        if blade == "swing" {
+            a.sim.combat.swing = SWING_TIME / 2.0
+            a.sim.combat.swing_held = true
+        } else if blade != "1" {
+            fail CaptureRefused { why: "CAVEDIVE_BLADE must be 1 or swing" }
+        }
+        a.sim.game.has_blade = true
+    }
+    if capture_flag("CAVEDIVE_LANTERN")? {
+        a.sim.game.has_lantern = true
+        a.sim.game.fuel = a.sim.game.fuel_max()
+    }
+    capture_demos(mut a.sim)?
+    a.sim.game.stake = capture_number("CAVEDIVE_STAKE", 100)? ?? a.sim.game.stake
+    a.sim.game.credits = capture_number("CAVEDIVE_CREDITS", 9_999_999)? ?? a.sim.game.credits
+    a.sim.game.carried = capture_number("CAVEDIVE_CARRIED", 60)? ?? a.sim.game.carried
+    a.sim.game.machine_owned = a.sim.game.stake == 100
+    while a.sim.game.carried > a.sim.game.capacity() { a.sim.game.pack_tier += 1 }
+    if std.sys.Env.var("CAVEDIVE_SPECTER") is .Some(text) {
+        if !capture_specter(mut a.sim, text) {
+            fail CaptureRefused { why: "CAVEDIVE_SPECTER must be \"x,y,z,yaw,calm|hunting|burning|dying\"" }
+        }
+    }
+    a.capture_menu()?
+}
+
+priv fn App.capture_menu(mut a: App) needs { std.sys.Env } fails { CaptureRefused } {
+    let .Some(name) = std.sys.Env.var("CAVEDIVE_MENU") else { return }
+    match name {
+        "machine" => a.open_menu(.Machine)
+        "pause" => a.open_menu(.Pause)
+        "settings" => a.open_menu(.Settings)
+        _ => fail CaptureRefused { why: "CAVEDIVE_MENU must be machine, pause or settings" }
+    }
+    let .Some(press) = capture_number("CAVEDIVE_PRESS", 9)? else { return }
+    for _ in 0..press { let _ = menu_key(mut a.sim.menu, mut a.sim.game, mut a.sim.settings, .S) }
+    let _ = menu_key(mut a.sim.menu, mut a.sim.game, mut a.sim.settings, .Return)
+}
+
+/// Applies the capture aids and CAVEDIVE_CAMERA.
+pub fn App.capture_setup(mut a: App) needs { std.sys.Env } fails { CaptureRefused } {
+    if a.capture.active() {
+        a.sim.specters.clear_all() // only the one a capture asks for
+        a.capture_aids()?
+    }
+    let .Some(text) = std.sys.Env.var("CAVEDIVE_CAMERA") else { return }
+    let parts = text.split(",")
+    let numbers: Option<Vec<f32>> = if parts.len() == 5 { capture_floats(parts.view_of()) } else { .None }
+    let .Some(n) = numbers else { fail CaptureRefused { why: "CAVEDIVE_CAMERA must be \"x,y,z,yaw,pitch\"" } }
+    a.sim.camera.yaw = n[3]
+    a.sim.camera.pitch = n[4]
+    player_place_eye(mut a.sim.player, mut a.sim.camera, v3(n[0], n[1], n[2]))
+}
+
+/// Whether this frame is the one to write. Call it after drawing and before the swap.
+pub fn Capture.due(mut c: Capture) -> bool {
+    if !c.active() { return false }
+    c.frame += 1
+    c.frame >= SHOT_FRAMES
+}

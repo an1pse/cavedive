@@ -1,0 +1,189 @@
+namespace cave
+
+// One session of play: its files, losing, and starting again.
+
+priv const HURT_TIME: f32 = 3.0 // seconds after a hit in which the dark meter doesn't refill
+priv const FLINCH_DARK: f32 = 0.25 // what a hit adds to the darkness effect, fading over FLINCH_TIME
+priv const FLINCH_TIME: f32 = 0.3
+
+pub struct Session {
+    pub save_path: Option<str> = .None // none in a run that doesn't save
+    pub settings_path: Option<str> = .None // the same
+    pub saved_settings: Settings = Settings {} // as in the file, or the defaults without one
+    pub hurt: f32 = 0.0 // seconds left of HURT_TIME
+}
+
+priv fn session_seed() -> u32 needs { Sdl } { (Sdl.get_ticks_ns() & 0xFFFF_FFFF).to_u32() }
+
+// Logs a problem with the save, and shows it too: nobody sees the log of an app opened from the Finder.
+priv fn App.warn_player(mut a: App, text: str) needs { Sdl } {
+    sdl_log(text)
+    a.audio.fade_out_now(mut a.rules.mixer, a.sim.settings.volume) // the message stalls the frame loop
+    sdl_warning_box("cavedive", text)
+    a.audio.fade_to(1.0, 0.3)
+}
+
+// Captures and placed cameras never read or write a save, so they don't even look for the folder.
+priv fn App.find_save_path(mut a: App) needs { Sdl } {
+    if !a.capture.may_save() { return }
+    // On macOS the path comes back even if the folder couldn't be created.
+    let folder = sdl_pref_path("an1pse", "cavedive-blood") // apart from the saves of the game's C version
+    if folder is .Some(path) {
+        if sdl_path_exists(path) {
+            a.session.save_path = .Some("${path}save.bin")
+            a.session.settings_path = .Some("${path}settings.txt")
+            return
+        }
+    }
+    let why = sdl_error()
+    a.warn_player("No folder to save in, so this game won't be saved: $why")
+}
+
+/// Only if they changed. Losing a preference isn't worth a message that stops the game: settings_write says why.
+pub fn App.save_settings(mut a: App) needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(path) = a.session.settings_path.clone() else { return }
+    if a.sim.settings == a.session.saved_settings { return }
+    if settings_write(a.sim.settings, path) { a.session.saved_settings = a.sim.settings }
+}
+
+priv fn App.save_to(a: App, path: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    save_write(a.sim, path, a.sim.player.position, a.sim.camera.yaw, a.sim.camera.pitch)
+}
+
+pub fn App.save_game(mut a: App) needs { Sdl, std.sys.Fs, std.sys.Stdio } {
+    let .Some(path) = a.session.save_path.clone() else { return }
+    if a.save_to(path) { return }
+    a.warn_player("Couldn't save the game to $path. If the disk is full, free some space before you close this message: the game then tries once more.")
+    if a.save_to(path) { return }
+    a.warn_player("The game still couldn't be saved. An earlier save is unchanged.")
+}
+
+/// Where a save that can't be loaded goes: the first free name of save.bad, save.bad.2 and so on.
+priv fn bad_save_name(save_path: str) -> str needs { Sdl } {
+    let folder: view str = save_path[0..save_path.len() - "save.bin".len()]
+    let bad = "${folder}save.bad"
+    let n: u64 = 2
+    while sdl_path_exists(bad) {
+        bad = "${folder}save.bad.$n"
+        n += 1
+    }
+    bad
+}
+
+priv fn App.set_bad_save_aside(mut a: App, path: str) needs { Sdl } {
+    let bad = bad_save_name(path)
+    if sdl_rename_path(path, bad) {
+        a.warn_player("Couldn't load the save. It is now $bad, and a new game starts.")
+        return
+    }
+    let why = sdl_error()
+    a.session.save_path = .None
+    a.warn_player("Couldn't load $path or move it away, so it stays and this game won't be saved: $why")
+}
+
+// Puts the player at the spawn point, facing the machine, with a floor to stand on.
+priv fn App.respawn(mut a: App) needs { Gl } {
+    if spawn_floor_mend(mut a.sim) is .Some(floor) { a.rebuild_around(floor) }
+    a.sim.camera.init()
+    player_spawn(mut a.sim.player, mut a.sim.camera, spawn_point())
+}
+
+// The machine takes its fee, the carried mineral stays in a cache at the feet, and the player starts again.
+priv fn App.lose(mut a: App) needs { Gl } {
+    a.rules.lost(a.audio.bank)
+    let fell = block_containing(a.sim.player.position)
+    for changed in loss_settle(mut a.sim, fell) { a.rebuild_around(changed) }
+    a.edit.cancel(mut a.sim.combat)
+    specters_calm(mut a.sim.specters)
+    a.session.hurt = 0.0
+    a.respawn()
+}
+
+/// In claimed territory at the eye the dark meter refills. Elsewhere the lantern burns fuel, and without any light of
+/// the player's own the meter drains.
+pub fn App.survival_update(mut a: App, dt: f32) needs { Gl } {
+    let eye = block_containing(a.sim.camera.position)
+    let claimed = territory_claimed(a.sim.light, a.sim.world, eye.x, eye.y, eye.z)
+    a.sim.game.survive(claimed, a.session.hurt > 0.0, dt)
+    a.session.hurt = std.f32.max(a.session.hurt - dt, 0.0)
+    if a.sim.game.lost() { a.lose() }
+}
+
+/// A specter's hit.
+pub fn App.hurt_player(mut a: App) {
+    a.rules.specter_hit(a.audio.bank)
+    a.sim.game.hit()
+    a.session.hurt = HURT_TIME
+}
+
+/// What a hit a moment ago adds to the darkness effect.
+pub fn Session.flinch(s: Session) -> f32 {
+    FLINCH_DARK * std.f32.max(s.hurt - (HURT_TIME - FLINCH_TIME), 0.0) / FLINCH_TIME
+}
+
+// What every session starts with, once its world is in place.
+priv fn App.begin_session(mut a: App) needs { Sdl } {
+    a.session.hurt = 0.0
+    a.sim.combat.reset()
+    specters_reset(mut a.sim, session_seed(), a.sim.player.position)
+    a.rules.reset(a.sim.world, session_seed())
+}
+
+priv fn App.new_game(mut a: App) needs { Gl } {
+    a.sim.world.generate(WORLD_SEED)
+    a.sim.caches.clear()
+    a.sim.ladders.clear()
+    a.sim.beacons.clear()
+    a.sim.game = Game.fresh()
+    light_rebuild_all(mut a.sim.light, a.sim.world)
+    a.respawn()
+}
+
+// Puts back the saved game, if there is one that can be loaded.
+priv fn App.load_game(mut a: App) -> bool needs { Sdl, std.sys.Fs } {
+    let .Some(path) = a.session.save_path.clone() else { return false }
+    if !sdl_path_exists(path) { return false }
+    let .Some(place) = save_read(mut a.sim, path) else {
+        a.set_bad_save_aside(path)
+        return false
+    }
+    // A float clock runs unevenly after some hours and stops after days. Nothing that reads it outlives a session.
+    a.sim.game.game_time = 0.0
+    a.sim.camera.init()
+    player_spawn(mut a.sim.player, mut a.sim.camera, place.feet)
+    a.sim.camera.yaw = place.yaw % 360.0 // a huge angle would be too coarse to turn
+    a.sim.camera.pitch = place.pitch
+    a.sim.camera.turn() // a key press can aim before the first frame does this
+    true
+}
+
+/// Finds the save's path, then loads the save or starts a new game.
+pub fn App.session_start(mut a: App) needs { Sdl, Gl, std.sys.Fs } {
+    a.find_save_path()
+    if a.session.settings_path is .Some(path) { a.sim.settings = settings_read(path) }
+    a.session.saved_settings = a.sim.settings
+    if !a.load_game() { a.new_game() }
+    a.begin_session()
+}
+
+/// Deletes the save and starts a new game. upload_world must follow.
+pub fn App.session_restart(mut a: App) needs { Sdl, Gl } {
+    a.audio.fade_out_now(mut a.rules.mixer, a.sim.settings.volume) // the world's rebuild stalls the frame loop
+    if a.session.save_path is .Some(path) {
+        if !sdl_remove_path(path) { sdl_log("Couldn't delete the old save: ${sdl_error()}") } // no save to delete is fine
+    }
+    a.new_game()
+    a.begin_session()
+}
+
+/// Sends the whole world to the GPU, after it was replaced.
+pub fn App.upload_world(mut a: App) needs { Sdl, Gl, std.sys.Stdio } {
+    app_say("Meshing Chunks...")
+    a.light_texture.upload_all(mut a.sim.light)
+    let vertices = a.chunks.rebuild_all(a.sim.world, a.sim.beacons)
+    app_say("Chunks Built! $vertices vertices. Firing up world.")
+    // Mouse motion from the seconds this took must not turn the new view.
+    Sdl.pump_events()
+    Sdl.flush_event(SDL_EVENT_MOUSE_MOTION)
+    a.audio.fade_to(1.0, 0.3)
+}

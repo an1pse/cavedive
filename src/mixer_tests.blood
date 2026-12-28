@@ -1,0 +1,145 @@
+namespace cave
+
+priv fn mix_near(a: f32, e: f32, eps: f64) -> bool { std.f64.abs(a.to_f64() - e.to_f64()) <= eps }
+
+// Drip is 1000 ones, a one-shot; Beam is one cycle of a sine, 441 long and seamless, a loop.
+priv fn mix_test_bank() -> SoundBank {
+    let ones: Vec<f32> = Vec.filled(1000, 1.0)
+    let ramp: Vec<f32> = []
+    for i in 0..441 { ramp.push(sin(2.0 * PI * i.to_f32() / 441.0)) }
+    let bank = SoundBank.new()
+    bank.add(.Drip, MixSound { samples: ones, loops: false })
+    bank.add(.Beam, MixSound { samples: ramp, loops: true })
+    bank
+}
+
+priv fn mix_test_listener(x: f32, y: f32, z: f32) -> MixListener { MixListener { position: v3(x, y, z), right: v3(1.0, 0.0, 0.0) } }
+
+priv fn mix_test_once(mut m: Mixer, bank: SoundBank, gain: f32) -> Option<VoiceId> {
+    m.play(bank, .Drip, 0, gain, .None, 0.0)
+}
+
+priv fn mix_test_loop(mut m: Mixer, bank: SoundBank, gain: f32) -> Option<VoiceId> {
+    m.play(bank, .Beam, 0, gain, .None, 0.0)
+}
+
+test "a one-shot fades in, plays, fades out and frees itself" {
+    let bank = mix_test_bank()
+    let m = Mixer.new()
+    let out: Vec<f32> = Vec.filled(4000, 0.0)
+    let .Some(v) = mix_test_once(mut m, bank, 0.5) else {
+        assert false
+        return
+    }
+    m.mix(bank, mix_test_listener(0.0, 0.0, 0.0), 1.0, mut out)
+    assert mix_near(out[0], 0.0, 0.000001) // fades in from silence
+    assert mix_near(out[2 * 500], 0.5 * cos(PI / 4.0), 0.0001) // centred, full gain mid-sound
+    assert mix_near(out[2 * 999], 0.0, 0.01) // ends near silence
+    assert !m.playing(v) // a one-shot frees itself
+    m.stop(v)
+    m.set_gain(v, 9.0) // a stale id: no effect, no crash
+    m.move_to(v, v3(1.0, 2.0, 3.0))
+    m.offset(v, 0.5)
+}
+
+test "distance and pan curves" {
+    assert mix_near(mix_distance_gain(1.0, 16.0), 1.0, 0.000001)
+    assert mix_near(mix_distance_gain(4.0, 16.0), 0.5, 0.000001)
+    assert mix_near(mix_distance_gain(16.0, 16.0), 0.0, 0.000001)
+    assert mix_near(mix_distance_gain(40.0, 16.0), 0.0, 0.000001)
+    assert mix_distance_gain(14.0, 16.0) < 2.0 / 14.0 // fading
+    assert mix_distance_gain(14.0, 16.0) > 0.0
+    let right = v3(1.0, 0.0, 0.0)
+    let p = mix_pan_gains(V3 {}, right, v3(5.0, 0.0, 0.0))
+    assert p.y > 0.99 && p.x < 0.01 // right
+    p = mix_pan_gains(V3 {}, right, v3(-5.0, 0.0, 0.0))
+    assert p.x > 0.99 && p.y < 0.01 // left
+    p = mix_pan_gains(V3 {}, right, v3(0.0, 0.0, -5.0))
+    assert mix_near(p.x, p.y, 0.00001) // ahead: centred
+    p = mix_pan_gains(V3 {}, right, v3(3.0, 0.0, -3.0))
+    assert mix_near(p.x * p.x + p.y * p.y, 1.0, 0.00001) // equal power
+    assert p.y > p.x
+    // a sound at the listener's position
+    p = mix_pan_gains(v3(3.0, 4.0, 5.0), right, v3(3.0, 4.0, 5.0))
+    assert p.x == p.x && p.y == p.y
+    assert mix_near(p.x, p.y, 0.000001)
+    assert mix_near(mix_distance_gain(0.0, 16.0), 1.0, 0.000001)
+}
+
+test "a sound placed on the listener is centred and at full gain" {
+    let bank = mix_test_bank()
+    let m = Mixer.new()
+    let out: Vec<f32> = Vec.filled(2000, 0.0)
+    let _ = m.play(bank, .Drip, 0, 1.0, .Some(v3(3.0, 4.0, 5.0)), 16.0)
+    m.mix(bank, mix_test_listener(3.0, 4.0, 5.0), 1.0, mut out)
+    assert out[2 * 500] == out[2 * 500] // no NaN
+    assert mix_near(out[2 * 500], out[2 * 500 + 1], 0.000001) // centred
+    assert mix_near(out[2 * 500], 0.7071068, 0.0001) // at full distance gain
+}
+
+test "a loop wraps without a jump, and a stop fades" {
+    let bank = mix_test_bank()
+    let l = mix_test_listener(0.0, 0.0, 0.0)
+    let m = Mixer.new()
+    let .Some(v) = mix_test_loop(mut m, bank, 1.0) else {
+        assert false
+        return
+    }
+    let big: Vec<f32> = Vec.filled(8820, 0.0)
+    m.mix(bank, l, 1.0, mut big)
+    let worst: f32 = 0.0
+    for k in 300..4409 { worst = std.f32.max(worst, std.f32.abs(big[2 * k + 2] - big[2 * k])) }
+    assert worst < 0.02 // no jump at any wrap
+    assert m.playing(v)
+    m.stop(v)
+    m.mix(bank, l, 1.0, mut big)
+    for k in 0..4409 { assert std.f32.abs(big[2 * k + 2] - big[2 * k]) < 0.02 } // the stop fades
+    assert !m.playing(v)
+    assert mix_near(big[2 * 400], 0.0, 0.000001) // and is gone
+}
+
+test "with the pool full, a quiet voice is given up" {
+    let bank = mix_test_bank()
+    let l = mix_test_listener(0.0, 0.0, 0.0)
+    let m = Mixer.new()
+    let .Some(loud) = mix_test_loop(mut m, bank, 1.0) else {
+        assert false
+        return
+    }
+    let last: Option<VoiceId> = .None
+    for i in 0..MIX_VOICES + 10 { last = mix_test_once(mut m, bank, 0.05 + 0.001 * i.to_f32()) }
+    assert m.playing(loud) // the loud loop survives the burst
+    assert last.is_some()
+    if last is .Some(v) { assert m.playing(v) } // and a newer one-shot took a quiet voice
+    let out: Vec<f32> = Vec.filled(512, 0.0)
+    m.mix(bank, l, 1.0, mut out) // no crash
+    // a one-shot quieter than every loop does not push a loop out
+    m.reset()
+    assert !m.playing(loud)
+    for _ in 0..MIX_VOICES { let _ = mix_test_loop(mut m, bank, 0.5) }
+    assert !m.playing(loud) // the slot's next use has another id
+    assert mix_test_once(mut m, bank, 0.1).is_none()
+    assert mix_test_once(mut m, bank, 0.9).is_some() // a louder one does
+}
+
+test "the master ramps inside the block" {
+    let bank = mix_test_bank()
+    let l = mix_test_listener(0.0, 0.0, 0.0)
+    let m = Mixer.new()
+    let _ = mix_test_once(mut m, bank, 1.0)
+    let quiet: Vec<f32> = Vec.filled(200, 9.0)
+    m.mix(bank, l, 0.0, mut quiet) // silent master
+    for i in 0..200 { assert quiet[i] == 0.0 }
+    let out: Vec<f32> = Vec.filled(800, 0.0)
+    m.mix(bank, l, 1.0, mut out) // ramps up inside the block, no step
+    for k in 0..399 { assert std.f32.abs(out[2 * k + 2] - out[2 * k]) < 0.01 }
+    assert out[2 * 399] > 0.5
+}
+
+test "a sound that isn't loaded doesn't play" {
+    let m = Mixer.new()
+    assert m.play(SoundBank.new(), .Drip, 0, 1.0, .None, 0.0).is_none()
+    let bank = mix_test_bank()
+    assert m.play(bank, .Drip, 1, 1.0, .None, 0.0).is_none()
+    assert m.play(bank, .Drip, -1, 1.0, .None, 0.0).is_none()
+}

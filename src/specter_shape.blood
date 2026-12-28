@@ -1,0 +1,224 @@
+namespace cave
+
+// The ringed shroud: a torn hollow cloak with two long arms, split down the front, trailing strands, with orbs climbing inside
+// the split and a ring of them circling it. Its cubes and orbs are about the foot of the body, y up and the front towards +z.
+
+pub const SHROUD_BODY: u8 = 0
+pub const SHROUD_LEFT_ARM: u8 = 1
+pub const SHROUD_RIGHT_ARM: u8 = 2
+pub const SHROUD_HEM: u8 = 3
+pub const SHROUD_STRAND: u8 = 4
+
+pub const SHROUD_MAX_CUBES: u64 = 1200
+pub const SHROUD_ORBS: u64 = 13 // 5 inside, 8 in the ring
+
+/// edge: 0 inside .. 1 loose; h, k: random. along: down an arm, the hem or a strand. On a strand, h is shared by the whole
+/// strand and k is how far below its root the cube hangs.
+@derive(Copy, Eq, Show)
+pub struct ShroudCube {
+    pub at: V3
+    pub size: f32
+    pub edge: f32
+    pub h: f32
+    pub k: f32
+    pub along: f32
+    pub part: u8
+}
+
+@derive(Copy, Eq, Show)
+pub struct ShroudOrb {
+    pub at: V3
+    pub radius: f32
+}
+
+priv const CUBE: f32 = 0.056 // the lattice step, and about a cube's size
+priv const SHELL_SEED: u32 = 5
+priv const RAGGED: f32 = 0.42 // how readily cubes are torn out
+priv const STRAND_STEP: f32 = 0.036 // between a strand's cubes, and the size of its first
+priv const ORB_CLIMB_SPEED: f32 = 0.07 // of the inner orbs, climbs/s
+priv const RING_SPEED_CALM: f32 = 0.5 // radians/s
+priv const RING_SPEED_HUNT: f32 = 2.5
+priv const RING_RADIUS: f32 = 0.62
+priv const RING_WIDENING: f32 = 0.17
+
+/// dist is negative inside.
+@derive(Copy)
+priv struct ShroudSurface {
+    dist: f32
+    t: f32
+    part: u8
+}
+
+/// mulberry32, from 0 to 1.
+priv fn shroud_chance(mut state: u32) -> f32 {
+    state = state.wrapping_add(0x6D2B79F5)
+    let t = state
+    t = (t ^ (t >> 15)).wrapping_mul(t | 1)
+    t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61))
+    ((t ^ (t >> 14)) >> 8).to_f32() / 16777216.0
+}
+
+@derive(Copy)
+priv struct ShroudCapsule {
+    a: V3
+    b: V3
+    ra: f32
+    rb: f32
+    part: u8
+}
+
+// Shoulder to elbow to hand.
+priv const ARM_CAPSULES: [ShroudCapsule; 4] = [
+    ShroudCapsule { a: V3 { x: -0.25, y: 1.55, z: 0.05 }, b: V3 { x: -0.52, y: 1.15, z: 0.12 }, ra: 0.08, rb: 0.055, part: SHROUD_LEFT_ARM }
+    ShroudCapsule { a: V3 { x: -0.52, y: 1.15, z: 0.12 }, b: V3 { x: -0.5, y: 0.6, z: 0.2 }, ra: 0.055, rb: 0.03, part: SHROUD_LEFT_ARM }
+    ShroudCapsule { a: V3 { x: 0.25, y: 1.55, z: 0.05 }, b: V3 { x: 0.52, y: 1.15, z: 0.12 }, ra: 0.08, rb: 0.055, part: SHROUD_RIGHT_ARM }
+    ShroudCapsule { a: V3 { x: 0.52, y: 1.15, z: 0.12 }, b: V3 { x: 0.5, y: 0.6, z: 0.2 }, ra: 0.055, rb: 0.03, part: SHROUD_RIGHT_ARM }
+]
+
+/// The nearest of the arms' capsules.
+priv fn shroud_arms(p: V3) -> ShroudSurface {
+    let best = ShroudSurface { dist: std.f32.INFINITY, t: 0.0, part: SHROUD_BODY }
+    for i in 0..4 {
+        let c = ARM_CAPSULES[i]
+        let d = c.b.sub(c.a)
+        let q = p.sub(c.a)
+        let t = std.f32.min(std.f32.max(q.dot(d) / d.norm2(), 0.0), 1.0)
+        let dist = q.distance(d.scale(t)) - fma(c.rb - c.ra, t, c.ra)
+        if dist < best.dist { best = ShroudSurface { dist, t, part: c.part } }
+    }
+    best
+}
+
+/// The cloak and the arms together.
+priv fn shroud_surface(p: V3) -> ShroudSurface {
+    let s = ShroudSurface { dist: std.f32.INFINITY, t: 0.0, part: SHROUD_BODY }
+    let a = atan2(p.z, p.x)
+    let u = (2.15 - p.y) / 1.75 // 0 at the crown of the hood, 1 at the hem
+    if u >= 0.0 && u < fma(0.1, sin(a * 9.0), fma(0.16, sin(fma(a, 5.0, 1.0)), 1.0)) {
+        let radius = if u < 0.2 {
+            fma(0.2, std.f32.sqrt(u / 0.2), 0.02)
+        } else {
+            fma(0.3, pow(std.f32.min(1.0, (u - 0.2) / 0.8), 1.3), 0.22)
+        }
+        let r = std.f32.hypot(p.x, p.z * 1.25)
+        let split = 0.15 * sin(PI * std.f32.min(1.0, std.f32.max(0.0, (2.02 - p.y) / 1.2)))
+        if !(p.z > 0.0 && p.x.abs() < split) {
+            s = ShroudSurface {
+                dist: std.f32.max(r - radius, radius - 0.09 - r)
+                t: std.f32.max(0.0, u - 0.45)
+                part: if p.y < 1.1 { SHROUD_HEM } else { SHROUD_BODY }
+            }
+        }
+    }
+    let arm = shroud_arms(p)
+    if arm.dist < s.dist { arm } else { s }
+}
+
+@derive(Copy)
+priv struct ShroudStrandRoot {
+    root: V3
+    length: f32
+}
+
+priv const STRANDS: [ShroudStrandRoot; 5] = [
+    ShroudStrandRoot { root: V3 { x: -0.5, y: 0.58, z: 0.2 }, length: 0.4 } // the hands'
+    ShroudStrandRoot { root: V3 { x: 0.5, y: 0.58, z: 0.2 }, length: 0.4 }
+    ShroudStrandRoot { root: V3 { x: -0.3, y: 0.42, z: 0.1 }, length: 0.3 } // the hem's
+    ShroudStrandRoot { root: V3 { x: 0.3, y: 0.42, z: -0.05 }, length: 0.32 }
+    ShroudStrandRoot { root: V3 { x: 0.05, y: 0.4, z: 0.25 }, length: 0.3 }
+]
+
+/// The same cubes every time, at most SHROUD_MAX_CUBES of them.
+pub fn shroud_build() -> Vec<ShroudCube> {
+    let out: Vec<ShroudCube> = Vec.with_capacity(SHROUD_MAX_CUBES)
+    let rng = SHELL_SEED
+    // A ragged shell of cubes, two deep.
+    let y: f32 = 0.15
+    while y < 2.35 {
+        let x: f32 = -0.9
+        while x <= 0.9 {
+            let z: f32 = -0.55
+            while z <= 0.55 {
+                let at = v3(x, y, z)
+                z += CUBE
+                let s = shroud_surface(at)
+                let edge = 1.0 + s.dist / CUBE // 1 at the surface
+                if s.dist > 0.0 || edge < -1.0 { continue }
+                let e = std.f32.max(0.0, edge)
+                let cloak = s.part == SHROUD_BODY || s.part == SHROUD_HEM
+                // Torn most at the hem, and the right arm more than the left.
+                let tear = (if cloak { 0.9 } else { s.part.to_f32() * 0.3 }) * (if s.t > 0.0 { s.t } else { 0.3 })
+                if shroud_chance(mut rng) < RAGGED * fma(0.75, e, 0.25) * (0.5 + tear) { continue }
+                let size = CUBE * fma(shroud_chance(mut rng), 0.5, 0.8)
+                e *= if shroud_chance(mut rng) < 0.5 { 1.0 } else { 0.25 }
+                let h = shroud_chance(mut rng)
+                let k = shroud_chance(mut rng)
+                if out.len() < SHROUD_MAX_CUBES {
+                    out.push(ShroudCube { at, size, edge: std.f32.min(e, 1.0), h, k, along: s.t, part: s.part })
+                }
+            }
+            x += CUBE
+        }
+        y += CUBE
+    }
+
+    for j in 0..5 {
+        let strand = STRANDS[j]
+        let cubes = (strand.length / STRAND_STEP).to_u64()
+        for i in 0..cubes {
+            if (i * 7 + j + 1) % 9 == 0 { continue } // a break
+            let u = i.to_f32() / cubes.to_f32()
+            let drop = strand.length * u
+            let at = v3(strand.root.x, strand.root.y - drop, strand.root.z)
+            if out.len() < SHROUD_MAX_CUBES {
+                out.push(ShroudCube {
+                    at
+                    size: STRAND_STEP * fma(-0.45, u, 1.0)
+                    edge: 0.0
+                    h: (j + 1).to_f32() / 8.0
+                    k: drop
+                    along: u
+                    part: SHROUD_STRAND
+                })
+            }
+        }
+    }
+    out
+}
+
+priv fn ring_at(time: f32, i: u64, speed: f32, radius: f32) -> V3 {
+    let n = i.to_f32()
+    let a = fma(0.25, sin(n * 2.7), fma(n / 8.0 * 2.0, PI, time * speed))
+    let r = fma(0.05, sin(fma(n, 1.9, time)), radius)
+    v3(r * cos(a), fma(r * 0.34, sin(a), fma(0.16, cos(a), 1.33)), fma(r * 0.9, sin(a), 0.04))
+}
+
+priv const RING_SIZE: [f32; 8] = [0.066, 0.034, 0.05, 0.03, 0.06, 0.038, 0.03, 0.052]
+
+pub fn shroud_orbs(time: f32, anger: f32, seed: u32) -> [ShroudOrb; 13] {
+    let out: [ShroudOrb; 13] = [ShroudOrb { at: V3 {}, radius: 0.0 }; 13]
+    let now = fma(seed.to_f32(), 1.7, time)
+    let swell = fma(0.1, anger, 1.0)
+    for i in 0..SHROUD_ORBS {
+        let at = V3 {}
+        let radius: f32 = 0.0
+        if i < 5 { // climbing inside the split, fading in at the bottom and out at the top
+            let n = i.to_f32()
+            let u = fma(now, ORB_CLIMB_SPEED, n / 5.0)
+            u -= std.f32.floor(u)
+            at = v3(0.05 * sin(fma(n, 2.3, now * 0.7)), fma(1.15, u, 0.75), fma(0.04, cos(n * 3.0), 0.12))
+            radius = (0.05 + 0.035 * ((i * 2) % 3).to_f32() / 2.0) * std.f32.min(1.0, std.f32.min(6.0 * u, 6.0 * (1.0 - u)))
+        } else {
+            // Both rings, and between them by the anger: one angle at a changing speed would leap with a large time.
+            let calm = ring_at(now, i - 5, RING_SPEED_CALM, RING_RADIUS)
+            let hunt = ring_at(now, i - 5, RING_SPEED_HUNT, RING_RADIUS + RING_WIDENING)
+            at = v3(calm.x + anger * (hunt.x - calm.x), calm.y + anger * (hunt.y - calm.y), calm.z + anger * (hunt.z - calm.z))
+            radius = RING_SIZE[i - 5]
+        }
+        out[i] = ShroudOrb {
+            at
+            radius: std.f32.max(radius, 0.0) * swell * fma(0.06, sin(fma(now, 4.0, at.y * 9.0)), 1.0)
+        }
+    }
+    out
+}

@@ -1,0 +1,266 @@
+namespace cave
+
+// Walking, climbing and flying, against the blocks.
+
+priv const PLAYER_HEIGHT: f32 = 1.8
+priv const EYE_HEIGHT: f32 = 1.62
+priv const WALK_SPEED: f32 = 4.5
+priv const CLIMB_SPEED: f32 = 3.0
+priv const FLY_SPEED: f32 = 10.0
+priv const GRAVITY: f32 = 28.0
+priv const JUMP_SPEED: f32 = 9.0 // apex about 1.45 blocks
+priv const TERMINAL_SPEED: f32 = 50.0
+priv const STEP_RATE: f32 = 240.0 // physics sub-steps per second
+priv const PLAYER_SKIN: f32 = 0.001 // gap kept between the player and a block face
+priv const CROUCH_SPEED: f32 = 2.0
+priv const CROUCH_CLIMB: f32 = 1.5
+priv const CROUCH_EYE: f32 = 1.1
+priv const CROUCH_TIME: f32 = 0.12 // seconds for the eye to go all the way down or up
+priv const QUIET_FALL: f32 = 3.0 // a crouched landing from no higher than this is silent
+priv const LANDING_MIN: f32 = 0.1 // a smaller drop is the player settling, not landing
+priv const MOVE_HEARD: f32 = 0.1 // blocks/s: slower than this makes no noise
+
+/// The movement keys that are down.
+@derive(Copy)
+pub struct Keys {
+    pub forward: bool = false
+    pub back: bool = false
+    pub left: bool = false
+    pub right: bool = false
+    pub jump: bool = false
+    pub down: bool = false // sinks while flying
+    pub crouch: bool = false
+}
+
+// The first and last block whose unit cube overlaps the open interval (lo, hi), on each axis.
+priv fn player_block_range(lo: V3, hi: V3) -> (Cell, Cell) {
+    let first = block_containing(lo)
+    let last = Cell {}
+    for a in 0..3 { last = last.with(a, std.i32.saturating_sub(std.f32.ceil(hi.at(a) + 0.5).to_i32(), 1)) }
+    (first, last)
+}
+
+priv fn player_bounds(position: V3) -> (V3, V3) {
+    let p = position
+    (
+        v3(p.x - PLAYER_HALF_WIDTH, p.y, p.z - PLAYER_HALF_WIDTH),
+        v3(p.x + PLAYER_HALF_WIDTH, p.y + PLAYER_HEIGHT, p.z + PLAYER_HALF_WIDTH),
+    )
+}
+
+priv fn player_solid_in_box(w: World, lo: V3, hi: V3) -> bool {
+    let (first, last) = player_block_range(lo, hi)
+    for x in first.x..=last.x {
+        for y in first.y..=last.y {
+            for z in first.z..=last.z {
+                if w.blocks_player(x, y, z) { return true }
+            }
+        }
+    }
+    false
+}
+
+// Standing means a solid block within two skins below the feet.
+priv fn player_standing(p: Player, w: World) -> bool {
+    let (lo, hi) = player_bounds(p.position)
+    player_solid_in_box(w, v3(lo.x, lo.y - 2.0 * PLAYER_SKIN, lo.z), v3(hi.x, lo.y, hi.z))
+}
+
+/// In a wall ladder's cell, or with the feet right on top of one. The top counts by the same two skins as standing, so that
+/// it holds the player level with the ledge, instead of dropping them back into the cell over and over.
+pub fn Player.on_ladder(p: Player, w: World) -> bool {
+    let (lo, hi) = player_bounds(p.position)
+    let (first, last) = player_block_range(v3(lo.x, lo.y - 2.0 * PLAYER_SKIN, lo.z), hi)
+    for x in first.x..=last.x {
+        for y in first.y..=last.y {
+            for z in first.z..=last.z {
+                if block_is_wall_ladder(w.get(x, y, z)) { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn player_ladder_holds(p: Player, w: World) -> bool { !p.flying && !p.jumped_off && p.on_ladder(w) }
+
+priv fn player_sync_camera(p: Player, mut cam: Camera) {
+    let eye = fma(-(EYE_HEIGHT - CROUCH_EYE), p.crouch, EYE_HEIGHT)
+    cam.position = p.position.add(v3(0.0, eye, 0.0))
+}
+
+// Moves along one axis, then backs out of the first solid block the move ran into.
+priv fn player_move_axis(mut p: Player, w: World, axis: u64, delta: f32) {
+    if delta == 0.0 { return }
+    p.position = p.position.with(axis, p.position.at(axis) + delta)
+
+    let (lo, hi) = player_bounds(p.position)
+    let (first, last) = player_block_range(lo, hi)
+    let limit: Option<i32> = .None
+    for x in first.x..=last.x {
+        for y in first.y..=last.y {
+            for z in first.z..=last.z {
+                if !w.blocks_player(x, y, z) { continue }
+                let c = cell(x, y, z).at(axis)
+                let near = limit ?? c
+                limit = .Some(if delta > 0.0 { std.num.min(c, near) } else { std.num.max(c, near) })
+            }
+        }
+    }
+    let .Some(block) = limit else { return }
+
+    let below = if axis == 1 { 0.0 } else { PLAYER_HALF_WIDTH } // extent from position toward -axis
+    let above = if axis == 1 { PLAYER_HEIGHT } else { PLAYER_HALF_WIDTH } // extent from position toward +axis
+    let edge = if delta > 0.0 {
+        block.to_f32() - 0.5 - above - PLAYER_SKIN
+    } else {
+        block.to_f32() + 0.5 + below + PLAYER_SKIN
+    }
+    p.position = p.position.with(axis, edge)
+    p.velocity = p.velocity.with(axis, 0.0)
+}
+
+// climb, from -1 to 1, is how fast to go up a ladder that holds the player.
+priv fn player_simulate(mut p: Player, mut cam: Camera, w: World, dt: f32, climb: f32) {
+    let span = std.f32.min(dt, 0.1)
+    let steps = std.num.max(std.f32.ceil(span * STEP_RATE).to_i32(), 1)
+    let h = span / steps.to_f32()
+
+    for _ in 0..steps {
+        let climbing = player_ladder_holds(p, w)
+        if climbing {
+            p.velocity.y = climb * (if p.crouched { CROUCH_CLIMB } else { CLIMB_SPEED })
+        } else if !p.flying && !(p.on_ground && p.velocity.y <= 0.0) {
+            p.velocity.y = std.f32.max(fma(-GRAVITY, h, p.velocity.y), -TERMINAL_SPEED)
+        }
+        if p.on_ground && p.velocity.y < 0.0 { p.velocity.y = 0.0 }
+        player_move_axis(mut p, w, 1, p.velocity.y * h)
+        if climbing && climb > 0.0 && !p.on_ladder(w) { // past the top: rest on it
+            p.position.y = block_coord(p.position.y).to_f32() - 0.5 + PLAYER_SKIN
+            p.velocity.y = 0.0
+        }
+        player_move_axis(mut p, w, 0, p.velocity.x * h)
+        player_move_axis(mut p, w, 2, p.velocity.z * h)
+        let was_on_ground = p.on_ground
+        p.on_ground = !p.flying && player_standing(p, w)
+        if p.on_ground && !was_on_ground && p.peak - p.position.y > LANDING_MIN {
+            p.landed = true
+            p.fell = p.peak - p.position.y
+        }
+        p.peak = if p.on_ground || p.flying || player_ladder_holds(p, w) {
+            p.position.y
+        } else {
+            std.f32.max(p.peak, p.position.y)
+        }
+        if p.velocity.y <= 0.0 || !p.on_ladder(w) { p.jumped_off = false }
+    }
+    player_sync_camera(p, mut cam)
+}
+
+/// Moves the player as no input would, at the velocity it has.
+pub fn player_physics(mut p: Player, mut cam: Camera, w: World, dt: f32) { player_simulate(mut p, mut cam, w, dt, 0.0) }
+
+/// Walking and climbing: what player_update does with the keys, unless flying.
+pub fn player_drive(mut p: Player, mut cam: Camera, w: World, input: PlayerInput, dt: f32) {
+    let held = player_ladder_holds(p, w)
+    p.jumped = false
+    p.landed = false
+    p.crouched = input.crouch
+    let step = dt / CROUCH_TIME
+    p.crouch = if input.crouch { std.f32.min(p.crouch + step, 1.0) } else { std.f32.max(p.crouch - step, 0.0) }
+    if input.jump && (p.on_ground || held) {
+        p.jumped = true
+        p.velocity.y = JUMP_SPEED
+        p.jumped_off = held
+    }
+    // Backing down a ladder must not also walk the player out of its cells.
+    let walk = if player_ladder_holds(p, w) && !p.on_ground && input.forward < 0.0 { 0.0 } else { input.forward }
+    let heading = v3(cos(radians(cam.yaw)), 0.0, sin(radians(cam.yaw)))
+    let wish = heading.scale(walk).add(cam.right.scale(input.strafe))
+    let wish = wish.normalize().scale(if p.crouched { CROUCH_SPEED } else { WALK_SPEED })
+    p.velocity.x = wish.x
+    p.velocity.z = wish.z
+    player_simulate(mut p, mut cam, w, dt, input.forward)
+}
+
+/// Shift went down, outside a menu. From the key's event, not from its state, so that a tap shorter than a frame counts.
+pub fn Player.crouch_pressed(mut p: Player, s: Settings) {
+    if s.toggle_crouch && !p.flying { p.crouch_on = !p.crouch_on }
+}
+
+priv fn player_key_axis(plus: bool, minus: bool) -> f32 {
+    (if plus { 1.0 } else { 0.0 }) - (if minus { 1.0 } else { 0.0 })
+}
+
+/// One frame of play from the keys. jump_ready is the caller's to keep between frames, starting true.
+pub fn player_update(mut s: Sim, keys: Keys, mut jump_ready: bool, dt: f32) {
+    if !s.settings.toggle_crouch { s.player.crouch_on = false }
+    let in_menu = s.menu.open != .Closed
+    let key = if in_menu { Keys {} } else { keys }
+    // Space also selects menu items, so the press that closed a menu must not become a jump.
+    if in_menu {
+        jump_ready = false
+    } else if !key.jump {
+        jump_ready = true
+    }
+
+    let forward = player_key_axis(key.forward, key.back)
+    let strafe = player_key_axis(key.right, key.left)
+
+    if s.player.flying {
+        let lift = player_key_axis(key.jump, key.down)
+        let wish = s.camera.front.scale(forward).add(s.camera.right.scale(strafe))
+        let wish = wish.add(v3(0.0, lift, 0.0))
+        s.player.velocity = wish.normalize().scale(FLY_SPEED)
+        player_physics(mut s.player, mut s.camera, s.world, dt)
+    } else {
+        let jump = key.jump && jump_ready
+        // Jumping again at every catch would climb faster than CLIMB_SPEED, so off a ladder each jump takes a new press.
+        if jump && player_ladder_holds(s.player, s.world) { jump_ready = false }
+        let crouch = s.player.crouch_on || (!s.settings.toggle_crouch && key.crouch)
+        player_drive(mut s.player, mut s.camera, s.world, PlayerInput { forward, strafe, jump, crouch }, dt)
+    }
+}
+
+/// How far off the player is heard this frame, in blocks; 0 for silent, as the beam is. walked and climbed are blocks moved
+/// in this frame.
+pub fn Player.noise(p: Player, walked: f32, climbed: f32, dt: f32) -> f32 {
+    if p.flying { return 0.0 }
+    // Two skins of slack, so that float rounding doesn't make a drop of exactly QUIET_FALL heard.
+    if (p.jumped && !p.crouched) || (p.landed && !(p.crouched && p.fell <= QUIET_FALL + 2.0 * PLAYER_SKIN)) {
+        return NOISE_JUMP
+    }
+    let moving = MOVE_HEARD * dt
+    if !p.crouched && (walked > moving || climbed > moving) { NOISE_WALK } else { 0.0 }
+}
+
+pub fn player_spawn(mut p: Player, mut cam: Camera, feet: V3) {
+    p = Player { position: feet }
+    player_sync_camera(p, mut cam)
+}
+
+/// Places the eye at a camera position, flying, for scripted captures.
+pub fn player_place_eye(mut p: Player, mut cam: Camera, eye: V3) {
+    p = Player { position: eye.sub(v3(0.0, EYE_HEIGHT, 0.0)), flying: true }
+    player_sync_camera(p, mut cam)
+}
+
+pub fn Player.overlaps(p: Player, c: Cell) -> bool {
+    let (lo, hi) = player_bounds(p.position)
+    let (first, last) = player_block_range(lo, hi)
+    c.x >= first.x && c.x <= last.x && c.y >= first.y && c.y <= last.y && c.z >= first.z && c.z <= last.z
+}
+
+/// CAVEDIVE_DEBUG=1
+pub fn debug_enabled() -> bool needs { std.sys.Env } {
+    let .Some(value) = std.sys.Env.var("CAVEDIVE_DEBUG") else { return false }
+    value == "1"
+}
+
+/// Only with the debug switch, which the caller checks.
+pub fn Player.toggle_flying(mut p: Player) {
+    p.flying = !p.flying
+    p.crouched = false
+    p.crouch_on = false
+    p.crouch = 0.0
+    p.velocity = V3 {}
+}

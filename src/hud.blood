@@ -1,0 +1,331 @@
+namespace cave
+
+// What is drawn over the world while no menu is open: what the player carries, the compass, the crosshair and the dark meter.
+
+// Sizes are in font pixels; the HUD's scale turns them into whole screen pixels.
+priv const HUD_MIN_SCALE: i32 = 2
+priv const HUD_SCREEN_FONT_PIXELS: i32 = 270 // screen height in font pixels, above the minimum scale
+priv const HUD_INSET: i32 = 6
+priv const HUD_CELL_H: i32 = 7 // as tall as a glyph
+priv const HUD_COUNT_GAP: i32 = 4 // between the flame, the carried count, the lamps, the ladders and the beacons
+// The plate that they stand on: a dark window in a rim of worn metal, whose ends are wide enough for a screw.
+priv const HUD_PLATE_H: i32 = HUD_CELL_H + 6
+priv const HUD_PLATE_INSET: i32 = 4
+priv const HUD_PLATE_END: i32 = 5
+priv const HUD_PLATE_PAD: i32 = 3
+priv const HUD_GLASS_W: i32 = 5 // the lantern's glass
+priv const HUD_GLASS_H: i32 = HUD_FUEL_STEPS + 2
+priv const HUD_FUEL_STEPS: i32 = 6 // whole font pixels of flame inside it
+priv const HUD_ICON_W: i32 = 4 // the lamp icon, as tall as a glyph
+priv const HUD_ICON_H: i32 = HUD_CELL_H
+priv const HUD_ICON_GAP: i32 = 1 // between an icon and its count
+priv const HUD_LADDER_ICON_SIZE: i32 = 6 // square, on the same baseline
+// The lamp icon shows only the flame and the post of the lamp's tile, in texels: whole ones at scale 2, two per font pixel.
+priv const HUD_ICON_TILE_X: i32 = 4
+priv const HUD_ICON_TILE_Y: i32 = 1
+priv const HUD_LADDER_ICON_TILE_X: i32 = 2 // the ladder icon is its tile's two rails and the top three rungs
+priv const HUD_LADDER_ICON_TILE_Y: i32 = 0
+priv const HUD_BEACON_ICON_W: i32 = 4 // the beacon icon is the middle of tile 19, post and gem, as tall as a glyph
+priv const HUD_BEACON_ICON_TILE_X: i32 = 4
+priv const HUD_BEACON_ICON_TILE_Y: i32 = 1
+priv const HUD_ICON_TEXELS: i32 = 2 // per font pixel
+priv const HUD_ICON_NUDGE: f32 = 1.0 / 16.0 // keeps pixel centres off the borders between texels at odd scales
+priv const HUD_CROSSHAIR_SIZE: i32 = 9
+priv const HUD_CROSSHAIR_THICKNESS: i32 = 1
+priv const HUD_RING_SIZE: i32 = 15 // the square around the crosshair that fills up while digging
+priv const HUD_RING_THICKNESS: i32 = 1
+
+priv const HUD_DARK_SCALE: i32 = 2 // of its letters, times the HUD's
+priv const HUD_DARK_LAST: f32 = 0.25 // the word pulses below this
+priv const HUD_DARK_PULSE: f32 = 5.0 // radians per second
+priv const HUD_DARK_TOP_PERCENT: i32 = 22 // of the screen height
+priv const HUD_DARK_OUT_ALPHA: f32 = 0.25 // of a letter that has gone out
+
+// The compass strip, centred at the top. All of it is drawn from compass_marks and compass_heading.
+priv const HUD_COMPASS_WIDTH_PERCENT: f32 = 47.0 // of the screen width
+priv const HUD_COMPASS_BAND_H: i32 = 11
+priv const HUD_COMPASS_TICK_STEP: i32 = 15 // degrees
+priv const HUD_COMPASS_TICK_H: i32 = 2
+priv const HUD_COMPASS_TALL_TICK_H: i32 = 4 // every 45 degrees
+priv const HUD_COMPASS_LETTER_Y: i32 = 3 // under the ticks
+priv const HUD_COMPASS_CENTRE_H: i32 = 3
+priv const HUD_COMPASS_MARK_SIZE: i32 = 7 // odd: a diamond is as wide as it is tall, with a point in the middle
+priv const HUD_COMPASS_ARROW_ZONE: i32 = 4 // between the band and the markers, and under them: room for a vertical arrow
+priv const HUD_COMPASS_ARROW_GAP: i32 = 1 // between a marker and its pin arrow
+priv const HUD_COMPASS_LETTERS: [str; 4] = ["N", "E", "S", "W"]
+
+priv const HUD_FUEL_COLOR: V4 = V4 { x: 255.0 / 255.0, y: 180.0 / 255.0, z: 90.0 / 255.0, w: 1.0 }
+priv const HUD_COUNT_COLOR: V4 = V4 { x: 242.0 / 255.0, y: 234.0 / 255.0, z: 216.0 / 255.0, w: 1.0 }
+priv const HUD_FULL_COLOR: V4 = V4 { x: 255.0 / 255.0, y: 110.0 / 255.0, z: 70.0 / 255.0, w: 1.0 }
+priv const HUD_FLAME_TIP: V4 = V4 { x: 255.0 / 255.0, y: 236.0 / 255.0, z: 170.0 / 255.0, w: 1.0 }
+priv const HUD_GLASS: V4 = V4 { x: 92.0 / 255.0, y: 96.0 / 255.0, z: 100.0 / 255.0, w: 1.0 }
+// dim, or it would outshine what it holds
+priv const HUD_PLATE: V4 = V4 { x: 112.0 / 255.0, y: 104.0 / 255.0, z: 85.0 / 255.0, w: 1.0 }
+priv const HUD_PLATE_WINDOW: V4 = V4 { x: 14.0 / 255.0, y: 13.0 / 255.0, z: 12.0 / 255.0, w: 1.0 }
+priv const HUD_ICON_TINT: V4 = V4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
+priv const HUD_DARK_COLOR: V4 = V4 { x: 159.0 / 255.0, y: 199.0 / 255.0, z: 255.0 / 255.0, w: 1.0 }
+priv const HUD_DARK_EDGE: V4 = V4 { x: 0.0, y: 0.0, z: 0.0, w: 0.8 }
+priv const HUD_CROSSHAIR_COLOR: V4 = V4 { x: 1.0, y: 1.0, z: 1.0, w: 0.8 }
+priv const HUD_BLOCKED_COLOR: V4 = V4 { x: 1.0, y: 70.0 / 255.0, z: 50.0 / 255.0, w: 1.0 }
+priv const HUD_RING_EMPTY: V4 = V4 { x: 1.0, y: 1.0, z: 1.0, w: 0.25 }
+priv const HUD_COMPASS_BAND: V4 = V4 { x: 0.0, y: 0.0, z: 0.0, w: 0.67 }
+priv const HUD_COMPASS_INK: V4 = V4 { x: 242.0 / 255.0, y: 234.0 / 255.0, z: 216.0 / 255.0, w: 1.0 }
+priv const HUD_COMPASS_CENTRE: V4 = V4 { x: 255.0 / 255.0, y: 180.0 / 255.0, z: 90.0 / 255.0, w: 1.0 }
+priv const HUD_MARK_OUTLINE: V4 = V4 { x: 0.0, y: 0.0, z: 0.0, w: 0.85 }
+priv const HUD_MARK_MACHINE_BODY: V4 = V4 { x: 217.0 / 255.0, y: 203.0 / 255.0, z: 168.0 / 255.0, w: 1.0 }
+priv const HUD_MARK_MACHINE_TOP: V4 = V4 { x: 93.0 / 255.0, y: 255.0 / 255.0, z: 154.0 / 255.0, w: 1.0 }
+
+// The part of a block's tile that starts at this texel, w by h font pixels large.
+priv fn hud_icon_uv(b: u8, tile_x: i32, tile_y: i32, w: i32, h: i32) -> V4 {
+    let texel_u = 1.0 / ATLAS_W.to_f32()
+    let texel_v = 1.0 / ATLAS_H.to_f32()
+    let tile = atlas_tile_uv(b.to_i32() - 1)
+    let u = fma(tile_x.to_f32() + HUD_ICON_NUDGE, texel_u, tile.x)
+    let v = fma(tile_y.to_f32() + HUD_ICON_NUDGE, texel_v, tile.y)
+    v4(u, v, fma((w * HUD_ICON_TEXELS).to_f32(), texel_u, u), fma((h * HUD_ICON_TEXELS).to_f32(), texel_v, v))
+}
+
+// Rounds up, so anything above zero shows a cell, but ignores float error just above a whole number.
+priv fn hud_filled_cells(fraction: f32, cells: i32) -> i32 {
+    if !(fraction > 0.0) { return 0 }
+    let n = std.f32.ceil(fma(fraction, cells.to_f32(), -0.001)).to_i32()
+    if n < 1 { 1 } else if n > cells { cells } else { n }
+}
+
+// The part of a square ring between two distances along it, clockwise from its top left corner. No pixel is drawn twice.
+priv fn hud_ring_draw(mut ui: Ui, left: i32, top: i32, size: i32, thickness: i32, from: i32, to: i32, color: V4) {
+    let side = size - thickness // each side leaves its last corner to the next one
+    for i in 0i32..4 {
+        let a = std.num.max(from - i * side, 0)
+        let b = std.num.min(to - i * side, side)
+        if a >= b { continue }
+        match i {
+            0 => ui_int_rect(mut ui, left + a, top, b - a, thickness, color)
+            1 => ui_int_rect(mut ui, left + side, top + a, thickness, b - a, color)
+            2 => ui_int_rect(mut ui, left + size - b, top + side, b - a, thickness, color)
+            _ => ui_int_rect(mut ui, left, top + size - b, thickness, b - a, color)
+        }
+    }
+}
+
+priv fn hud_crosshair_draw(mut ui: Ui, kind: Crosshair, progress: f32, px_w: i32, px_h: i32, s: i32) {
+    let color = if kind == .Blocked { HUD_BLOCKED_COLOR } else { HUD_CROSSHAIR_COLOR }
+    let size = HUD_CROSSHAIR_SIZE * s
+    let thickness = HUD_CROSSHAIR_THICKNESS * s
+    let left = (px_w - size) / 2
+    let top = (px_h - size) / 2
+    let arm = (size - thickness) / 2
+    // The upright is in two halves: overlapping the bar would make the centre brighter.
+    ui_int_rect(mut ui, left, top + arm, size, thickness, color)
+    ui_int_rect(mut ui, left + arm, top, thickness, arm, color)
+    ui_int_rect(mut ui, left + arm, top + arm + thickness, thickness, arm, color)
+
+    if kind != .Digging { return }
+    let gap = (HUD_RING_SIZE - HUD_CROSSHAIR_SIZE) / 2 * s
+    let ring = HUD_RING_SIZE * s
+    let ring_thickness = HUD_RING_THICKNESS * s
+    let length = 4 * (ring - ring_thickness)
+    let filled = (progress * length.to_f32()).to_i32()
+    hud_ring_draw(mut ui, left - gap, top - gap, ring, ring_thickness, 0, filled, HUD_CROSSHAIR_COLOR)
+    hud_ring_draw(mut ui, left - gap, top - gap, ring, ring_thickness, filled, length, HUD_RING_EMPTY)
+}
+
+// A diamond of the given radius in font pixels, from one rect per row. x is the left edge of its middle column.
+priv fn hud_diamond_draw(mut ui: Ui, x: i32, y: i32, s: i32, radius: i32, color: V4) {
+    for r in -radius..=radius {
+        let half = radius - std.i32.abs(r)
+        ui_int_rect(mut ui, x - half * s, y + (r + radius) * s, (2 * half + 1) * s, s, color)
+    }
+}
+
+// A triangle of two rows, one pixel wide and then three. dir 1 points up, -1 down.
+priv fn hud_arrow_draw(mut ui: Ui, x: i32, y: i32, s: i32, dir: i32, color: V4) {
+    ui_int_rect(mut ui, x, y + (if dir > 0 { 0 } else { s }), s, s, color)
+    ui_int_rect(mut ui, x - s, y + (if dir > 0 { s } else { 0 }), 3 * s, s, color)
+}
+
+priv fn hud_compass_draw(mut ui: Ui, w: World, beacons: Vec<PlacedBeacon>, cam: Camera, px_w: i32, s: i32) {
+    let width = std.f32.round(HUD_COMPASS_WIDTH_PERCENT / 100.0 * px_w.to_f32()).to_i32()
+    let left = (px_w - width) / 2
+    let top = HUD_INSET * s
+    let height = HUD_COMPASS_BAND_H * s
+    let centre = left + (width - s) / 2 // left edge of the middle column
+    let heading = compass_heading(cam.yaw)
+    ui_int_rect(mut ui, left, top, width, height, HUD_COMPASS_BAND)
+
+    let step_degrees = HUD_COMPASS_TICK_STEP.to_f32()
+    let first = std.f32.floor((heading - COMPASS_SPAN) / step_degrees).to_i32()
+    let last = std.f32.ceil((heading + COMPASS_SPAN) / step_degrees).to_i32()
+    for k in first..=last {
+        let rel = (k * HUD_COMPASS_TICK_STEP).to_f32() - heading
+        if std.f32.abs(rel) >= COMPASS_SPAN { continue }
+        let x = centre + std.f32.round(rel / COMPASS_SPAN * width.to_f32() / 2.0).to_i32()
+        let step = ((k % 24) + 24) % 24 // 15 degree steps around the circle
+        if step % 6 == 0 {
+            let letter = HUD_COMPASS_LETTERS[(step / 6).to_u64()]
+            let letter_w = ui_text_width(letter, s.to_f32()).to_i32()
+            let lx = x + (s - letter_w) / 2
+            if lx >= left && lx + letter_w <= left + width {
+                ui.text(lx.to_f32(), (top + HUD_COMPASS_LETTER_Y * s).to_f32(), s.to_f32(), letter, HUD_COMPASS_INK)
+            }
+        } else {
+            let tick = if step % 3 == 0 { HUD_COMPASS_TALL_TICK_H } else { HUD_COMPASS_TICK_H }
+            ui_int_rect(mut ui, x, top, s, tick * s, HUD_COMPASS_INK)
+        }
+    }
+    ui_int_rect(mut ui, centre, top, s, HUD_COMPASS_CENTRE_H * s, HUD_COMPASS_CENTRE)
+
+    let radius = HUD_COMPASS_MARK_SIZE / 2
+    let mark_top = top + height + HUD_COMPASS_ARROW_ZONE * s
+    for m in compass_marks(w, beacons, cam.position, cam.yaw) {
+        let x = centre + std.f32.round(m.offset * width.to_f32() / 2.0).to_i32()
+        let arrow = HUD_MARK_MACHINE_TOP
+        if m.kind == .Beacon {
+            let rgb = BEACON_RGB[m.colour.to_u64()]
+            let body = v4(rgb[0].to_f32() / 255.0, rgb[1].to_f32() / 255.0, rgb[2].to_f32() / 255.0, 1.0)
+            arrow = body
+            hud_diamond_draw(mut ui, x, mark_top, s, radius, HUD_MARK_OUTLINE)
+            hud_diamond_draw(mut ui, x, mark_top + s, s, radius - 1, body)
+        } else {
+            let inner = HUD_COMPASS_MARK_SIZE - 2
+            let top_half = inner / 2
+            ui_int_rect(mut ui, x - radius * s, mark_top, HUD_COMPASS_MARK_SIZE * s, HUD_COMPASS_MARK_SIZE * s, HUD_MARK_OUTLINE)
+            ui_int_rect(mut ui, x - (radius - 1) * s, mark_top + s, inner * s, top_half * s, HUD_MARK_MACHINE_TOP)
+            ui_int_rect(mut ui, x - (radius - 1) * s, mark_top + (1 + top_half) * s, inner * s, (inner - top_half) * s,
+                HUD_MARK_MACHINE_BODY)
+        }
+        if m.pinned { // pointing outward, beside the marker
+            let dir: i32 = if m.offset > 0.0 { 1 } else { -1 }
+            let mid = mark_top + radius * s
+            let ax = x + dir * (radius + HUD_COMPASS_ARROW_GAP + 1) * s
+            ui_int_rect(mut ui, ax, mid - s, s, 3 * s, arrow)
+            ui_int_rect(mut ui, ax + dir * s, mid, s, s, arrow)
+        }
+        if m.vertical > 0 {
+            hud_arrow_draw(mut ui, x, mark_top - 3 * s, s, 1, arrow)
+        } else if m.vertical < 0 {
+            hud_arrow_draw(mut ui, x, mark_top + (HUD_COMPASS_MARK_SIZE + 1) * s, s, -1, arrow)
+        }
+    }
+}
+
+// The lantern's flame in its glass, burning down from the top.
+priv fn hud_flame_draw(mut ui: Ui, x: i32, y: i32, s: i32, fuel: f32) {
+    let rows = hud_filled_cells(fuel, HUD_FUEL_STEPS)
+    ui_int_rect(mut ui, x, y, HUD_GLASS_W * s, s, HUD_GLASS)
+    ui_int_rect(mut ui, x, y + (HUD_GLASS_H - 1) * s, HUD_GLASS_W * s, s, HUD_GLASS)
+    ui_int_rect(mut ui, x, y + s, s, HUD_FUEL_STEPS * s, HUD_GLASS)
+    ui_int_rect(mut ui, x + (HUD_GLASS_W - 1) * s, y + s, s, HUD_FUEL_STEPS * s, HUD_GLASS)
+    if rows == 0 { return }
+    let top = y + (1 + HUD_FUEL_STEPS - rows) * s
+    ui_int_rect(mut ui, x + s, top, (HUD_GLASS_W - 2) * s, rows * s, HUD_FUEL_COLOR)
+    ui_int_rect(mut ui, x + s, top, (HUD_GLASS_W - 2) * s, s, HUD_FLAME_TIP)
+}
+
+@derive(Copy, Eq)
+priv enum HudGear { Pack, Lamps, Ladders, Beacons }
+
+priv const HUD_GEAR: [HudGear; 4] = [HudGear.Pack, HudGear.Lamps, HudGear.Ladders, HudGear.Beacons]
+
+// Font pixels, the gap to the count not included.
+priv fn hud_gear_icon_w(item: HudGear) -> i32 {
+    match item {
+        .Pack => HUD_CELL_H
+        .Lamps => HUD_ICON_W
+        .Ladders => HUD_LADDER_ICON_SIZE
+        .Beacons => HUD_BEACON_ICON_W
+    }
+}
+
+// Empty for what isn't shown.
+priv fn hud_gear_count(g: Game, item: HudGear) -> str {
+    match item {
+        .Pack => "${g.carried}/${g.capacity()}"
+        .Lamps => "${g.lamps}"
+        .Ladders => if g.ladders > 0 { "${g.ladders}" } else { "" }
+        .Beacons => if g.beacons > 0 { "${g.beacons}" } else { "" }
+    }
+}
+
+priv fn hud_gear_draw(mut ui: Ui, g: Game, px_h: i32, s: i32) {
+    let inner = 2 * HUD_PLATE_PAD + (if g.has_lantern { HUD_GLASS_W + HUD_COUNT_GAP } else { 0 }) - HUD_COUNT_GAP
+    for item in HUD_GEAR {
+        let count = hud_gear_count(g, item)
+        if !count.is_empty() {
+            inner += hud_gear_icon_w(item) + HUD_ICON_GAP + ui_text_width(count, 1.0).to_i32() - 1 + HUD_COUNT_GAP
+        }
+    }
+
+    let left = HUD_INSET * s
+    let top = px_h - (HUD_PLATE_INSET + HUD_PLATE_H) * s
+    let y = top + (HUD_PLATE_H - HUD_CELL_H) / 2 * s
+    ui.plate(left, top, (inner + 2 * HUD_PLATE_END) * s, HUD_PLATE_H * s, s, HUD_PLATE)
+    ui.screw(left + s, y + 2 * s, s, HUD_PLATE)
+    ui.screw(left + (HUD_PLATE_END + inner + 1) * s, y + 2 * s, s, HUD_PLATE)
+    ui_int_rect(mut ui, left + HUD_PLATE_END * s, top + s, inner * s, (HUD_PLATE_H - 2) * s, HUD_PLATE_WINDOW)
+
+    let x = left + (HUD_PLATE_END + HUD_PLATE_PAD) * s
+    if g.has_lantern {
+        hud_flame_draw(mut ui, x, y - s, s, g.fuel / g.fuel_max())
+        x += (HUD_GLASS_W + HUD_COUNT_GAP) * s
+    }
+    let fs = s.to_f32()
+    for item in HUD_GEAR {
+        let count = hud_gear_count(g, item)
+        if count.is_empty() { continue }
+        let size = HUD_LADDER_ICON_SIZE
+        match item {
+            .Pack => ui.icon(x.to_f32(), y.to_f32(), fs, .Agate)
+            .Lamps => ui.sprite(x.to_f32(), y.to_f32(), (HUD_ICON_W * s).to_f32(), (HUD_ICON_H * s).to_f32(),
+                hud_icon_uv(LAMP, HUD_ICON_TILE_X, HUD_ICON_TILE_Y, HUD_ICON_W, HUD_ICON_H), HUD_ICON_TINT)
+            .Ladders => ui.sprite(x.to_f32(), (y + (HUD_CELL_H - size) * s).to_f32(), (size * s).to_f32(), (size * s).to_f32(),
+                hud_icon_uv(LADDER_PX, HUD_LADDER_ICON_TILE_X, HUD_LADDER_ICON_TILE_Y, size, size), HUD_ICON_TINT)
+            .Beacons => ui.sprite(x.to_f32(), y.to_f32(), (HUD_BEACON_ICON_W * s).to_f32(), (HUD_ICON_H * s).to_f32(),
+                hud_icon_uv(BEACON, HUD_BEACON_ICON_TILE_X, HUD_BEACON_ICON_TILE_Y, HUD_BEACON_ICON_W, HUD_ICON_H), HUD_ICON_TINT)
+        }
+        x += (hud_gear_icon_w(item) + HUD_ICON_GAP) * s
+        let ink = if item == .Pack && g.carried >= g.capacity() { HUD_FULL_COLOR } else { HUD_COUNT_COLOR }
+        ui.text(x.to_f32(), y.to_f32(), fs, count, ink)
+        x += ui_text_width(count, fs).to_i32() + (HUD_COUNT_GAP - 1) * s
+    }
+}
+
+// The word is the meter: each letter is a quarter, and they go out from the last, from the top down.
+priv fn hud_dark_draw(mut ui: Ui, g: Game, px_w: i32, px_h: i32, s: i32) {
+    let word: str = "DARK"
+    let size = HUD_DARK_SCALE * s
+    let fsize = size.to_f32()
+    let x = (px_w - ui_text_width(word, fsize).to_i32()) / 2
+    let y = px_h * HUD_DARK_TOP_PERCENT / 100
+    for dy in -1i32..=1 {
+        for dx in -1i32..=1 {
+            if dx != 0 || dy != 0 { ui.text((x + dx * s).to_f32(), (y + dy * s).to_f32(), fsize, word, HUD_DARK_EDGE) }
+        }
+    }
+
+    // At the end the whole word pulses, or the meter would get quieter as the danger grows.
+    let pulse = if g.dark <= HUD_DARK_LAST { fma(0.5, sin(g.game_time * HUD_DARK_PULSE), 0.5) } else { 0.0 }
+    let out = HUD_DARK_COLOR
+    let lit = HUD_DARK_COLOR
+    out.w = fma(0.35, pulse, HUD_DARK_OUT_ALPHA)
+    lit.x = fma(1.0 - lit.x, pulse, lit.x)
+    lit.y = fma(1.0 - lit.y, pulse, lit.y)
+    ui.text(x.to_f32(), y.to_f32(), fsize, word, out)
+    for i in 0i32..4 {
+        let rows = hud_filled_cells(dark_letter_lit(g.dark, i), HUD_CELL_H)
+        ui.glyph_rows((x + i * FONT_CELL * size).to_f32(), y.to_f32(), fsize, word.byte(i.to_u64()), HUD_CELL_H - rows, rows, lit)
+    }
+}
+
+/// progress: of the dig or the fight, 0 to 1; it shows only with Crosshair.Digging.
+pub fn hud_draw(mut ui: Ui, g: Game, w: World, beacons: Vec<PlacedBeacon>, cam: Camera, crosshair: Crosshair, progress: f32,
+    px_w: i32, px_h: i32) needs { Gl } {
+    let s = std.num.max(px_h / HUD_SCREEN_FONT_PIXELS, HUD_MIN_SCALE)
+
+    ui.begin(px_w, px_h)
+    hud_gear_draw(mut ui, g, px_h, s)
+    hud_compass_draw(mut ui, w, beacons, cam, px_w, s)
+    hud_crosshair_draw(mut ui, crosshair, progress, px_w, px_h, s)
+    if g.dark < 1.0 { hud_dark_draw(mut ui, g, px_w, px_h, s) }
+    ui.end(false)
+}

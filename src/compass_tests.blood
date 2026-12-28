@@ -1,0 +1,52 @@
+namespace cave
+
+priv fn compass_near(a: f32, e: f32, eps: f64) -> bool { std.f64.abs(a.to_f64() - e.to_f64()) <= eps }
+
+test "the compass marks the machine and the beacons" {
+    let w = World.new()
+    w.fill(STONE)
+    w.has_machine = true
+    w.machine_light = cell(256, 46, 253)
+    let beacons: Vec<PlacedBeacon> = []
+    let eye = v3(256.0, 46.12, 259.0)
+    assert compass_near(compass_heading(-90.0), 0.0, 0.0001)
+    assert compass_near(compass_heading(0.0), 90.0, 0.0001)
+    assert compass_near(compass_heading(90.0), 180.0, 0.0001)
+    let m = compass_marks(w, beacons, eye, -90.0) // facing north, machine straight ahead
+    assert m.len() == 1
+    assert m[0].kind == .Machine
+    assert compass_near(m[0].offset, 0.0, 0.0001)
+    assert !m[0].pinned
+    assert m[0].vertical == 0
+    beacons.push(PlacedBeacon { pos: cell(262, 46, 253), colour: 0 }) // bearing 45
+    beacons.push(PlacedBeacon { pos: cell(266, 46, 259), colour: 1 }) // bearing 90: pinned right
+    beacons.push(PlacedBeacon { pos: cell(256, 30, 265), colour: 2 }) // straight behind and 16 below
+    m = compass_marks(w, beacons, eye, -90.0)
+    assert m.len() == 4
+    assert compass_near(m[1].offset, 0.5, 0.001)
+    assert !m[1].pinned
+    assert m[1].colour == 0
+    assert m[2].pinned
+    assert compass_near(m[2].offset, COMPASS_PIN / COMPASS_SPAN, 0.0001)
+    assert m[3].vertical == -1
+    // facing east: the machine is 90 degrees left, so pinned left
+    m = compass_marks(w, beacons, eye, 0.0)
+    assert m[0].pinned
+    assert compass_near(m[0].offset, -COMPASS_PIN / COMPASS_SPAN, 0.0001)
+    // above
+    beacons[0].pos.y = 60
+    m = compass_marks(w, beacons, eye, -90.0)
+    assert m[1].vertical == 1
+    // exactly behind: right end, every time
+    for _ in 0..3 {
+        m = compass_marks(w, beacons, eye, -90.0)
+        assert m[3].pinned
+        assert m[3].offset > 0.0
+    }
+    // same column as the eye: no NaN, centred
+    beacons[0].pos.x = 256
+    beacons[0].pos.z = 259
+    m = compass_marks(w, beacons, eye, -90.0)
+    assert m[1].offset == m[1].offset
+    assert compass_near(m[1].offset, 0.0, 0.000001)
+}

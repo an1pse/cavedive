@@ -1,0 +1,809 @@
+namespace cave
+
+// The menu's own state: all that these tests need.
+priv const MENU_W: i32 = 1280
+priv const MENU_H: i32 = 720
+
+priv fn menu_near(a: f32, e: f32, eps: f64) -> bool { std.f64.abs(a.to_f64() - e.to_f64()) <= eps }
+
+priv fn menu_do_open(mut m: Menu, kind: MenuKind, mut g: Game) {
+    assert menu_open(mut m, kind, mut g) == .Key
+}
+
+priv fn menu_press(mut m: Menu, mut g: Game, mut s: Settings, key: MenuKey) -> MenuAction {
+    menu_key(mut m, mut g, mut s, key).0
+}
+
+priv fn menu_has_line_with(m: Menu, g: Game, s: Settings, a: str, b: str) -> bool {
+    for line in menu_lines(m, g, s).lines {
+        if line.contains(a) && line.contains(b) { return true }
+    }
+    false
+}
+
+priv fn menu_has_line(m: Menu, g: Game, s: Settings, text: str) -> bool {
+    for line in menu_lines(m, g, s).lines {
+        if line == text { return true }
+    }
+    false
+}
+
+// How many of what the machine sells the player has.
+priv fn menu_owned(g: Game) -> i32 {
+    g.tool_tier + (if g.has_lantern { 1 } else { 0 }) + g.pack_tier + g.lamps + g.ladders + g.beacons
+        + (if g.has_blade { 1 } else { 0 }) + g.stake
+}
+
+priv fn menu_bought(g: Game, item: i32) -> i32 {
+    if item == 1 { g.tool_tier }
+    else if item == 2 { if g.has_lantern { 1 } else { 0 } }
+    else if item == 3 { g.pack_tier }
+    else if item == 4 { g.lamps }
+    else if item == 5 { g.ladders }
+    else if item == 6 { g.beacons }
+    else if item == 7 { if g.has_blade { 1 } else { 0 } }
+    else { g.stake }
+}
+
+// Every line must fit, hold only characters the font has, and keep its end: a cut-off line would also "fit".
+priv fn check_menu_lines(m: Menu, g: Game, s: Settings) {
+    let t = menu_lines(m, g, s)
+    let n = t.lines.len().to_i32()
+    let hl = t.highlight
+    assert n > 0 && n <= MENU_MAX_LINES
+    assert hl >= 0 && hl < n
+    for line in t.lines {
+        assert line.len() < MENU_COLS.to_u64()
+        for i in 0..line.len() { assert line.byte(i) >= ' ' && line.byte(i) <= '_' }
+        assert !line.contains("SHOVEL") && !line.contains("HEAVY") // the tools are drills now
+    }
+    if m.open != .Machine { return }
+    let end: str = if m.selected == 2 && g.has_lantern { "LANTERN: OWNED" }
+        else if m.selected == 7 && g.has_blade { "SEVERANCE BLADE: OWNED" }
+        else if m.selected == 0 { "CR" }
+        else if m.selected == 9 { "CLOSE" }
+        else {
+            let kinds: [Econ; 8] = [Econ.Tool, Econ.Lantern, Econ.Pack, Econ.Lamp, Econ.Ladder, Econ.Beacon, Econ.Blade, Econ.Stake]
+            if g.next_cost(kinds[(m.selected - 1).to_u64()]).is_none() { " MAXED" } else { "CR" }
+        }
+    assert t.lines[hl.to_u64()].ends_with(end)
+}
+
+priv fn check_every_row(mut m: Menu, g: Game, s: Settings, rows: i32) {
+    for i in 0..rows {
+        m.selected = i
+        check_menu_lines(m, g, s)
+    }
+}
+
+// Upgrades show the tier on sale, then the last one once maxed.
+priv fn check_upgrade_lines(g: Game, tool: str, lantern: str, pack: str) {
+    let t = menu_lines(Menu { open: .Machine }, g, Settings {})
+    let hl = t.highlight.to_u64()
+    assert t.lines[hl + 1].starts_with(tool)
+    assert t.lines[hl + 2].starts_with(lantern)
+    assert t.lines[hl + 3].starts_with(pack)
+}
+
+priv fn menu_line_at(m: Menu, g: Game, offset: i32) -> str {
+    let t = menu_lines(m, g, Settings {})
+    t.lines[(t.highlight + offset).to_u64()].clone()
+}
+
+priv fn menu_frames(mut m: Menu, seconds: f32) {
+    for _ in 0..fma(seconds, 60.0, 0.5).to_i32() { menu_step(mut m, 1.0 / 60.0) }
+}
+
+priv fn menu_spot_of(m: Menu, g: Game, item: i32, w: i32, h: i32) -> V2 {
+    let c = m
+    c.selected = item
+    menu_spot(c, g, Settings {}, w, h)
+}
+
+// The pixel at the middle of a cell of an item's slider. Cells -1 and 20 are just beside it.
+priv fn menu_cell_of(m: Menu, g: Game, item: i32, at: i32) -> V2 {
+    let l = menu_layout_for(m, g, Settings {}, MENU_W, MENU_H)
+    let slot = menu_slot(l, l.first + item)
+    v2(slot.x.to_f32() + (at.to_f32() + 0.5) * slot.w.to_f32() / 20.0, slot.y.to_f32() + slot.h.to_f32() / 2.0)
+}
+
+priv fn menu_press_at(mut m: Menu, mut g: Game, mut s: Settings, at: V2, again: bool) -> MenuAction {
+    menu_click(mut m, mut g, mut s, at, again, MENU_W, MENU_H).0
+}
+
+priv fn menu_press_row(mut m: Menu, mut g: Game, mut s: Settings, item: i32, again: bool) -> MenuAction {
+    let at = menu_spot_of(m, g, item, MENU_W, MENU_H)
+    menu_press_at(mut m, mut g, mut s, at, again)
+}
+
+priv fn menu_hover(mut m: Menu, g: Game, mut s: Settings, at: V2) {
+    let _ = menu_point(mut m, g, mut s, at, false, MENU_W, MENU_H)
+}
+
+priv fn menu_drag(mut m: Menu, g: Game, mut s: Settings, at: V2) {
+    let _ = menu_point(mut m, g, mut s, at, true, MENU_W, MENU_H)
+}
+
+test "how the machine takes what the player does" {
+    let g = Game.fresh()
+    let m = Menu {}
+    let s = Settings {}
+    menu_do_open(mut m, .Machine, mut g)
+    assert menu_near(menu_eyes(m), 0.0, 0.000001)
+    menu_frames(mut m, 0.1)
+    assert menu_eyes(m) > 0.3 && menu_eyes(m) < 0.7
+    menu_frames(mut m, 0.2)
+    assert menu_near(menu_eyes(m), 1.0, 0.000001)
+
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    assert m.mood == .Nothing // an empty pack is no failed purchase
+    let _ = menu_press(mut m, mut g, mut s, .S)
+    menu_frames(mut m, 0.2)
+    assert menu_near(m.gaze, 1.0, 0.05)
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    assert m.mood == .Refused
+    menu_frames(mut m, 0.3)
+    assert menu_eyes(m) < 0.5 && menu_eyes(m) > 0.0
+    menu_frames(mut m, 0.5)
+    assert m.mood == .Nothing
+    assert menu_near(menu_eyes(m), 1.0, 0.000001)
+    g.has_lantern = true
+    m.selected = 2
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    assert m.mood == .Nothing // owned
+    g.tool_tier = 2
+    m.selected = 1
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    assert m.mood == .Nothing // maxed
+    g.credits = 40
+    m.selected = 4
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    assert g.lamps == 2
+    assert m.mood == .Nothing
+
+    g.carried = 8
+    m.selected = 0
+    assert menu_pack_shown(m, g) == 8
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    assert m.mood == .Sold
+    assert g.credits == 40
+    assert g.carried == 0
+    assert menu_pack_shown(m, g) == 8
+    menu_frames(mut m, 0.2)
+    assert menu_pack_shown(m, g) == 4
+    assert menu_eyes(m) > 1.1
+    menu_frames(mut m, 0.25)
+    assert menu_pack_shown(m, g) == 0
+    menu_frames(mut m, 0.3)
+    assert m.mood == .Nothing
+
+    let least: f32 = 1.0 // a blink, within 10 seconds
+    for _ in 0..600 {
+        menu_step(mut m, 1.0 / 60.0)
+        least = std.f32.min(least, menu_eyes(m))
+    }
+    assert least < 0.3
+
+    menu_shut(mut m)
+    assert m.open == .Closed
+    assert m.shutting > 0.0
+    assert menu_eyes(m) > 0.9
+    menu_frames(mut m, 0.1)
+    assert menu_eyes(m) < 0.5
+    menu_frames(mut m, 0.1)
+    assert m.shutting <= 0.0
+    menu_do_open(mut m, .Machine, mut g)
+    menu_frames(mut m, 0.3)
+    g.credits = 0
+    m.selected = 4
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    menu_frames(mut m, 0.2)
+    menu_shut(mut m)
+    assert menu_eyes(m) < 0.5 // they don't jump open first
+    menu_do_open(mut m, .Pause, mut g)
+    menu_shut(mut m)
+    assert m.open == .Closed
+    assert m.shutting <= 0.0 // only the machine has eyes
+    menu_do_open(mut m, .Machine, mut g)
+    menu_shut(mut m)
+    menu_do_open(mut m, .Pause, mut g)
+    assert m.shutting <= 0.0
+}
+
+test "clicks where nothing is to press" {
+    let g = Game.fresh()
+    let m = Menu {}
+    let s = Settings {}
+    menu_do_open(mut m, .Pause, mut g)
+    let _ = menu_press_row(mut m, mut g, mut s, 3, false)
+    assert m.confirming
+    let at = menu_spot_of(m, g, 3, MENU_W, MENU_H)
+    at.x = MENU_W.to_f32() - 200.0
+    assert menu_press_at(mut m, mut g, mut s, at, false) == .Nothing
+    assert m.selected == 3
+    menu_hover(mut m, g, mut s, at)
+    assert !m.confirming
+    assert menu_press_at(mut m, mut g, mut s, at, false) == .Nothing
+    assert !m.confirming
+
+    menu_do_open(mut m, .Machine, mut g)
+    g.credits = 5000
+    g.carried = 5
+    let l = menu_layout_for(m, g, s, MENU_W, MENU_H)
+    let first = l.first.to_u64()
+    assert l.pack.h > 0
+    assert l.pack.y == l.line[first].y + l.line[first].h
+    assert l.line[first + 1].y == l.pack.y + l.pack.h
+    at = v2(l.pack.x.to_f32() + l.pack.w.to_f32() / 2.0, l.pack.y.to_f32() + l.pack.h.to_f32() / 2.0)
+    assert menu_press_at(mut m, mut g, mut s, at, false) == .Nothing
+    assert g.credits == 5000
+    assert g.carried == 5
+}
+
+test "all of a screen is in the window" {
+    let widths: [i32; 6] = [800, 1280, 1366, 1920, 2560, 2880]
+    let heights: [i32; 6] = [600, 720, 768, 1080, 1440, 1800]
+    let scales: [i32; 6] = [2, 3, 3, 4, 6, 7]
+    let kinds: [MenuKind; 3] = [MenuKind.Machine, MenuKind.Pause, MenuKind.Settings]
+    let g = Game.fresh()
+    let m = Menu {}
+    let s = Settings {}
+    for i in 0..6 {
+        for k in kinds {
+            menu_do_open(mut m, k, mut g)
+            let l = menu_layout_for(m, g, s, widths[i], heights[i])
+            assert l.scale == scales[i]
+            assert l.frame.x >= 0 && l.frame.y >= 0 && l.frame.x + l.frame.w <= widths[i] && l.frame.y + l.frame.h <= heights[i]
+            if k != .Machine { assert l.frame.w <= 200 * l.scale }
+            let t = menu_lines(m, g, s)
+            for n in 0..l.lines.to_u64() {
+                assert t.lines[n].starts_with("-") || l.text_x + t.lines[n].len().to_i32() * 8 * l.scale <= l.frame.x + l.frame.w
+            }
+            let last = (l.lines - 1).to_u64()
+            assert l.line[last].y + l.line[last].h <= l.frame.y + l.frame.h
+        }
+    }
+}
+
+test "the machine and pause menus by keys" {
+    let g = Game.fresh()
+    let m = Menu {}
+    let s = Settings {}
+    menu_do_open(mut m, .Machine, mut g)
+    assert menu_near(g.fuel, 0.0, 0.0) // no lantern to fill
+    g.has_lantern = true
+    g.fuel = 3.0
+    menu_do_open(mut m, .Machine, mut g)
+    assert menu_near(g.fuel, 300.0, 0.0001)
+    let t = menu_lines(m, g, s)
+    assert t.lines.len() >= 9
+    assert t.lines[0].contains("ASSAY")
+    assert t.lines[t.highlight.to_u64()].contains("SELL")
+    g.carried = 4
+    assert menu_press(mut m, mut g, mut s, .Return) == .Nothing
+    assert g.credits == 20
+    let _ = menu_press(mut m, mut g, mut s, .W)
+    assert m.selected == 9 // wraps to CLOSE
+    assert menu_press(mut m, mut g, mut s, .Return) == .Close
+    m.selected = 1
+    assert menu_press(mut m, mut g, mut s, .Return) == .Nothing
+    assert g.tool_tier == 0 // too poor
+    assert g.credits == 20
+    assert menu_press(mut m, mut g, mut s, .E) == .Close
+    assert menu_press(mut m, mut g, mut s, .Escape) == .Close
+    assert m.open == .Machine // closing is the caller's job
+    g.stake = 99
+    g.credits = 2000
+    m.selected = 8
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    t = menu_lines(m, g, s)
+    assert t.lines[0].contains("THIS MACHINE IS YOURS")
+    for line in t.lines { assert line.len() < MENU_COLS.to_u64() }
+
+    menu_do_open(mut m, .Pause, mut g)
+    m.selected = 2
+    assert menu_press(mut m, mut g, mut s, .Return) == .SaveQuit
+    m.selected = 3
+    assert menu_press(mut m, mut g, mut s, .Return) == .Nothing
+    assert m.confirming
+    assert menu_press(mut m, mut g, mut s, .Escape) == .Nothing
+    assert !m.confirming
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    assert menu_press(mut m, mut g, mut s, .Return) == .NewGame
+    m.selected = 0
+    assert menu_press(mut m, mut g, mut s, .Return) == .Close
+}
+
+// Each purchase through the keys: refused one credit short, then bought for exactly its price.
+test "purchases through the keys" {
+    let price: [i32; 9] = [0, 400, 1000, 200, 40, 60, 50, 3000, 50]
+    for item in 1..=8 {
+        let g = Game.fresh()
+        let m = Menu {}
+        let s = Settings {}
+        menu_do_open(mut m, .Machine, mut g)
+        for i in 0..item {
+            let key: MenuKey = if i % 2 != 0 { .S } else { .Down }
+            assert menu_press(mut m, mut g, mut s, key) == .Nothing
+        }
+        let row = item.to_i32()
+        assert m.selected == row
+        g.lamps = 0
+        g.held = .Tool
+        g.credits = price[item] - 1
+        assert menu_press(mut m, mut g, mut s, .Space) == .Nothing
+        assert menu_owned(g) == 0
+        assert g.credits == price[item] - 1
+        assert menu_near(g.fuel, 0.0, 0.0)
+        g.credits = price[item]
+        assert menu_press(mut m, mut g, mut s, .Space) == .Nothing
+        assert menu_bought(g, row) == 1
+        assert g.credits == 0
+        assert menu_owned(g) == 1
+        assert menu_near(g.fuel, if row == 2 { 300.0 } else { 0.0 }, 0.0001) // the lantern comes full
+        if row == 5 { assert menu_has_line_with(m, g, s, "LADDER (HAVE 1)", "60CR") }
+        if row == 6 { assert menu_has_line_with(m, g, s, "BEACON (HAVE 1)", "50CR") }
+    }
+}
+
+test "navigation" {
+    let g = Game.fresh()
+    let m = Menu {}
+    let s = Settings {}
+    assert menu_press(mut m, mut g, mut s, .Return) == .Nothing
+    menu_do_open(mut m, .Machine, mut g)
+    let _ = menu_press(mut m, mut g, mut s, .Up)
+    assert m.selected == 9
+    let _ = menu_press(mut m, mut g, mut s, .Down)
+    assert m.selected == 0
+    let _ = menu_press(mut m, mut g, mut s, .Other)
+    assert m.selected == 0
+
+    g.fuel = 3.0
+    menu_do_open(mut m, .Pause, mut g)
+    assert menu_near(g.fuel, 3.0, 0.000001) // only the machine refills
+    assert menu_press(mut m, mut g, mut s, .E) == .Nothing
+    assert menu_press(mut m, mut g, mut s, .Escape) == .Close
+
+    // Leaving NEW GAME, or opening a menu again, asks afresh.
+    let _ = menu_press(mut m, mut g, mut s, .W)
+    assert m.selected == 3
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    assert m.confirming
+    let _ = menu_press(mut m, mut g, mut s, .S)
+    assert m.selected == 0
+    assert !m.confirming
+    let _ = menu_press(mut m, mut g, mut s, .W)
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    assert m.confirming
+    menu_do_open(mut m, .Pause, mut g)
+    assert !m.confirming
+    assert m.selected == 0
+}
+
+test "the machine's lines, at their shortest and longest" {
+    let g = Game.fresh()
+    let m = Menu {}
+    let s = Settings {}
+    menu_do_open(mut m, .Machine, mut g)
+    g.stake = 10
+    g.carried = 12
+    g.credits = 312
+    assert menu_has_line(m, g, s, "ASSAY & EXCHANGE  STAKE 10%")
+    assert menu_has_line(m, g, s, "SELL 12 RED @ 7CR = 84CR")
+    assert menu_has_line(m, g, s, "CREDITS 312  RATE 7CR")
+    assert menu_has_line(m, g, s, "UNSPENT CREDITS ARE AT RISK IN THE DARK")
+    assert menu_has_line(m, g, s, "BETTER DRILL ............................ 400CR")
+
+    g.stake = 1
+    g.carried = 9
+    assert menu_has_line(m, g, s, "SELL 9 RED @ 5.2CR = 46CR")
+    assert menu_has_line(m, g, s, "CREDITS 312  RATE 5.2CR")
+    g.stake = 0
+    assert menu_has_line(m, g, s, "SELL 9 RED @ 5CR = 45CR")
+    assert menu_has_line(m, g, s, "CREDITS 312  RATE 5CR")
+
+    check_upgrade_lines(g, "BETTER DRILL .", "LANTERN .", "PACK: CARRY 20 .")
+    g.tool_tier = 1
+    check_upgrade_lines(g, "BEST DRILL .", "LANTERN .", "PACK: CARRY 20 .")
+    g.tool_tier = 0
+
+    let credits: [i32; 2] = [0, 9999999]
+    let carried: [i32; 2] = [0, 60]
+    let stake: [i32; 3] = [0, 99, 100]
+    let lamps: [i32; 2] = [0, 249999]
+    for i in 0..2 * 2 * 3 * 2 * 4 {
+        let tier = (i / 24).to_i32()
+        g.credits = credits[i % 2]
+        g.carried = carried[i / 2 % 2]
+        g.stake = stake[i / 4 % 3]
+        g.lamps = lamps[i / 12 % 2]
+        g.machine_owned = g.stake == 100
+        g.tool_tier = if tier < 2 { tier } else { 2 }
+        g.pack_tier = tier
+        g.has_lantern = tier == 3
+        g.has_blade = tier == 3
+        g.specters_left = SPECTERS_WILD
+        check_every_row(mut m, g, s, 10)
+    }
+    // The last state was the longest: everything maxed.
+    assert menu_has_line(m, g, s, "SELL 60 RED @ 25CR = 1500CR")
+    assert menu_has_line(m, g, s, "CREDITS 9999999  RATE 25CR  SPECTERS LEFT 60")
+    g.credits = 2147483647
+    g.stake = 99
+    assert menu_has_line(m, g, s, "CREDITS 2147483647  RATE 24.8CR  SPECTERS 60") // not cut off
+    g.credits = 9999999
+    g.stake = 100
+    check_upgrade_lines(g, "BEST DRILL .", "LANTERN: OWNED", "PACK: CARRY 60 .")
+
+    menu_do_open(mut m, .Pause, mut g)
+    check_every_row(mut m, g, s, 4)
+    m.selected = 3
+    assert menu_has_line(m, g, s, "NEW GAME")
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    check_menu_lines(m, g, s)
+    assert menu_has_line(m, g, s, "NEW GAME? SELECT AGAIN")
+    assert !menu_has_line(m, g, s, "NEW GAME")
+
+    m.open = .Closed
+    assert menu_lines(m, g, s).lines.len() == 0
+}
+
+// The blade follows the beacon; once bought, the specters left show in the last line.
+test "the blade's lines" {
+    let g = Game.fresh()
+    let m = Menu {}
+    let s = Settings {}
+    menu_do_open(mut m, .Machine, mut g)
+    m.selected = 6
+    assert menu_line_at(m, g, 0).contains("BEACON")
+    assert menu_line_at(m, g, 1).contains("SEVERANCE BLADE .")
+    assert menu_line_at(m, g, 1).ends_with("3000CR")
+    assert !menu_has_line_with(m, g, s, "SPECTERS", "LEFT")
+    g.has_blade = true
+    g.specters_left = 41
+    assert menu_has_line_with(m, g, s, "CREDITS 0", "SPECTERS LEFT 41")
+    assert menu_line_at(m, g, 1) == "SEVERANCE BLADE: OWNED"
+    assert menu_line_at(m, g, 0).contains("BEACON")
+    g.specters_left = 0
+    assert menu_has_line_with(m, g, s, "CREDITS", "SPECTERS LEFT 0")
+    g.lamps = 0
+    g.held = .Tool
+    menu_do_open(mut m, .Machine, mut g)
+    assert menu_lines(m, g, s).lines.len() == 15
+    check_every_row(mut m, g, s, 10)
+    menu_do_open(mut m, .Pause, mut g)
+    assert !menu_has_line_with(m, g, s, "SPECTERS", "LEFT")
+}
+
+// A player with no lamp and too few credits gets one when the machine opens, and the screen says so.
+test "a spared lamp" {
+    let g = Game.fresh()
+    let m = Menu {}
+    let s = Settings {}
+    menu_do_open(mut m, .Machine, mut g)
+    assert !m.spared
+    assert g.lamps == 1
+    assert !menu_has_line(m, g, s, "THE MACHINE SPARES YOU A LAMP")
+
+    g.lamps = 0
+    g.held = .Tool
+    g.credits = 10
+    menu_do_open(mut m, .Machine, mut g)
+    assert m.spared
+    assert g.lamps == 1
+    let t = menu_lines(m, g, s)
+    assert t.lines[0].contains("ASSAY")
+    assert t.lines[1] == "THE MACHINE SPARES YOU A LAMP"
+    assert t.lines[2].starts_with("-") // under the title, above the rule
+    assert t.lines[t.highlight.to_u64()].contains("SELL")
+    check_every_row(mut m, g, s, 10)
+
+    // It takes the place of the warning. It stays while buying, and for the owned machine.
+    assert !menu_has_line_with(m, g, s, "UNSPENT", "RISK")
+    g.credits = 1000
+    m.selected = 2
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    assert g.has_lantern
+    assert menu_near(g.fuel, 300.0, 0.0001)
+    assert m.spared
+    assert menu_has_line(m, g, s, "THE MACHINE SPARES YOU A LAMP")
+    assert menu_has_line(m, g, s, "LANTERN: OWNED")
+    g.machine_owned = true
+    g.stake = 100
+    assert menu_has_line(m, g, s, "THE MACHINE SPARES YOU A LAMP")
+    assert menu_has_line(m, g, s, "THIS MACHINE IS YOURS")
+    check_every_row(mut m, g, s, 10)
+
+    // The next opening decides afresh; the pause screen never says it.
+    g.machine_owned = false
+    g.stake = 0
+    g.credits = 100
+    menu_do_open(mut m, .Machine, mut g)
+    assert !m.spared
+    assert g.lamps == 1
+    g.lamps = 0
+    g.credits = 0
+    menu_do_open(mut m, .Machine, mut g)
+    assert m.spared
+    menu_do_open(mut m, .Pause, mut g)
+    assert !m.spared
+    assert !menu_has_line(m, g, s, "THE MACHINE SPARES YOU A LAMP")
+    m.open = .Machine
+    assert !menu_has_line(m, g, s, "THE MACHINE SPARES YOU A LAMP")
+}
+
+test "at every stake, the sale pays exactly what its line says" {
+    for stake in 0..=100 {
+        for carried in 1..=60 {
+            let g = Game.fresh()
+            let m = Menu {}
+            let s = Settings {}
+            menu_do_open(mut m, .Machine, mut g)
+            g.pack_tier = 3
+            g.stake = stake.to_i32()
+            g.carried = carried.to_i32()
+            let line = menu_line_at(m, g, 0)
+            let equals = line.find("=") ?? 0
+            let tail: view str = line[equals..]
+            assert tail.starts_with("= ") && tail.ends_with("CR")
+            let total = std.num.parse_u64(line[equals + 2..line.len() - 2]) ?? 999_999
+            let _ = menu_press(mut m, mut g, mut s, .Return)
+            assert g.credits == total.to_i32()
+        }
+    }
+}
+
+test "each row is found where it is drawn" {
+    let kinds: [MenuKind; 3] = [MenuKind.Machine, MenuKind.Pause, MenuKind.Settings]
+    let rows: [i32; 3] = [10, 4, 4]
+    let widths: [i32; 5] = [1920, 2560, 800, 300, 1280]
+    let heights: [i32; 5] = [1080, 1440, 600, 200, 720]
+    let g = Game.fresh()
+    let m = Menu {}
+    let s = Settings {}
+    assert menu_press_at(mut m, mut g, mut s, v2(5.0, 5.0), false) == .Nothing // none is open
+    // At any size, and whatever the machine says.
+    for owned in 0..2 {
+        for k in 0..3 {
+            for z in 0..5 {
+                for item in 0..rows[k] {
+                    g.machine_owned = owned == 1
+                    g.has_blade = owned == 1
+                    menu_do_open(mut m, kinds[k], mut g)
+                    let at = menu_spot_of(m, g, item, widths[z], heights[z])
+                    assert at.x > 0.0 && at.x < widths[z].to_f32() && at.y > 0.0 && at.y < heights[z].to_f32()
+                    m.selected = (item + 1) % rows[k]
+                    let _ = menu_point(mut m, g, mut s, at, false, widths[z], heights[z])
+                    assert m.selected == item
+                }
+            }
+        }
+    }
+}
+
+test "the pointer on the machine's screen" {
+    let g = Game.fresh()
+    let m = Menu {}
+    let s = Settings {}
+    menu_do_open(mut m, .Machine, mut g)
+    m.selected = 4
+    menu_hover(mut m, g, mut s, v2(MENU_W.to_f32() / 2.0, 1.0))
+    assert m.selected == 4 // off the rows
+    menu_hover(mut m, g, mut s, v2(MENU_W.to_f32() - 1.0, MENU_H.to_f32() / 2.0))
+    assert m.selected == 4
+    assert menu_press_at(mut m, mut g, mut s, v2(MENU_W.to_f32() / 2.0, 1.0), false) == .Nothing
+    assert g.lamps == 1
+
+    g.credits = 120
+    assert menu_press_row(mut m, mut g, mut s, 4, false) == .Nothing
+    assert g.lamps == 2
+    assert m.selected == 4
+    let _ = menu_press_row(mut m, mut g, mut s, 4, true)
+    let _ = menu_press_row(mut m, mut g, mut s, 4, true)
+    assert g.lamps == 4 // fast clicks buy as many
+    assert menu_press_row(mut m, mut g, mut s, 9, false) == .Close
+
+    // Buying the blade must not move the rows: more clicks at the same place buy nothing else.
+    menu_do_open(mut m, .Machine, mut g)
+    g.credits = 3500
+    let at = menu_spot_of(m, g, 7, MENU_W, MENU_H)
+    at.y -= (5 * menu_layout_for(m, g, s, MENU_W, MENU_H).scale).to_f32()
+    let _ = menu_press_at(mut m, mut g, mut s, at, false)
+    assert g.has_blade
+    at.y += 1.0
+    menu_hover(mut m, g, mut s, at) // the hand is never quite still
+    let _ = menu_press_at(mut m, mut g, mut s, at, true)
+    assert g.credits == 500
+    assert g.beacons == 0
+    let _ = menu_press_at(mut m, mut g, mut s, at, false) // nor a slower one
+    assert g.credits == 500
+    assert g.beacons == 0
+    // Moving on ends that, also for the way back.
+    menu_hover(mut m, g, mut s, menu_spot_of(m, g, 5, MENU_W, MENU_H))
+    assert m.selected == 5
+    menu_hover(mut m, g, mut s, menu_spot_of(m, g, 6, MENU_W, MENU_H))
+    assert m.selected == 6
+}
+
+test "the pointer on the pause menu" {
+    let g = Game.fresh()
+    let m = Menu {}
+    let s = Settings {}
+    menu_do_open(mut m, .Pause, mut g)
+    assert menu_press_row(mut m, mut g, mut s, 0, false) == .Close
+    assert menu_press_row(mut m, mut g, mut s, 2, false) == .SaveQuit
+    assert menu_press_row(mut m, mut g, mut s, 3, false) == .Nothing
+    assert m.confirming
+    assert menu_press_row(mut m, mut g, mut s, 3, true) == .Nothing
+    assert menu_press_row(mut m, mut g, mut s, 3, true) == .Nothing
+    assert m.confirming
+    menu_hover(mut m, g, mut s, menu_spot_of(m, g, 3, MENU_W, MENU_H))
+    assert m.confirming
+    assert menu_press_row(mut m, mut g, mut s, 3, false) == .NewGame
+    menu_do_open(mut m, .Pause, mut g)
+    let _ = menu_press_row(mut m, mut g, mut s, 3, false) // moving off cancels, onto a row or none
+    menu_hover(mut m, g, mut s, menu_spot_of(m, g, 2, MENU_W, MENU_H))
+    assert !m.confirming
+    assert m.selected == 2
+    let _ = menu_press_row(mut m, mut g, mut s, 3, false)
+    assert m.confirming
+    menu_hover(mut m, g, mut s, v2(MENU_W.to_f32() / 2.0, 1.0))
+    assert !m.confirming
+
+    // A double-click opens the page and does nothing there; the same on the way back.
+    menu_do_open(mut m, .Pause, mut g)
+    s.toggle_crouch = false
+    let at = menu_spot_of(m, g, 1, MENU_W, MENU_H)
+    assert menu_press_at(mut m, mut g, mut s, at, false) == .Nothing
+    assert m.open == .Settings
+    assert m.selected == 0
+    let _ = menu_press_at(mut m, mut g, mut s, at, true)
+    assert !s.toggle_crouch
+    let _ = menu_press_at(mut m, mut g, mut s, at, false)
+    assert s.toggle_crouch
+    assert menu_press_row(mut m, mut g, mut s, 3, true) == .SaveSettings // quick, but on another row
+    assert m.open == .Pause
+    assert m.selected == 1
+    let _ = menu_press_row(mut m, mut g, mut s, 3, true)
+    assert !m.confirming
+}
+
+test "the settings page" {
+    let g = Game.fresh()
+    let m = Menu {}
+    let s = Settings {}
+    menu_do_open(mut m, .Pause, mut g)
+    let _ = menu_press(mut m, mut g, mut s, .S)
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    assert m.open == .Settings
+    assert menu_has_line(m, g, s, "SOUND VOLUME    100%")
+    assert menu_has_line(m, g, s, "CROUCH          HOLD")
+    assert menu_has_line(m, g, s, "FIELD OF VIEW     50")
+    check_every_row(mut m, g, s, 4)
+    m.selected = 0
+
+    let _ = menu_press(mut m, mut g, mut s, .D)
+    assert s.volume == 100
+    let _ = menu_press(mut m, mut g, mut s, .A)
+    let _ = menu_press(mut m, mut g, mut s, .Left)
+    assert s.volume == 90
+    let _ = menu_press(mut m, mut g, mut s, .Right)
+    assert s.volume == 95
+    assert menu_press(mut m, mut g, mut s, .Return) == .Nothing
+    assert s.volume == 95
+    let _ = menu_press(mut m, mut g, mut s, .S)
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    assert s.toggle_crouch
+    assert menu_has_line(m, g, s, "CROUCH        TOGGLE")
+    let _ = menu_press(mut m, mut g, mut s, .A)
+    assert !s.toggle_crouch
+    let _ = menu_press(mut m, mut g, mut s, .S)
+    for _ in 0..20 { let _ = menu_press(mut m, mut g, mut s, .D) }
+    assert s.fov == 90
+    assert menu_has_line(m, g, s, "FIELD OF VIEW     90")
+    for _ in 0..20 { let _ = menu_press(mut m, mut g, mut s, .A) }
+    assert s.fov == 40
+
+    // The label over the slot only selects; a drag goes on off the row, until the button is up.
+    let l = menu_layout_for(m, g, s, MENU_W, MENU_H)
+    let label = v2(menu_cell_of(m, g, 0, 3).x, l.line[l.first.to_u64()].y.to_f32() + 6.0 * l.scale.to_f32())
+    assert menu_press_at(mut m, mut g, mut s, label, false) == .Nothing
+    assert m.selected == 0
+    assert s.volume == 95
+    let _ = menu_press_at(mut m, mut g, mut s, menu_cell_of(m, g, 0, -1), false)
+    assert s.volume == 0
+    let at = menu_cell_of(m, g, 2, 10)
+    at.x -= (4 * l.scale).to_f32()
+    menu_drag(mut m, g, mut s, at)
+    assert s.volume == 50
+    assert m.selected == 0
+    menu_drag(mut m, g, mut s, v2(MENU_W.to_f32() - 1.0, 0.0))
+    assert s.volume == 100
+    menu_drag(mut m, g, mut s, v2(-50.0, 0.0))
+    assert s.volume == 0
+    menu_hover(mut m, g, mut s, at)
+    assert s.volume == 0
+    assert m.selected == 2
+    let _ = menu_press_at(mut m, mut g, mut s, at, false)
+    assert s.fov == 65
+    let _ = menu_press_at(mut m, mut g, mut s, menu_cell_of(m, g, 2, 20), true) // quick clicks still move a slider
+    assert s.fov == 90
+    let _ = menu_press(mut m, mut g, mut s, .W) // a key ends the drag, or it would move another slider
+    menu_drag(mut m, g, mut s, menu_cell_of(m, g, 0, 4))
+    assert s.volume == 0
+    assert s.fov == 90
+
+    assert menu_press(mut m, mut g, mut s, .Escape) == .SaveSettings
+    assert m.open == .Pause
+    assert m.selected == 1
+}
+
+test "a key or a click makes the sound of what it did" {
+    let g = Game.fresh()
+    let m = Menu {}
+    let s = Settings {}
+    assert menu_key(mut m, mut g, mut s, .Return) == (MenuAction.Nothing, Option<MenuSound>.None)
+    menu_do_open(mut m, .Machine, mut g)
+    g.carried = 1
+    assert menu_key(mut m, mut g, mut s, .Return) == (MenuAction.Nothing, Option.Some(MenuSound.Sell))
+    g.credits = 40
+    m.selected = 4
+    assert menu_key(mut m, mut g, mut s, .Return) == (MenuAction.Nothing, Option.Some(MenuSound.Buy))
+    assert menu_key(mut m, mut g, mut s, .Return) == (MenuAction.Nothing, Option.Some(MenuSound.Key))
+    assert menu_key(mut m, mut g, mut s, .A) == (MenuAction.Nothing, Option<MenuSound>.None)
+    assert menu_key(mut m, mut g, mut s, .E) == (MenuAction.Close, Option.Some(MenuSound.Key))
+    menu_do_open(mut m, .Settings, mut g)
+    assert menu_key(mut m, mut g, mut s, .D) == (MenuAction.Nothing, Option<MenuSound>.None) // full already
+    assert menu_key(mut m, mut g, mut s, .A) == (MenuAction.Nothing, Option.Some(MenuSound.Key))
+    assert menu_key(mut m, mut g, mut s, .Other) == (MenuAction.Nothing, Option<MenuSound>.None)
+}
+
+priv fn menu_player_frames(mut s: Sim, keys: Keys, mut jump_ready: bool, n: u64) {
+    for _ in 0..n { player_update(mut s, keys, mut jump_ready, 1.0 / 60.0) }
+}
+
+test "the player ignores the keyboard while a menu is open, but still falls" {
+    let s = Sim.new()
+    for z in 20i32..=40 {
+        for x in 20i32..=40 { assert s.world.write(x, 20, z, STONE) }
+    }
+    let floor: f32 = 20.5
+    Camera.init(mut s.camera)
+    let jump_ready = true
+    let keys = Keys { forward: true, jump: true }
+
+    player_spawn(mut s.player, mut s.camera, v3(30.0, 24.0, 30.0))
+    menu_do_open(mut s.menu, .Pause, mut s.game)
+    menu_player_frames(mut s, keys, mut jump_ready, 60)
+    assert menu_near(s.player.position.x, 30.0, 0.000001)
+    assert menu_near(s.player.position.z, 30.0, 0.000001)
+    assert menu_near(s.player.position.y, floor, 0.01)
+    assert s.player.on_ground
+
+    // Space may have closed the menu: it jumps only once pressed again. W walks on at once.
+    s.menu.open = .Closed
+    menu_player_frames(mut s, keys, mut jump_ready, 10)
+    assert menu_near(s.player.position.y, floor, 0.01)
+    assert s.player.position.z < 29.9
+    keys.jump = false
+    menu_player_frames(mut s, keys, mut jump_ready, 1)
+    keys.jump = true
+    menu_player_frames(mut s, keys, mut jump_ready, 5)
+    assert s.player.position.y > floor + 0.3
+
+    // Opened in the middle of a jump: no drifting, and down again.
+    menu_do_open(mut s.menu, .Pause, mut s.game)
+    let at = s.player.position
+    menu_player_frames(mut s, keys, mut jump_ready, 60)
+    assert menu_near(s.player.position.x, at.x, 0.000001)
+    assert menu_near(s.player.position.z, at.z, 0.000001)
+    assert menu_near(s.player.position.y, floor, 0.01)
+
+    // Flying, it hangs still.
+    player_place_eye(mut s.player, mut s.camera, v3(30.0, 30.0, 30.0))
+    at = s.player.position
+    s.player.velocity = v3(5.0, 5.0, 5.0)
+    menu_player_frames(mut s, keys, mut jump_ready, 10)
+    assert menu_near(s.player.position.distance(at), 0.0, 0.000001)
+}

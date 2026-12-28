@@ -1,0 +1,63 @@
+namespace cave
+
+// Beacons: markers in colours of their own, at most BEACON_MAX of them.
+
+/// The colour of the beacon at a cell.
+pub fn beacon_colour_at(beacons: Vec<PlacedBeacon>, c: Cell) -> Option<i32> {
+    for b in beacons {
+        if b.pos == c { return .Some(b.colour) }
+    }
+    .None
+}
+
+pub fn beacon_can_place(s: Sim, hit: Option<Hit>) -> bool {
+    s.game.beacons > 0 && s.beacons.len() < BEACON_MAX && place_target(s, hit).is_some()
+}
+
+pub fn beacon_place(mut s: Sim, hit: Option<Hit>) -> bool {
+    if !beacon_can_place(s, hit) { return false }
+    let .Some(c) = place_target(s, hit) else { return false }
+    let colour: i32 = 0
+    // One is free, as fewer than BEACON_MAX are placed.
+    while beacon_colour_used(s.beacons, colour) { colour += 1 }
+    s.beacons.push(PlacedBeacon { pos: c, colour })
+    change_block(mut s, c, BEACON)
+    s.game.beacons -= 1
+    if s.game.beacons == 0 && s.game.held == .Beacon { let _ = s.game.select(.Tool) }
+    true
+}
+
+priv fn beacon_colour_used(beacons: Vec<PlacedBeacon>, colour: i32) -> bool {
+    for b in beacons {
+        if b.colour == colour { return true }
+    }
+    false
+}
+
+pub fn beacon_take(mut s: Sim, c: Cell) -> bool {
+    for i in 0..s.beacons.len() {
+        if s.beacons[i].pos != c { continue }
+        let _ = try s.beacons.swap_remove(i)
+        change_block(mut s, c, AIR)
+        s.game.beacons = std.i32.saturating_add(s.game.beacons, 1)
+        return true
+    }
+    false
+}
+
+/// Whether the list and the BEACON cells in the world match one to one, with distinct colours.
+pub fn beacons_consistent(s: Sim) -> bool {
+    if s.beacons.len() > BEACON_MAX { return false }
+    let seen: u32 = 0
+    for b in s.beacons {
+        if b.colour < 0 || b.colour >= BEACON_MAX.to_i32() { return false }
+        let bit: u32 = 1 << b.colour.to_u32()
+        if seen & bit != 0 || s.world.at(b.pos) != BEACON { return false }
+        seen |= bit
+    }
+    let in_blocks: u64 = 0
+    for b in s.world.blocks {
+        if b == BEACON { in_blocks += 1 }
+    }
+    in_blocks == s.beacons.len() // with distinct colours and a BEACON at each entry, no cell is listed twice
+}
