@@ -5,7 +5,7 @@ namespace cave
 pub const WINDOW_WIDTH: i32 = 1366
 pub const WINDOW_HEIGHT: i32 = 768
 
-priv const WHEEL_BURST_GAP: u64 = 150_000_000 // ns; wheel events closer together than this are one burst
+priv const WHEEL_BURST_GAP: u64 = 150 * SDL_NS_PER_MS // wheel events closer together than this are one burst
 
 /// What the frame loop answers to, in the order it arrived. Places are in pixels.
 @derive(Copy, Eq, Show)

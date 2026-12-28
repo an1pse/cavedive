@@ -13,6 +13,17 @@ test "every shader source is the C build's, byte for byte" {
     assert shader_text_hash(post_fragment_source()) == 0x280bbb1601f407e7
 }
 
+test "the shaders' light numbers are light.blood's" {
+    let light = voxel_fragment_source()
+    assert light.contains("WARM_STRENGTH = ${WARM_STRENGTH}f;")
+    assert light.contains("GREEN_LIGHT = vec3(${GREEN_LIGHT_R}f, ${GREEN_LIGHT_G}f, ${GREEN_LIGHT_B}f);")
+    assert light.contains("AMBIENT = vec3(${AMBIENT_R}f, ${AMBIENT_G}f, ${AMBIENT_B}f);")
+    assert light.contains("FALLOFF = ${FALLOFF}f;")
+    let green = "${WARM_GREEN_DIM}f + ${WARM_GREEN_RISE}f * b * b"
+    let blue = "${WARM_BLUE_DIM}f + ${WARM_BLUE_RISE}f * b * b"
+    assert light.contains("vec3(1.0f, $green, $blue) * b * WARM_STRENGTH")
+}
+
 priv fn shader_text_hash(s: str) -> u64 {
     let h: u64 = 0xCBF29CE484222325
     for i in 0..s.len() { h = (h ^ s.byte(i).to_u64()).wrapping_mul(0x100000001B3) }

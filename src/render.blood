@@ -51,11 +51,6 @@ pub fn Chunks.rebuild_all(mut c: Chunks, w: World, beacons: Vec<PlacedBeacon>) -
     count
 }
 
-/// Every chunk that a block change in column (x, z) affects.
-pub fn Chunks.rebuild_around(mut c: Chunks, w: World, beacons: Vec<PlacedBeacon>, x: i32, z: i32) needs { Gl } {
-    for chunk in affected_chunks(x, z) { c.rebuild(w, beacons, chunk) }
-}
-
 /// Whether any of the box from lo to hi is inside all the planes of frustum_planes.
 pub fn frustum_sees(planes: [V4; 6], lo: V3, hi: V3) -> bool {
     for i in 0..6 {

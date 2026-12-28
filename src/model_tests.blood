@@ -223,67 +223,10 @@ test "a picture extrudes to a cube per opaque pixel" {
     assert sprite_extrude(mut m, hole, 2, 1) == 6 * 6
 }
 
-priv fn modeltest_be32(b: Vec<u8>, at: u64) -> u64 {
-    b[at].to_u64() << 24 | b[at + 1].to_u64() << 16 | b[at + 2].to_u64() << 8 | b[at + 3].to_u64()
-}
-
-priv fn modeltest_paeth(a: i32, b: i32, c: i32) -> i32 {
-    let p = a + b - c
-    let pa = (p - a).abs()
-    let pb = (p - b).abs()
-    let pc = (p - c).abs()
-    if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
-}
-
-/// The pixels, width and height of an 8-bit RGBA PNG that isn't interlaced.
-priv fn modeltest_png(path: str) -> (Vec<u8>, i32, i32) needs { std.sys.Fs } fails { std.sys.IoError, std.compress.deflate.Error } {
-    let file = std.sys.Fs.read(path)?
-    assert file.len() > 33
-    let width = modeltest_be32(file, 16)
-    let height = modeltest_be32(file, 20)
-    assert file[24] == 8 && file[25] == 6 && file[28] == 0
-    let packed: Vec<u8> = []
-    let at: u64 = 8
-    while at + 12 <= file.len() {
-        let len = modeltest_be32(file, at)
-        if file[at + 4] == 73 && file[at + 5] == 68 { // IDAT
-            for i in 0..len { packed.push(file[at + 8 + i]) }
-        }
-        at += len + 12
-    }
-    let raw = std.compress.deflate.inflate_zlib(packed, std.compress.deflate.Options {})?
-    let stride = width * 4
-    assert raw.len() == height * (stride + 1)
-    let pixels: Vec<u8> = Vec.filled(height * stride, 0)
-    for y in 0..height {
-        let filter = raw[y * (stride + 1)]
-        for x in 0..stride {
-            let left: i32 = if x >= 4 { pixels[y * stride + x - 4].to_i32() } else { 0 }
-            let up: i32 = if y > 0 { pixels[(y - 1) * stride + x].to_i32() } else { 0 }
-            let corner: i32 = if y > 0 && x >= 4 { pixels[(y - 1) * stride + x - 4].to_i32() } else { 0 }
-            let guess = if filter == 1 {
-                left
-            } else if filter == 2 {
-                up
-            } else if filter == 3 {
-                (left + up) / 2
-            } else if filter == 4 {
-                modeltest_paeth(left, up, corner)
-            } else {
-                0
-            }
-            pixels[y * stride + x] = raw[y * (stride + 1) + 1 + x].wrapping_add(guess.to_u8())
-        }
-    }
-    (pixels, width.to_i32(), height.to_i32())
-}
-
 // The HUD's bottom row at its widest in play: lantern, "60/60" and two-digit lamps, ladders and beacons, in font pixels from
 // the left edge, and its top from the bottom edge.
 priv const MODELTEST_HUD_ROW_W: f32 = 159.0
 priv const MODELTEST_HUD_ROW_H: f32 = 13.0
-
-priv const MODELTEST_COLUMNS: u64 = 256
 
 priv fn modeltest_column(x: f32) -> u64 {
     std.f32.min(std.f32.max((x + 1.0) * 256.0 / 2.0, 0.0), 255.0).to_u64()
@@ -328,9 +271,11 @@ priv fn modeltest_outline(aspect: f32) -> [f32; 256] {
 // 1366x768 window only: in 16:10 and 4:3 windows of that height, and at larger HUD scales, it covers the last of them.
 test "the blade stands clear of the hand and the HUD, and swings towards the crosshair" {
     provide { std.sys.Host } {
-        let (pixels, w, h) = modeltest_png("assets/sev_blade.png")?
+        let picture = png_decode(std.sys.Fs.read("assets/sev_blade.png")?)?
+        let w = picture.width
+        let h = picture.height
         let mesh = Mesh { items: [] }
-        let n = sprite_extrude(mut mesh, pixels, w, h).to_u64()
+        let n = sprite_extrude(mut mesh, picture.rgba, w, h).to_u64()
         assert n > 0
         let aspects: [f32; 3] = [4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0]
         for i in 0..3 {

@@ -69,7 +69,8 @@ priv fn App.walk(mut a: App, dt: f32) -> f32 needs { Sdl } {
 
 /// The nearest lamp within earshot of the eye, if any.
 priv fn lamp_near(w: World, eye: V3) -> Option<V3> {
-    let c = block_containing(eye)
+    // Clamped, because CAVEDIVE_CAMERA can put the eye where the cells around it have no numbers.
+    let c = block_containing(v3(clampf(eye.x, -1.0e6, 1.0e6), clampf(eye.y, -1.0e6, 1.0e6), clampf(eye.z, -1.0e6, 1.0e6)))
     let best = (LAMP_HEARD.to_f32() + 1.0) * (LAMP_HEARD.to_f32() + 1.0)
     let found: Option<V3> = .None
     for z in c.z - LAMP_HEARD..=c.z + LAMP_HEARD {
