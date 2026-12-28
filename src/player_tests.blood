@@ -73,11 +73,22 @@ test "walking and crouching: speed, eye height and noise" {
     expect_near(s.player.noise(4.5 / 60.0, 0.0, PT_FRAME), 0.0, 0.0)
 }
 
+// What a specter 2 blocks off, with nothing between, is after a noise of this strength.
+priv fn player_test_listener(mut s: Sim, noise: f32) -> Mood {
+    s.specters.clear_all()
+    let i = specter_add(mut s, v3(s.player.position.x + 2.0, 20.55, s.player.position.z), .Calm)
+    let _ = specters_update(mut s, SpecterFrame { dt: PT_FRAME, feet: s.player.position, noise })
+    s.specters.list[i].mood
+}
+
 test "a jump is heard unless crouched, and so is its landing" {
     let s = Sim.new()
     for crouch in 0i32..2 {
         for forward in 0i32..2 {
             player_test_reset(mut s)
+            s.light.init()
+            light_rebuild_all(mut s.light, s.world)
+            s.flood.reach_fill(s.world, cell(0, 0, 0))
             let quiet = crouch == 1
             let loud: f32 = if quiet { 0.0 } else { 14.0 }
             let input = PlayerInput { crouch: quiet }
@@ -87,6 +98,7 @@ test "a jump is heard unless crouched, and so is its landing" {
             let off = player_test_drive(mut s, input, 1)
             assert off.jumps == 1
             expect_near(off.jump_noise, loud, 0.0)
+            assert player_test_listener(mut s, off.jump_noise) == (if quiet { Mood.Calm } else { Mood.Hunting })
             input.jump = false
             let heard = player_test_drive(mut s, input, 60)
             assert heard.lands == 1

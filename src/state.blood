@@ -256,7 +256,7 @@ pub enum Mood { Calm, Hunting, Searching, Called, Dying }
 pub enum KilledBy { Drill, Blade, Light, Room }
 
 /// Blind, and hunting by sound. Its cell is the lower of the two its body is in.
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Specter {
     pub position: V3 // centre of the body's foot, like the player's
     pub yaw: f32 = 0.0 // degrees, as the camera's
@@ -295,6 +295,7 @@ pub struct Specters {
     pub gather_wait: f32 = 0.0
     pub quiet: bool = false // none come: captures
     pub fills: i32 = 0 // floods filled since the last update
+    pub returns: Vec<f32> = [] // the game_time at which each missing wild one comes back
 }
 
 pub fn Specters.new() -> Specters { Specters { list: [] } }
@@ -302,7 +303,8 @@ pub fn Specters.new() -> Specters { Specters { list: [] } }
 /// Whether a living one is within 4 blocks of this block, which keeps it from being dug.
 pub fn Specters.guard(s: Specters, c: Cell) -> bool {
     for p in s.list {
-        if p.mood != .Dying && p.position.distance(c.to_v3()) <= GUARD_RANGE { return true }
+        let centre = v3(p.position.x, p.position.y + SPECTER_HEIGHT / 2.0, p.position.z)
+        if p.mood != .Dying && centre.distance(c.to_v3()) <= GUARD_RANGE { return true }
     }
     false
 }

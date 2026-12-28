@@ -1,0 +1,388 @@
+namespace cave
+
+priv const CT_DT: f32 = 1.0 / 60.0
+priv const CT_EYE: V3 = V3 { x: 100.0, y: 31.0, z: 100.0 }
+priv const CT_AHEAD: V3 = V3 { x: 1.0, y: 0.0, z: 0.0 }
+priv const CT_STAND: V3 = V3 { x: 100.0, y: 29.501, z: 100.0 } // the player of the drill-frame tests
+
+priv fn combat_test_air_box(mut w: World, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32) {
+    for z in z0..=z1 {
+        for y in y0..=y1 {
+            for x in x0..=x1 { let _ = w.write(x, y, z, AIR) }
+        }
+    }
+}
+
+// A long tunnel along x from 100 in solid rock, the drill in hand, and nothing else.
+priv fn combat_test_tunnel(mut s: Sim) {
+    s.world.fill(STONE)
+    s.world.has_machine = false
+    s.caches.clear()
+    s.game = Game.fresh()
+    s.game.held = .Tool
+    s.specters.clear_all()
+    s.combat.reset()
+    combat_test_air_box(mut s.world, 100, 30, 100, 200, 31, 100)
+    s.light.init()
+    light_rebuild_all(mut s.light, s.world)
+    s.flood.reach_fill(s.world, cell(0, 0, 0))
+}
+
+priv fn combat_test_spawn(mut s: Sim, x: f32) { let _ = specter_add(mut s, v3(x, 29.55, 100.0), .Calm) }
+
+priv fn combat_test_aimed(s: Sim) -> Option<u64> { specter_aimed(s, CT_EYE, CT_AHEAD, COMBAT_REACH, 0) }
+
+// One frame of the drill held on whatever is aimed at.
+priv fn combat_test_frame(mut s: Sim, at: Option<u64>) -> Fight {
+    s.combat.step(s.game, CT_DT)
+    drill_fight(mut s, at, true, CT_DT)
+}
+
+priv fn combat_test_fight(mut s: Sim, at: Option<u64>, seconds: f32) -> Fight {
+    let last: Fight = .Nothing
+    for _ in 0..std.f32.round(seconds / CT_DT).to_i32() {
+        let r = combat_test_frame(mut s, at)
+        if r == .Killed || r == .Overheated { return r }
+        last = r
+    }
+    last
+}
+
+priv fn combat_test_rest(mut s: Sim, seconds: f32) {
+    for _ in 0..std.f32.round(seconds / CT_DT).to_i32() { s.combat.step(s.game, CT_DT) }
+}
+
+// A new specter ahead, and the drill held on it until it dies.
+priv fn combat_test_kill_one(mut s: Sim) -> Fight {
+    s.specters.list.clear()
+    combat_test_spawn(mut s, 102.5)
+    combat_test_fight(mut s, .Some(0), 1.6)
+}
+
+priv fn combat_test_near(actual: f32, want: f32, eps: f32) { assert std.f32.abs(actual - want) <= eps }
+
+test "the aim takes the nearest living one in reach that rock doesn't hide" {
+    let s = Sim.new()
+    combat_test_tunnel(mut s)
+    combat_test_spawn(mut s, 102.5)
+    assert combat_test_aimed(s) == .Some(0)
+    s.specters.list[0].position.x = 103.2 // its face 2.9 from the eye, for both weapons
+    assert combat_test_aimed(s) == .Some(0)
+    s.specters.list[0].position.x = 103.4 // 3.1
+    assert combat_test_aimed(s).is_none()
+    s.specters.list[0].position.x = 102.5
+    let _ = s.world.write(101, 31, 100, STONE)
+    assert combat_test_aimed(s).is_none()
+    let _ = s.world.write(101, 31, 100, AIR)
+    combat_test_spawn(mut s, 101.5) // in line: the nearer
+    assert combat_test_aimed(s) == .Some(1)
+    specter_kill(mut s, 1, .Light)
+    assert combat_test_aimed(s) == .Some(0)
+}
+
+test "the drill kills after 1.5 s on target, with a grace for a slip" {
+    let s = Sim.new()
+    combat_test_tunnel(mut s)
+    combat_test_spawn(mut s, 102.5)
+    let at = combat_test_aimed(s)
+    assert combat_test_fight(mut s, at, 1.4) == .Drilling
+    assert s.specters.list[0].mood != .Dying
+    assert combat_test_fight(mut s, .Some(0), 0.1) == .Overheated
+    assert s.specters.list[0].mood == .Dying
+    let again = combat_test_aimed(s)
+    assert combat_test_frame(mut s, again) == .Nothing // hot, so once
+
+    for longer in 0i32..2 {
+        combat_test_tunnel(mut s)
+        combat_test_spawn(mut s, 102.5)
+        let _ = combat_test_fight(mut s, .Some(0), 1.0)
+        // A slip within the grace: the fight goes on, its progress standing still.
+        assert combat_test_fight(mut s, .None, 0.2) == .Drilling
+        combat_test_near(s.combat.progress, 1.0 / 1.5, 1e-3)
+        if longer == 1 { assert combat_test_fight(mut s, .None, 0.2) == .Nothing }
+        let _ = combat_test_fight(mut s, .Some(0), 0.55)
+        assert (s.specters.list[0].mood == .Dying) == (longer == 0)
+        if longer == 1 { assert combat_test_fight(mut s, .Some(0), 1.0) == .Overheated }
+    }
+
+    combat_test_tunnel(mut s) // another target, or the button let go, starts over
+    combat_test_spawn(mut s, 102.5)
+    combat_test_spawn(mut s, 101.5)
+    let _ = combat_test_fight(mut s, .Some(0), 1.0)
+    assert combat_test_fight(mut s, .Some(1), 1.0) == .Drilling
+    let _ = drill_fight(mut s, .Some(1), false, CT_DT)
+    assert combat_test_fight(mut s, .Some(1), 1.0) == .Drilling
+    s.combat.cancel_fight() // a menu, or another item in hand: not even the grace is left
+    assert s.combat.progress == 0.0
+    assert combat_test_frame(mut s, .None) == .Nothing
+    s.game.held = .Lamp
+    assert combat_test_fight(mut s, .Some(1), 1.0) == .Nothing
+
+    assert beam_running(true, true, false, false, .Drilling)
+    assert !beam_running(true, true, false, false, .Nothing)
+    assert !beam_running(true, true, true, false, .Overheated)
+}
+
+test "a drill overheats after as many kills in a row as its tier allows" {
+    let s = Sim.new()
+    for tier in 0i32..TOOL_TIERS {
+        combat_test_tunnel(mut s)
+        s.game.tool_tier = tier
+        for _ in 0..tier { assert combat_test_kill_one(mut s) == .Killed }
+        assert combat_test_kill_one(mut s) == .Overheated
+    }
+    combat_test_tunnel(mut s) // a gap of 21 s starts the streak again
+    s.game.tool_tier = 1
+    assert combat_test_kill_one(mut s) == .Killed
+    combat_test_rest(mut s, 21.0)
+    assert combat_test_kill_one(mut s) == .Killed
+    combat_test_rest(mut s, 19.0 - 1.5)
+    assert combat_test_kill_one(mut s) == .Overheated
+
+    s.specters.list.clear()
+    combat_test_spawn(mut s, 102.5)
+    assert combat_test_fight(mut s, .Some(0), 19.9) == .Nothing
+    assert s.combat.hot > 0.0
+    assert combat_test_fight(mut s, .Some(0), 2.0) == .Killed // and the streak starts from zero
+
+    assert combat_test_kill_one(mut s) == .Overheated
+    s.game.tool_tier = 2
+    s.combat.step(s.game, CT_DT)
+    combat_test_near(s.combat.hot, 0.0, 0.0)
+    assert s.combat.streak == 0
+}
+
+test "a drill kill calls the others, a blade kill doesn't" {
+    let s = Sim.new()
+    for blade in 0i32..2 {
+        combat_test_tunnel(mut s)
+        combat_test_spawn(mut s, 102.0)
+        combat_test_spawn(mut s, 122.0)
+        combat_test_spawn(mut s, 132.0)
+        if blade == 1 {
+            assert blade_strike(mut s, .Some(0)).is_some()
+        } else {
+            assert combat_test_fight(mut s, .Some(0), 1.6) == .Overheated
+        }
+        assert s.specters.list[1].mood == (if blade == 1 { Mood.Calm } else { Mood.Called })
+        assert s.specters.list[2].mood == .Calm
+    }
+}
+
+test "the blade pays by the stake, up to what the pack holds, once a swing" {
+    let s = Sim.new()
+    combat_test_tunnel(mut s)
+    combat_test_spawn(mut s, 102.5)
+    s.game.stake = 50
+    s.game.carried = s.game.capacity() - 1
+    let at = combat_test_aimed(s)
+    assert blade_strike(mut s, at) == .Some(1)
+    assert s.game.carried == s.game.capacity()
+    assert s.game.specters_left == SPECTERS_WILD - 1
+    combat_test_spawn(mut s, 101.5)
+    assert blade_strike(mut s, .Some(1)).is_none() // still swinging
+    assert s.specters.list[1].mood == .Calm
+    combat_test_rest(mut s, 0.4)
+    assert blade_strike(mut s, .None).is_none()
+    assert s.combat.swing > 0.0
+    combat_test_rest(mut s, 0.4)
+    assert blade_strike(mut s, .Some(1)) == .Some(0) // a full pack
+}
+
+@derive(Copy)
+priv struct CombatDrill {
+    fight: Fight
+    hits: i32
+}
+
+// The specters' part of a frame as the game has it.
+priv fn combat_test_specters(mut s: Sim, noise: f32, dt: f32) -> i32 {
+    specters_update(mut s, SpecterFrame { dt, feet: CT_STAND, noise, drilled: s.combat.drilled() })
+}
+
+// One frame: the drill held on the first specter, the aim following it, and then the specters.
+priv fn combat_test_drill_frame(mut s: Sim, held: bool, noise: f32, dt: f32) -> CombatDrill {
+    let from = v3(CT_STAND.x, CT_STAND.y + 1.62, CT_STAND.z)
+    let to = s.specters.list[0].position.add(v3(0.0, SPECTER_HEIGHT / 2.0, 0.0))
+    let at = specter_aimed(s, from, to.sub(from).normalize(), COMBAT_REACH, s.combat.target)
+    s.combat.step(s.game, dt)
+    let fight = drill_fight(mut s, at, held, dt)
+    CombatDrill { fight, hits: combat_test_specters(mut s, noise, dt) }
+}
+
+priv fn combat_test_drill_for(mut s: Sim, seconds: f32, dt: f32) {
+    for _ in 0..std.f32.round(seconds / dt).to_i32() { let _ = combat_test_drill_frame(mut s, true, 18.0, dt) }
+}
+
+test "a drilled one comes at 1.5 blocks a second, and at full speed once let go" {
+    let s = Sim.new()
+    for fast in 0i32..2 {
+        combat_test_tunnel(mut s)
+        combat_test_spawn(mut s, 103.0)
+        combat_test_drill_for(mut s, 0.8, if fast == 1 { 1.0 / 120.0 } else { 1.0 / 30.0 })
+        combat_test_near(s.specters.list[0].position.x, 101.8, 0.01)
+    }
+
+    for held in 0i32..2 { // let go, or slipped off
+        combat_test_tunnel(mut s)
+        combat_test_spawn(mut s, 103.0)
+        combat_test_drill_for(mut s, 0.2, CT_DT)
+        let x = s.specters.list[0].position.x
+        let _ = drill_fight(mut s, .None, held == 1, CT_DT)
+        let _ = combat_test_specters(mut s, 18.0, CT_DT)
+        combat_test_near(x - s.specters.list[0].position.x, 4.9 * CT_DT, 1e-4)
+    }
+
+    combat_test_tunnel(mut s) // in a lamp's light, where it goes at 2.94, the drill's 1.5 still counts
+    let _ = s.world.write(104, 30, 100, LAMP)
+    light_rebuild_all(mut s.light, s.world)
+    combat_test_spawn(mut s, 103.0)
+    combat_test_drill_for(mut s, 0.5, CT_DT)
+    combat_test_near(s.specters.list[0].position.x, 102.25, 0.01)
+}
+
+// From the edge of the reach it dies just before it would hit; any nearer and it hits first.
+test "the race between the drill and the hit, by distance" {
+    let s = Sim.new()
+    let away: [f32; 5] = [3.2, 3.0, 2.5, 2.0, 1.5]
+    for i in 0..5 {
+        combat_test_tunnel(mut s)
+        combat_test_spawn(mut s, 100.0 + away[i])
+        let hits: i32 = 0
+        let killed: f32 = 0.0 // when, 0 for never
+        let hit: f32 = 0.0
+        for k in 1i32..=3 * 60 {
+            if killed != 0.0 { break }
+            let r = combat_test_drill_frame(mut s, true, 18.0, CT_DT)
+            hits += r.hits
+            if r.fight == .Overheated { killed = k.to_f32() * CT_DT }
+            if hits != 0 && hit == 0.0 { hit = k.to_f32() * CT_DT }
+        }
+        combat_test_near(killed, 1.5, 1e-4)
+        assert (hit == 0.0) == (i == 0)
+    }
+}
+
+// The beam makes no noise: to a player who keeps still, a specter dies under it without ever hunting. Its death does call.
+test "the beam is silent, and the death calls" {
+    let s = Sim.new()
+    combat_test_tunnel(mut s)
+    combat_test_spawn(mut s, 102.5)
+    combat_test_spawn(mut s, 115.0)
+    s.specters.list[0].pause = 5.0 // or they may drift out of reach
+    s.specters.list[1].pause = 5.0
+    let p = Player { on_ground: true, crouched: true }
+    let noise = p.noise(0.0, 0.0, CT_DT)
+    combat_test_near(noise, 0.0, 0.0)
+    let hits: i32 = 0
+    let fight: Fight = .Nothing
+    for _ in 0..2 * 60 {
+        if fight == .Overheated { break }
+        assert s.specters.list[0].mood == .Calm
+        assert s.specters.list[1].mood == .Calm
+        let r = combat_test_drill_frame(mut s, true, noise, CT_DT)
+        fight = r.fight
+        hits += r.hits
+    }
+    assert fight == .Overheated
+    assert hits == 0
+    assert s.specters.list[0].mood == .Dying
+    assert s.specters.list[1].mood == .Called
+}
+
+// The drill held, the look level down the tunnel.
+priv fn combat_test_level_frame(mut s: Sim) -> CombatDrill {
+    let from = v3(CT_STAND.x, CT_STAND.y + 1.62, CT_STAND.z)
+    s.combat.step(s.game, CT_DT)
+    let at = specter_aimed(s, from, CT_AHEAD, COMBAT_REACH, s.combat.target)
+    let fight = drill_fight(mut s, at, true, CT_DT)
+    CombatDrill { fight, hits: combat_test_specters(mut s, 18.0, CT_DT) }
+}
+
+test "two in a line are killed one after the other" {
+    let s = Sim.new()
+    for gap in 1i32..=3 {
+        for order in 0i32..2 { // the nearer first in the list, or second
+            combat_test_tunnel(mut s)
+            s.game.tool_tier = 1 // overheats with the second kill
+            combat_test_spawn(mut s, 103.0 + (if order == 1 { gap.to_f32() } else { 0.0 }))
+            combat_test_spawn(mut s, 103.0 + (if order == 1 { 0.0 } else { gap.to_f32() }))
+            let kills: i32 = 0
+            for _ in 0..6 * 60 {
+                if kills >= 2 { break }
+                let r = combat_test_level_frame(mut s)
+                if r.fight == .Killed || r.fight == .Overheated { kills += 1 }
+            }
+            assert kills == 2
+        }
+    }
+}
+
+test "the one not drilled hits, and the target moves with the look" {
+    let s = Sim.new()
+    // The one not drilled comes at full speed, and hits while the other is the target.
+    combat_test_tunnel(mut s)
+    combat_test_spawn(mut s, 103.0)
+    let hits: i32 = 0
+    for _ in 0..6 { hits += combat_test_level_frame(mut s).hits }
+    let first = s.combat.target
+    combat_test_spawn(mut s, 101.0)
+    for _ in 0..60 { hits += combat_test_level_frame(mut s).hits }
+    assert s.combat.target == first
+    assert hits == 1
+
+    combat_test_tunnel(mut s) // the look moves off the first and onto the second
+    combat_test_air_box(mut s.world, 100, 30, 101, 110, 31, 104)
+    combat_test_spawn(mut s, 103.0)
+    let _ = specter_add(mut s, v3(100.0, 29.55, 103.0), .Calm)
+    let aside = v3(0.0, 0.0, 1.0)
+    for _ in 0..30 {
+        let at = specter_aimed(s, CT_EYE, CT_AHEAD, COMBAT_REACH, s.combat.target)
+        let _ = combat_test_frame(mut s, at)
+    }
+    assert s.combat.target == s.specters.list[0].seed
+    for _ in 0..30 {
+        let at = specter_aimed(s, CT_EYE, aside, COMBAT_REACH, s.combat.target)
+        let _ = combat_test_frame(mut s, at)
+    }
+    assert s.combat.target == s.specters.list[1].seed
+    combat_test_near(s.combat.progress, 0.5 / 1.5, 1e-3)
+}
+
+// Review focus 5.
+test "the last wild one takes every other with it, and none come back" {
+    let s = Sim.new()
+    s.world.generate(WORLD_SEED)
+    s.light.init()
+    light_rebuild_all(mut s.light, s.world)
+    s.game = Game.fresh()
+    s.game.stake = 30
+    s.game.specters_left = 1
+    s.specters.clear_all()
+    s.combat.reset()
+    let spawn_at = spawn_point()
+    let at = cell(block_coord(spawn_at.x), block_coord(spawn_at.y + 0.5), block_coord(spawn_at.z))
+    // The cache block and its entry, as a drop into a free cell leaves them.
+    assert s.world.free(at.x, at.y, at.z)
+    s.caches.push(MineralCache { pos: at, units: 3, specters: stake_bonus(30) })
+    assert s.world.edit(at.x, at.y, at.z, CACHE)
+    light_block_changed(mut s.light, s.world, at)
+    combat_test_spawn(mut s, 102.5)
+    for i in 0i32..2 {
+        let k = specter_add(mut s, v3(120.0 + i.to_f32(), 29.55, 100.0), .Hunting)
+        s.specters.list[k].wild = false
+        s.specters.list[k].home = at
+    }
+    assert blade_strike(mut s, .Some(0)) == .Some(2)
+    assert s.game.carried == 2
+    assert s.game.specters_left == 0
+    for p in s.specters.list { assert p.mood == .Dying }
+    assert s.caches[0].specters == 0
+
+    specters_reset(mut s, 9, spawn_at)
+    for _ in 0..600 {
+        s.game.game_time += 1.0
+        let _ = specters_update(mut s, SpecterFrame { dt: 0.1, feet: v3(spawn_at.x + 60.0, spawn_at.y, spawn_at.z) })
+    }
+    assert s.specters.list.len() == 0
+}
