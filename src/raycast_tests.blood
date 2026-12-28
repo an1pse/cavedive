@@ -1,0 +1,217 @@
+namespace cave
+
+priv fn check_raytest_near(got: f32, want: f32) {
+    assert (got.to_f64() - want.to_f64()).abs() <= 1.0e-6
+}
+
+priv fn check_raytest_hit(h: Option<Hit>, x: i32, y: i32, z: i32, nx: i32, ny: i32, nz: i32) {
+    let .Some(hit) = h else {
+        assert false
+        return
+    }
+    assert hit.block == cell(x, y, z)
+    assert hit.normal == cell(nx, ny, nz)
+}
+
+priv fn raytest_block(h: Option<Hit>) -> Cell {
+    let .Some(hit) = h else {
+        assert false
+        return Cell {}
+    }
+    hit.block
+}
+
+priv fn raytest_along(axis: u64, v: f32) -> V3 { V3 {}.with(axis, v) }
+
+priv fn check_raytest_box(b: u8, want_lo: V3, want_hi: V3) {
+    let (lo, hi) = block_box(b)
+    for a in 0..3 {
+        check_raytest_near(lo.at(a), want_lo.at(a))
+        check_raytest_near(hi.at(a), want_hi.at(a))
+    }
+}
+
+priv fn check_raytest_cube_box(b: u8, half: f32) {
+    check_raytest_box(b, v3(-half, -half, -half), v3(half, half, half))
+}
+
+priv fn raytest_stone() -> World {
+    let w = World.new()
+    w.fill(STONE)
+    w
+}
+
+priv fn raytest_air(mut w: World, lo: i32, hi: i32) {
+    for z in lo..=hi {
+        for y in lo..=hi {
+            for x in lo..=hi { let _ = w.edit(x, y, z, AIR) }
+        }
+    }
+}
+
+/// A cell at (30, 30, 30) with air on every side, in rock.
+priv fn raytest_pocket(mut w: World, b: u8) {
+    w.fill(STONE)
+    raytest_air(mut w, 29, 31)
+    let _ = w.edit(30, 30, 30, b)
+}
+
+test "there are three kinds of agate, one per rock tier" {
+    let rocks: [u8; 3] = [SOFT, STONE, HARD]
+    let agates: [u8; 3] = [AGATE_SOFT, AGATE_STONE, AGATE_HARD]
+    for tier in 0..3 {
+        assert block_rock_tier(rocks[tier]) == tier.to_i32()
+        assert block_rock_tier(agates[tier]) == tier.to_i32()
+        assert agate_for_rock(rocks[tier]) == agates[tier]
+    }
+    let kinds: i32 = 0
+    for b in AIR..BLOCK_COUNT {
+        let rock = b == SOFT || b == STONE || b == HARD
+        let agate = b == AGATE_SOFT || b == AGATE_STONE || b == AGATE_HARD
+        assert block_is_agate(b) == agate
+        if agate { kinds += 1 }
+        if !rock { assert agate_for_rock(b) == AIR } // agate included: it never turns into another kind
+        if !rock && !agate { assert block_rock_tier(b) == -1 }
+        if agate {
+            assert block_solid(b)
+            assert !block_is_machine(b)
+            check_raytest_cube_box(b, 0.5)
+        }
+    }
+    assert kinds == 3
+    // The tile is the block's number less one, so these places are the atlas's layout.
+    assert AGATE_SOFT == 4
+    assert AGATE_STONE == 12
+    assert AGATE_HARD == 13
+}
+
+test "rock and the machine are solid, lamps and caches are not, and solid blocks are whole cubes" {
+    assert !block_solid(AIR)
+    assert !block_solid(LAMP)
+    assert !block_solid(CACHE)
+    assert block_solid(SOFT)
+    assert block_solid(BOUNDARY)
+    assert block_solid(MACHINE_SCREEN)
+    assert block_is_machine(MACHINE_KEYS)
+    assert !block_is_machine(STONE)
+    for b in SOFT..BLOCK_COUNT {
+        if block_solid(b) { check_raytest_cube_box(b, 0.5) }
+    }
+}
+
+test "a ray hits rock, and a lamp although it isn't solid" {
+    let w = raytest_stone()
+    let _ = w.edit(10, 10, 10, AIR)
+    let h = w.raycast(v3(10.0, 10.0, 10.0), v3(1.0, 0.0, 0.0), 6.0)
+    let .Some(hit) = h else {
+        assert false
+        return
+    }
+    assert hit.block.x == 11
+    assert hit.normal.x == -1
+    let _ = w.edit(11, 10, 10, LAMP) // non-solid but targetable
+    assert raytest_block(w.raycast(v3(10.0, 10.0, 10.0), v3(1.0, 0.0, 0.0), 6.0)).x == 11
+}
+
+test "the aim box of a model block is its model's bounds, and a ray meets it where the model stands" {
+    let blocks: [u8; 3] = [LAMP, CACHE, BEACON]
+    let models: [ModelId; 3] = [.Lamp, .Cache, .Beacon]
+    let w = World.new()
+    for i in 0..3 {
+        let def = model_def(models[i])
+        let (lo, hi) = block_box(blocks[i])
+        for a in 0..3 {
+            check_raytest_near(lo.at(a), def.lo.at(a))
+            check_raytest_near(hi.at(a), def.hi.at(a))
+        }
+
+        // An air pocket in rock, the object in its middle. Rays along x and z, at the model's mid-height.
+        let centre = v3(30.0, 30.0, 30.0)
+        w.fill(STONE)
+        raytest_air(mut w, 28, 32)
+        let _ = w.edit(30, 30, 30, blocks[i])
+        let mid = 30.0 + (lo.y + hi.y) / 2.0
+        for axis in [0u64, 2] {
+            for sign in [-1i32, 1] {
+                let dir = raytest_along(axis, sign.to_f32())
+                let n = Cell {}.with(axis, -sign)
+                let start = centre.sub(raytest_along(axis, (2 * sign).to_f32()))
+                start.y = mid
+                let face = if sign > 0 { lo.at(axis) } else { -hi.at(axis) } // from the cell's centre to the face that is met
+                check_raytest_hit(w.raycast(start, dir, 6.0), 30, 30, 30, n.x, n.y, n.z)
+                assert w.raycast(start, dir, 2.0 + face + 0.01).is_some()
+                assert w.raycast(start, dir, 2.0 + face - 0.01).is_none()
+                // Just above the model's top, the ray goes on to the rock behind.
+                let over = start
+                over.y = 30.0 + hi.y + 0.02
+                assert w.at(raytest_block(w.raycast(over, dir, 6.0))) == STONE
+            }
+        }
+    }
+}
+
+test "ladders and bridges are thin boxes" {
+    let panel: f32 = 0.5 - 2.0 / 16.0
+    let slab: f32 = 0.5 - 3.0 / 16.0
+    check_raytest_box(LADDER_PX, v3(panel, -0.5, -0.5), v3(0.5, 0.5, 0.5))
+    check_raytest_box(LADDER_NX, v3(-0.5, -0.5, -0.5), v3(-panel, 0.5, 0.5))
+    check_raytest_box(LADDER_PZ, v3(-0.5, -0.5, panel), v3(0.5, 0.5, 0.5))
+    check_raytest_box(LADDER_NZ, v3(-0.5, -0.5, -0.5), v3(0.5, 0.5, -panel))
+    check_raytest_box(BRIDGE_X, v3(-0.5, slab, -0.5), v3(0.5, 0.5, 0.5))
+    check_raytest_box(BRIDGE_Z, v3(-0.5, slab, -0.5), v3(0.5, 0.5, 0.5))
+}
+
+test "a ray meets a wall ladder only where its panel is drawn" {
+    let types: [u8; 4] = [LADDER_PX, LADDER_NX, LADDER_PZ, LADDER_NZ]
+    let axes: [u64; 4] = [0, 0, 2, 2]
+    let signs: [i32; 4] = [1, -1, 1, -1]
+    let w = World.new()
+    for i in 0..4 {
+        let axis = axes[i]
+        let sign = signs[i]
+        let across = 2 - axis
+        let wall = raytest_along(axis, sign.to_f32())
+        let away = wall.scale(-1.0)
+        let centre = v3(30.0, 30.0, 30.0)
+        let n = Cell {}.with(axis, -sign)
+        raytest_pocket(mut w, types[i])
+        // From the front, the panel is at the far side of its cell. From the wall's side, at the near one.
+        let front = centre.sub(wall)
+        let behind = centre.add(wall)
+        check_raytest_hit(w.raycast(front, wall, 6.0), 30, 30, 30, n.x, n.y, n.z)
+        assert w.raycast(front, wall, 1.375 + 0.01).is_some()
+        assert w.raycast(front, wall, 1.375 - 0.01).is_none()
+        check_raytest_hit(w.raycast(behind, away, 6.0), 30, 30, 30, -n.x, -n.y, -n.z)
+        assert w.raycast(behind, away, 0.5 - 0.01).is_none()
+        // Through the cell but past the panel, level and straight down: the rock behind.
+        let level = w.raycast(centre.sub(raytest_along(across, 1.0)), raytest_along(across, 1.0), 6.0)
+        assert raytest_block(level).at(across) == 32
+        assert raytest_block(w.raycast(v3(30.0, 31.0, 30.0), raytest_along(1, -1.0), 6.0)).y == 28
+        // Down onto the panel's narrow top.
+        let over = centre.add(wall.scale(0.45)).add(raytest_along(1, 1.0))
+        check_raytest_hit(w.raycast(over, raytest_along(1, -1.0), 6.0), 30, 30, 30, 0, 1, 0)
+        // Standing in the cell, looking at the wall and away from it.
+        check_raytest_hit(w.raycast(centre, wall, 6.0), 30, 30, 30, n.x, n.y, n.z)
+        assert raytest_block(w.raycast(centre, away, 6.0)).at(axis) == 30 - 2 * sign
+        assert raytest_block(w.raycast_solid(front, wall, 6.0)).at(axis) == 30 + 2 * sign
+    }
+}
+
+test "a ray meets a bridge only where its slab is drawn" {
+    let w = World.new()
+    for b in [BRIDGE_X, BRIDGE_Z] {
+        raytest_pocket(mut w, b)
+        check_raytest_hit(w.raycast(v3(30.0, 31.0, 30.0), raytest_along(1, -1.0), 6.0), 30, 30, 30, 0, 1, 0)
+        assert w.raycast(v3(30.0, 31.0, 30.0), raytest_along(1, -1.0), 0.49).is_none()
+        check_raytest_hit(w.raycast(v3(30.0, 29.0, 30.0), raytest_along(1, 1.0), 6.0), 30, 30, 30, 0, -1, 0)
+        assert w.raycast(v3(30.0, 29.0, 30.0), raytest_along(1, 1.0), 1.30).is_none()
+        assert w.raycast(v3(30.0, 29.0, 30.0), raytest_along(1, 1.0), 1.32).is_some()
+        for axis in [0u64, 2] {
+            let n = Cell {}.with(axis, -1)
+            let from = v3(30.0, 30.4, 30.0).sub(raytest_along(axis, 1.0))
+            check_raytest_hit(w.raycast(from, raytest_along(axis, 1.0), 6.0), 30, 30, 30, n.x, n.y, n.z)
+            from.y = 30.3 // under the slab
+            assert raytest_block(w.raycast(from, raytest_along(axis, 1.0), 6.0)).at(axis) == 32
+        }
+    }
+}

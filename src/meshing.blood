@@ -1,0 +1,185 @@
+namespace cave
+
+// Turns a chunk's blocks into the faces that show.
+
+priv const ALL_FACES: u8 = 0x3f
+
+/// Blocks drawn as models, whole, in their own cell.
+priv fn meshed_as_model(b: u8) -> bool { b == LAMP || b == CACHE || b == BEACON }
+
+// Keeps interpolated UVs off the tile's edge, where rounding could pick a texel of the next tile.
+priv const TILE_INSET: f32 = 0.03125
+priv const TILE_INSET_U: f32 = 0.00012207031 // TILE_INSET / ATLAS_W
+priv const TILE_INSET_V: f32 = 0.00012207031
+
+// Where a ladder's tile has its first rail, across the rails, and a place between two rungs, along them. In texels.
+priv const RAIL_TEXEL: i32 = 2
+priv const GAP_TEXEL: i32 = 3
+priv const STRIP_TEXELS: i32 = 2 // the width of a rail, and of the gap
+// From a ladder's side to the outer edge of its rail, in blocks, as the wide faces draw it.
+priv const RAIL_MARGIN: f32 = (2.0 - TILE_INSET) / (16.0 - 2.0 * TILE_INSET)
+
+/// The part of the atlas that a face shows: from lo to hi, in texels from the tile's top left. The face is drawn `inset` blocks
+/// inside its box.
+@derive(Copy)
+priv struct FaceArt {
+    tile: i32
+    lo: [i32; 2]
+    hi: [i32; 2]
+    inset: f32
+}
+
+priv fn axis_of(direction: Cell) -> u64 { if direction.x != 0 { 0 } else if direction.y != 0 { 1 } else { 2 } }
+
+// A ladder's wide faces show the whole tile, and its narrow ones a strip: along its sides a rail, and at its ends the gap
+// between two rungs, where only the two rails are cut across. The tile leaves a margin beside the rails, and a side at the edge
+// of the cell would float there, so it moves in to the rail.
+priv fn ladder_art(b: u8, face: u64, size: V3) -> FaceArt {
+    let f = CUBE_FACES[face]
+    let right = axis_of(f.right)
+    let up = axis_of(f.up)
+    let narrow_u = size.at(right) < 0.5
+    let narrow_v = size.at(up) < 0.5
+    let is_end = axis_of(f.normal) == ladder_axis(b)
+    let is_side = !is_end && (narrow_u || narrow_v)
+    let strip = if is_side { RAIL_TEXEL } else { GAP_TEXEL }
+
+    // The rails run along u in BRIDGE_X's tile and along v in the others.
+    let along_u = if is_end { narrow_u } else { right == ladder_axis(b) }
+    let shown = if along_u { BRIDGE_X } else if b == BRIDGE_X { BRIDGE_Z } else { b }
+
+    let art = FaceArt {
+        tile: shown.to_i32() - 1
+        lo: [0, 0]
+        hi: [ATLAS_TILE_TEXELS, ATLAS_TILE_TEXELS]
+        inset: if is_side { RAIL_MARGIN } else { 0.0 }
+    }
+    if narrow_u {
+        art.lo[0] = strip
+        art.hi[0] = strip + STRIP_TEXELS
+    }
+    if narrow_v {
+        art.lo[1] = strip
+        art.hi[1] = strip + STRIP_TEXELS
+    }
+    art
+}
+
+/// The vertices of one face of block b at chunk-local (0, 0, 0), in its tile, b - 1.
+priv fn make_face(b: u8, face: u64) -> Vec<f32> {
+    let n = CUBE_FACES[face].normal
+    let (lo, hi) = block_box(b)
+    let art = FaceArt { tile: b.to_i32() - 1, lo: [0, 0], hi: [ATLAS_TILE_TEXELS, ATLAS_TILE_TEXELS], inset: 0.0 }
+    if block_is_ladder(b) { art = ladder_art(b, face, hi.sub(lo)) }
+    let across = axis_of(n)
+    lo = lo.with(across, lo.at(across) + art.inset)
+    hi = hi.with(across, hi.at(across) - art.inset)
+    let tile = atlas_tile_origin(art.tile)
+    let w = ATLAS_W.to_f32()
+    let h = ATLAS_H.to_f32()
+    let uv0 = v2(tile.x + art.lo[0].to_f32() / w + TILE_INSET_U, tile.y + art.lo[1].to_f32() / h + TILE_INSET_V)
+    let uv1 = v2(tile.x + art.hi[0].to_f32() / w - TILE_INSET_U, tile.y + art.hi[1].to_f32() / h - TILE_INSET_V)
+
+    let out = Mesh { items: Vec.with_capacity(6 * VERTEX_FLOATS) }
+    box_face(mut out, face, lo, hi, uv0, uv1)
+    out.items
+}
+
+/// Appends a face, moved to chunk-local (x, y, z).
+priv fn emit_face(mut m: Mesh, face: Vec<f32>, x: f32, y: f32, z: f32) {
+    let start = m.items.len()
+    m.items.append_copy(face)
+    let out = m.items.slice_mut(start, start + 6 * VERTEX_FLOATS)
+    for i in 0..6 {
+        let k = i * 8
+        out[k] += x
+        out[k + 1] += y
+        out[k + 2] += z
+    }
+}
+
+/// Sets `bit` of shown[x] wherever the block of the row of 64 that starts at `start` isn't solid.
+priv fn mark_open(mut shown: [u8; 64], blocks: [u8], start: u64, bit: u8) {
+    let row = blocks[start..start + 64]
+    for x in 0..64 { shown[x] |= if block_solid(row[x]) { 0 } else { bit } }
+}
+
+// Sets bit f of shown[x] if block x of the row shows face f of CUBE_FACES. Each pass is a plain byte loop, which the compiler
+// vectorizes; one test per block and face would take several times as long. Everything outside the world is solid.
+priv fn find_shown_faces(w: World, ox: i32, y: i32, z: i32) -> [u8; 64] {
+    let shown: [u8; 64] = [0; 64]
+    let blocks: [u8] = w.blocks
+    let start = cell_index(ox, y, z)
+    let row = blocks[start..start + 64]
+
+    if z > 0 { mark_open(mut shown, blocks, start - 32768, 1) }
+    if z < WORLD_BLOCKS - 1 { mark_open(mut shown, blocks, start + 32768, 2) }
+    if !w.solid(ox - 1, y, z) { shown[0] |= 4 }
+    for x in 1..64 { shown[x] |= if block_solid(row[x - 1]) { 0 } else { 4 } }
+    for x in 0..63 { shown[x] |= if block_solid(row[x + 1]) { 0 } else { 8 } }
+    if !w.solid(ox + CHUNK_SIZE, y, z) { shown[63] |= 8 }
+    if y > 0 { mark_open(mut shown, blocks, start - 512, 16) }
+    if y < CHUNK_SIZE - 1 { mark_open(mut shown, blocks, start + 512, 32) }
+
+    // Lamps, caches, beacons and ladders don't fill their cells, so rock beside them hides nothing. hide_joints handles
+    // ladders end to end.
+    for x in 0..64 {
+        let not_full: u8 = if row[x] == AIR { 0 } else { ALL_FACES }
+        shown[x] = if block_solid(row[x]) { shown[x] } else { not_full }
+    }
+    shown
+}
+
+// The faces that a ladder cell at world (x, y, z) shows: all but the ends that meet another cell of its type. Left in, those
+// would show as stubs of rail inside the ladder.
+priv fn hide_joints(w: World, b: u8, x: i32, y: i32, z: i32) -> u8 {
+    let shown = ALL_FACES
+    for f in 0..6 {
+        let n = CUBE_FACES[f].normal
+        if n.at(ladder_axis(b)) != 0 && w.get(x + n.x, y + n.y, z + n.z) == b { shown &= ~(1 << f.to_u8()) }
+    }
+    shown
+}
+
+/// With no entry in the list, which a valid state never has, a beacon takes the first colour.
+priv fn meshed_colour(beacons: Vec<PlacedBeacon>, c: Cell) -> i32 {
+    for b in beacons {
+        if b.pos == c { return b.colour }
+    }
+    0
+}
+
+/// Appends the chunk's faces, in chunk-local coordinates, to a mesh that the caller cleared and reuses.
+pub fn chunk_mesh(mut m: Mesh, w: World, beacons: Vec<PlacedBeacon>, chunk: u64) {
+    let faces: Vec<Vec<f32>> = Vec.with_capacity(BLOCK_COUNT.to_u64() * 6)
+    for b in 0..BLOCK_COUNT {
+        let meshed = b != AIR && !meshed_as_model(b) && !block_is_machine(b)
+        for f in 0..6 { faces.push(if meshed { make_face(b, f) } else { [] }) }
+    }
+
+    let ox = (chunk % WORLD_SIZE.to_u64()).to_i32() * CHUNK_SIZE
+    let oz = (chunk / WORLD_SIZE.to_u64()).to_i32() * CHUNK_SIZE
+    for z in 0..CHUNK_SIZE {
+        for y in 0..CHUNK_SIZE {
+            let shown = find_shown_faces(w, ox, y, oz + z)
+            let start = cell_index(ox, y, oz + z)
+            for x in 0..64 {
+                if shown[x] == 0 { continue }
+                let b = w.blocks[start + x]
+                if block_is_machine(b) { continue } // drawn as one model, by the machine's own draw
+                let local = v3(x.to_f32(), y.to_f32(), z.to_f32())
+                if meshed_as_model(b) {
+                    let colour = if b == BEACON { meshed_colour(beacons, cell(ox + x.to_i32(), y, oz + z)) } else { 0 }
+                    let id: ModelId = if b == LAMP { .Lamp } else if b == CACHE { .Cache } else { .Beacon }
+                    let _ = model_emit(mut m, id, colour, local)
+                    continue
+                }
+                let open = if block_is_ladder(b) { hide_joints(w, b, ox + x.to_i32(), y, oz + z) } else { shown[x] }
+                let first = b.to_u64() * 6
+                for f in 0..6 {
+                    if (open >> f.to_u8()) & 1 != 0 { emit_face(mut m, faces[first + f], local.x, local.y, local.z) }
+                }
+            }
+        }
+    }
+}

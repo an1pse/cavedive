@@ -1,0 +1,382 @@
+namespace cave
+
+priv fn check_modeltest_near(got: f32, want: f32, eps: f64) {
+    assert (got.to_f64() - want.to_f64()).abs() <= eps
+}
+
+test "a model is emitted with 36 vertices a box, where it was put" {
+    let mesh = Mesh { items: [] }
+    let n = model_emit(mut mesh, .Lamp, -1, v3(3.0, 4.0, 5.0))
+    let def = model_def(.Lamp)
+    assert n.to_u64() == def.count * 36
+    assert mesh.items.len() / VERTEX_FLOATS == n.to_u64()
+    for i in 0..n.to_u64() {
+        let at = i * VERTEX_FLOATS
+        assert mesh.items[at] >= 3.0 + def.lo.x - 1.0e-5 && mesh.items[at] <= 3.0 + def.hi.x + 1.0e-5
+        assert mesh.items[at + 1] >= 4.0 - 0.5 - 1.0e-5
+    }
+}
+
+test "models stand where the game expects them, inside their bounds, with their art in the atlas" {
+    check_modeltest_near(model_def(.Lamp).lo.y, -0.5, 1.0e-6) // stands on the floor
+    check_modeltest_near(model_def(.Cache).lo.y, -0.5, 1.0e-6)
+    check_modeltest_near(model_def(.Beacon).lo.y, -0.5, 1.0e-6)
+    check_modeltest_near(model_def(.RoomLight).hi.y, 0.5, 1.0e-6) // flush with the ceiling
+    // The machine fits its cube, every axis, and faces +z.
+    for a in 0..3 {
+        assert model_def(.Machine).lo.at(a).to_f64() >= -0.5 - 1.0e-6
+        assert model_def(.Machine).hi.at(a).to_f64() <= 2.5 + 1.0e-6
+    }
+    // Every box lies in its model's bounds, and every uv region lies in the atlas.
+    for id in ALL_MODELS {
+        let d = model_def(id)
+        for i in d.first..d.first + d.count {
+            let b = MODEL_BOXES[i]
+            for a in 0..3 {
+                assert b.lo.at(a) >= d.lo.at(a) - 1.0e-6 && b.hi.at(a) <= d.hi.at(a) + 1.0e-6
+                assert b.lo.at(a) < b.hi.at(a)
+            }
+            for f in 0..6 {
+                let uv = b.uv[f]
+                assert uv[0] < uv[2] && uv[1] < uv[3] && uv[2].to_i32() <= ATLAS_W && uv[3].to_i32() <= ATLAS_H
+            }
+        }
+    }
+}
+
+test "a gem colour shifts only the gem faces' u" {
+    let a = Mesh { items: [] }
+    let b = Mesh { items: [] }
+    let c = Mesh { items: [] }
+    let _ = model_emit(mut a, .Beacon, 0, V3 {})
+    let _ = model_emit(mut b, .Beacon, 3, V3 {})
+    let _ = model_emit(mut c, .Beacon, -1, V3 {})
+    let shifted: i32 = 0
+    for i in 0..a.items.len() / VERTEX_FLOATS {
+        let at = i * VERTEX_FLOATS + 6
+        let du = b.items[at] - a.items[at]
+        if du.abs() > 1.0e-6 {
+            check_modeltest_near(du, 3.0 * MODEL_GEM_STRIDE.to_f32() / ATLAS_W.to_f32(), 1.0e-6)
+            shifted += 1
+        }
+        check_modeltest_near(c.items[at], a.items[at], 1.0e-9)
+    }
+    assert shifted > 0
+}
+
+// The six held models: each exists, points down -z, keeps its art off the blocks and the font, and only the drills have an
+// emitter.
+test "the held models point away from the player, and only the drills have an emitter" {
+    let emitters: [u64; 11] = [0; 11]
+    for m in 5..11 {
+        let id = ALL_MODELS[m]
+        let d = model_def(id)
+        assert d.count > 0
+        assert d.lo.z < -0.4 && d.hi.z < 0.25 // the body's back is at the origin, the model reaches away from it
+        let emitter_boxes: u64 = 0
+        for i in d.first..d.first + d.count {
+            let b = MODEL_BOXES[i]
+            if b.part == .Emitter { emitter_boxes += 1 }
+            for f in 0..6 {
+                let uv = b.uv[f]
+                assert !(uv[0] < 128 && uv[1] < 96) // tiles 0 to 31, the white texel and the font are not for models
+            }
+        }
+        emitters[m] = emitter_boxes
+        let all = Mesh { items: [] }
+        let body = Mesh { items: [] }
+        let emitter = Mesh { items: [] }
+        let n_all = model_emit(mut all, id, 0, V3 {})
+        let n_body = model_emit_part(mut body, id, false)
+        let n_emitter = model_emit_part(mut emitter, id, true)
+        assert n_all.to_u64() == d.count * 36 // every box has all 6 faces
+        assert n_emitter.to_u64() == emitter_boxes * 36
+        assert n_body + n_emitter == n_all
+    }
+    let lo = v3(-0.171875, -0.35, -1.078125) // small at every tier
+    let hi = v3(0.15625, 0.203125, 0.0)
+    for m in 5..8 {
+        assert emitters[m] > 0
+        for a in 0..3 {
+            check_modeltest_near(model_def(ALL_MODELS[m]).lo.at(a), lo.at(a), 1.0e-6)
+            check_modeltest_near(model_def(ALL_MODELS[m]).hi.at(a), hi.at(a), 1.0e-6)
+        }
+    }
+    assert model_def(.Drill0).count < model_def(.Drill1).count && model_def(.Drill1).count < model_def(.Drill2).count
+    assert emitters[8] + emitters[9] + emitters[10] == 0
+}
+
+/// Where a point lands: x and y on the screen, and w, the distance ahead of the eye.
+priv fn modeltest_project(mvp: Mat4, x: f32, y: f32, z: f32) -> V4 {
+    let v = mvp.mul_v4(v4(x, y, z, 1.0))
+    v4(v.x / v.w, v.y / v.w, v.z / v.w, v.w)
+}
+
+// Whatever the window's shape, every held model at rest points at the crosshair from the lower right and stops short of it.
+// The bottom of the screen cuts off a drill's back, which may reach behind the eye, the other items stay on the screen from
+// 16:9 up, and a switch's drop takes all of it below.
+test "held models point at the crosshair in every window shape" {
+    let aspects: [f32; 7] = [0.5, 0.75, 1.0, 1.78, 2.4, 3.5, 6.0]
+    for i in 0..7 {
+        for m in 5..11 {
+            let id = ALL_MODELS[m]
+            let d = model_def(id)
+            let drill = m <= 7
+            for drop in 0..2 {
+                let mvp = held_mvp(id, aspects[i], 0.0, if drop == 1 { 41.5 } else { 0.0 })
+                let right: f32 = -1.0e9
+                let far_right: f32 = -1.0e9 // of the end away from the player
+                let top: f32 = -1.0e9
+                for c in 0..4 {
+                    for step in 0..=64 { // along the box's four long edges, as far as they are ahead of the eye
+                        let v = modeltest_project(
+                            mvp
+                            if (c & 1) != 0 { d.hi.x } else { d.lo.x }
+                            if (c & 2) != 0 { d.hi.y } else { d.lo.y }
+                            d.lo.z + (d.hi.z - d.lo.z) * step.to_f32() / 64.0
+                        )
+                        if !drill || step == 0 { assert v.w > 0.05 }
+                        if v.w <= 0.05 { continue } // the near plane
+                        right = std.f32.max(right, v.x)
+                        top = std.f32.max(top, v.y)
+                        if step == 0 { far_right = std.f32.max(far_right, v.x) }
+                        if v.w < 0.1 { assert v.y < -1.0 } // off the screen by the near plane, or the player would look into the cut body
+                    }
+                }
+                if drop == 1 {
+                    assert top < -1.0
+                    continue
+                }
+                assert top < 0.3 // the lower half, give or take the tip
+                let aim = modeltest_project(mvp, 0.0, 0.0, -held_aim_dist(id))
+                let tip = modeltest_project(mvp, 0.0, 0.0, d.lo.z)
+                check_modeltest_near(aim.x, 0.0, 1.0e-4)
+                check_modeltest_near(aim.y, 0.0, 1.0e-4)
+                // x in half heights, like y
+                assert tip.x * aspects[i] > 0.02 && tip.x < 0.6 && tip.y < -0.02 && tip.y > -0.6
+                // a narrow window may cut off the near end
+                if !drill { assert right > 0.2 && far_right <= 1.0 && (aspects[i] < 1.7 || right <= 1.0) }
+            }
+        }
+    }
+}
+
+// However the walk or a switch moves the drill, its beam starts at the tip and ends under the crosshair.
+test "a drill's beam runs from its tip to the crosshair" {
+    let aspects: [f32; 5] = [0.5, 1.0, 1.78, 2.4, 6.0]
+    let drops: [f32; 3] = [0.0, 1.5, 40.0]
+    for m in 5..8 {
+        let id = ALL_MODELS[m]
+        for i in 0..5 {
+            for d in 0..3 {
+                let beam = held_beam_mvp(id, aspects[i], 0.0, drops[d], 0.012)
+                let from = modeltest_project(beam, 0.0, 0.0, 0.0)
+                let to = modeltest_project(beam, 0.0, 0.0, -1.0)
+                let tip = modeltest_project(held_mvp(id, aspects[i], 0.0, drops[d]), 0.0, 0.0, model_def(id).lo.z)
+                check_modeltest_near(from.x, tip.x, 1.0e-4)
+                check_modeltest_near(from.y, tip.y, 1.0e-4)
+                check_modeltest_near(to.x, 0.0, 1.0e-3)
+                check_modeltest_near(to.y, 0.0, 1.0e-3)
+                assert to.w > from.w // away from the player
+            }
+        }
+    }
+}
+
+test "light is sampled outside the box that a face lies in" {
+    let lo = v3(254.5, 44.5, 249.5)
+    let hi = v3(257.5, 47.5, 252.5)
+    let q = light_sample_point(v3(256.0, 46.0, 251.9), v3(0.0, 0.0, 1.0), true, lo, hi)
+    check_modeltest_near(q.z, 252.5, 1.0e-5)
+    check_modeltest_near(q.x, 256.0, 1.0e-6)
+    q = light_sample_point(v3(255.2, 47.0, 251.0), v3(0.0, 1.0, 0.0), true, lo, hi)
+    check_modeltest_near(q.y, 47.5, 1.0e-5)
+    q = light_sample_point(v3(260.0, 46.0, 253.0), v3(1.0, 0.0, 0.0), true, lo, hi) // outside: unchanged
+    check_modeltest_near(q.x, 260.0, 1.0e-6)
+    q = light_sample_point(v3(256.0, 46.0, 251.9), v3(0.0, 0.0, 1.0), false, lo, hi)
+    check_modeltest_near(q.z, 251.9, 1.0e-6)
+    q = light_sample_point(v3(256.0, 46.0, 251.9), v3(0.0, 0.0, -1.0), true, lo, hi) // looks toward -z
+    check_modeltest_near(q.z, 252.5, 1.0e-5) // the back borders rock: out the front instead
+    q = light_sample_point(v3(256.0, 46.375, 252.1), v3(0.0, -1.0, 0.0), true, lo, hi) // a downward face
+    check_modeltest_near(q.z, 252.5, 1.0e-5)
+    check_modeltest_near(q.y, 46.375, 1.0e-6)
+    check_modeltest_near(q.x, 256.0, 1.0e-6)
+    q = light_sample_point(v3(255.0, 46.0, 251.0), v3(-1.0, 0.0, 0.0), true, lo, hi) // sides still exit along n
+    check_modeltest_near(q.x, 254.5, 1.0e-5)
+    check_modeltest_near(q.z, 251.0, 1.0e-6)
+}
+
+test "a picture extrudes to a cube per opaque pixel" {
+    let m = Mesh { items: [] }
+    let two: [u8; 8] = [255, 0, 0, 255, 0, 255, 0, 255]
+    assert sprite_extrude(mut m, two, 2, 1) == 10 * 6 // two cubes, less the two faces between them
+    assert m.items.len() / VERTEX_FLOATS == 10 * 6
+    for i in 0..10 * 6 { // centred across, one unit tall, one pixel thick, and each cube has its pixel's colour
+        let at = i * VERTEX_FLOATS
+        assert m.items[at] >= -1.0 && m.items[at] <= 1.0 && m.items[at + 1] >= 0.0 && m.items[at + 1] <= 1.0
+        assert (m.items[at + 2].abs() - 0.5).abs() < 1.0e-6
+        assert (m.items[at + 6] - 0.25).abs() < 1.0e-6 || (m.items[at + 6] - 0.75).abs() < 1.0e-6
+        check_modeltest_near(m.items[at + 7], 0.5, 1.0e-6)
+    }
+    let hole: [u8; 8] = [255, 0, 0, 255, 0, 255, 0, 127]
+    m.items.clear()
+    assert sprite_extrude(mut m, hole, 2, 1) == 6 * 6
+}
+
+priv fn modeltest_be32(b: Vec<u8>, at: u64) -> u64 {
+    b[at].to_u64() << 24 | b[at + 1].to_u64() << 16 | b[at + 2].to_u64() << 8 | b[at + 3].to_u64()
+}
+
+priv fn modeltest_paeth(a: i32, b: i32, c: i32) -> i32 {
+    let p = a + b - c
+    let pa = (p - a).abs()
+    let pb = (p - b).abs()
+    let pc = (p - c).abs()
+    if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+}
+
+/// The pixels, width and height of an 8-bit RGBA PNG that isn't interlaced.
+priv fn modeltest_png(path: str) -> (Vec<u8>, i32, i32) needs { std.sys.Fs } fails { std.sys.IoError, std.compress.deflate.Error } {
+    let file = std.sys.Fs.read(path)?
+    assert file.len() > 33
+    let width = modeltest_be32(file, 16)
+    let height = modeltest_be32(file, 20)
+    assert file[24] == 8 && file[25] == 6 && file[28] == 0
+    let packed: Vec<u8> = []
+    let at: u64 = 8
+    while at + 12 <= file.len() {
+        let len = modeltest_be32(file, at)
+        if file[at + 4] == 73 && file[at + 5] == 68 { // IDAT
+            for i in 0..len { packed.push(file[at + 8 + i]) }
+        }
+        at += len + 12
+    }
+    let raw = std.compress.deflate.inflate_zlib(packed, std.compress.deflate.Options {})?
+    let stride = width * 4
+    assert raw.len() == height * (stride + 1)
+    let pixels: Vec<u8> = Vec.filled(height * stride, 0)
+    for y in 0..height {
+        let filter = raw[y * (stride + 1)]
+        for x in 0..stride {
+            let left: i32 = if x >= 4 { pixels[y * stride + x - 4].to_i32() } else { 0 }
+            let up: i32 = if y > 0 { pixels[(y - 1) * stride + x].to_i32() } else { 0 }
+            let corner: i32 = if y > 0 && x >= 4 { pixels[(y - 1) * stride + x - 4].to_i32() } else { 0 }
+            let guess = if filter == 1 {
+                left
+            } else if filter == 2 {
+                up
+            } else if filter == 3 {
+                (left + up) / 2
+            } else if filter == 4 {
+                modeltest_paeth(left, up, corner)
+            } else {
+                0
+            }
+            pixels[y * stride + x] = raw[y * (stride + 1) + 1 + x].wrapping_add(guess.to_u8())
+        }
+    }
+    (pixels, width.to_i32(), height.to_i32())
+}
+
+// The HUD's bottom row at its widest in play: lantern, "60/60" and two-digit lamps, ladders and beacons, in font pixels from
+// the left edge, and its top from the bottom edge.
+priv const MODELTEST_HUD_ROW_W: f32 = 159.0
+priv const MODELTEST_HUD_ROW_H: f32 = 13.0
+
+priv const MODELTEST_COLUMNS: u64 = 256
+
+priv fn modeltest_column(x: f32) -> u64 {
+    std.f32.min(std.f32.max((x + 1.0) * 256.0 / 2.0, 0.0), 255.0).to_u64()
+}
+
+// The right hand's top outline on the screen: for each column of width 2 / 256, the highest point that any of its models
+// reaches, from slices across every box. What is under it is the hand's. dx -1 is the far left of the sway, and dy 0 the top
+// of the bob.
+priv fn modeltest_outline(aspect: f32) -> [f32; 256] {
+    let top: [f32; 256] = [-1.0e9; 256]
+    for m in 5..11 {
+        let mvp = held_mvp(ALL_MODELS[m], aspect, -1.0, 0.0)
+        let d = model_def(ALL_MODELS[m])
+        for b in d.first..d.first + d.count {
+            let box_ = MODEL_BOXES[b]
+            for step in 0..=256 {
+                let lo: f32 = 1.0e9
+                let hi: f32 = -1.0e9
+                let up: f32 = -1.0e9
+                for c in 0..4 {
+                    let v = modeltest_project(
+                        mvp
+                        if (c & 1) != 0 { box_.hi.x } else { box_.lo.x }
+                        if (c & 2) != 0 { box_.hi.y } else { box_.lo.y }
+                        box_.lo.z + (box_.hi.z - box_.lo.z) * step.to_f32() / 256.0
+                    )
+                    if v.w <= 0.05 { continue }
+                    lo = std.f32.min(lo, v.x)
+                    hi = std.f32.max(hi, v.x)
+                    up = std.f32.max(up, v.y)
+                }
+                if lo > 1.0 || hi < -1.0 { continue }
+                for i in modeltest_column(lo)..=modeltest_column(hi) { top[i] = std.f32.max(top[i], up) }
+            }
+        }
+    }
+    top
+}
+
+// From 4:3 to 21:9 the blade at rest stands in the lower left, mirrored from the picture, and its swing goes towards the middle
+// and comes back, the grip cut off and never meeting the right hand. It clears the HUD's counts at their widest in the default
+// 1366x768 window only: in 16:10 and 4:3 windows of that height, and at larger HUD scales, it covers the last of them.
+test "the blade stands clear of the hand and the HUD, and swings towards the crosshair" {
+    provide { std.sys.Host } {
+        let (pixels, w, h) = modeltest_png("assets/sev_blade.png")?
+        let mesh = Mesh { items: [] }
+        let n = sprite_extrude(mut mesh, pixels, w, h).to_u64()
+        assert n > 0
+        let aspects: [f32; 3] = [4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0]
+        for i in 0..3 {
+            let aspect = aspects[i]
+            let rest = blade_mvp(aspect, 0.0, 0.0, 0.0)
+            let tip = modeltest_project(rest, BLADE_TIP.x, BLADE_TIP.y, 0.0)
+            let end = modeltest_project(rest, BLADE_END.x, BLADE_END.y, 0.0)
+            assert tip.w > 0.05 && end.w > 0.05
+            assert tip.x > -1.0 && tip.x < -0.2 && tip.y > -0.3 && tip.y < 0.4
+            assert (tip.x - end.x).abs() * aspect < 0.15 // upright; x in half heights, like y
+            assert modeltest_project(rest, 0.5, 1.0, 0.0).x < tip.x && modeltest_project(rest, -0.5, 0.0, 0.0).x > tip.x // mirrored
+            // The row in the default window, where the HUD's scale is 2.
+            let hud = i == 1
+            let row_right = -1.0 + 2.0 * 2.0 * MODELTEST_HUD_ROW_W / 1366.0
+            let row_top = -1.0 + 2.0 * 2.0 * MODELTEST_HUD_ROW_H / 768.0
+            let on_hud: i32 = 0
+            let on_hand: i32 = 0
+            let hand = modeltest_outline(aspect)
+            let grip_top: f32 = -1.0e9
+            let mid_tip: f32 = -1.0e9
+            for step in 0..=20 {
+                let swing = step.to_f32() / 20.0
+                for bob in 0..2 {
+                    let mvp = blade_mvp(aspect, 0.0, bob.to_f32() * 1.5, swing)
+                    grip_top = std.f32.max(grip_top, modeltest_project(mvp, BLADE_END.x, BLADE_END.y, 0.0).y)
+                    for k in 0..n {
+                        let at = k * VERTEX_FLOATS
+                        let p = modeltest_project(mvp, mesh.items[at], mesh.items[at + 1], mesh.items[at + 2])
+                        assert p.w > 0.05
+                        if hud && step == 0 && p.x < row_right && p.y < row_top { on_hud += 1 }
+                        if p.y < hand[modeltest_column(p.x)] { on_hand += 1 }
+                    }
+                }
+                if step == 10 { mid_tip = modeltest_project(blade_mvp(aspect, 0.0, 0.0, swing), BLADE_TIP.x, BLADE_TIP.y, 0.0).x }
+            }
+            assert on_hud == 0
+            assert on_hand == 0
+            assert grip_top < -1.0
+            assert mid_tip - tip.x > 0.15 && mid_tip < 0.1 // towards the crosshair
+            let done = blade_mvp(aspect, 0.0, 0.0, 1.0)
+            for c in 0..4 {
+                check_modeltest_near(done.col[c].x, rest.col[c].x, 1.0e-5)
+                check_modeltest_near(done.col[c].y, rest.col[c].y, 1.0e-5)
+                check_modeltest_near(done.col[c].z, rest.col[c].z, 1.0e-5)
+                check_modeltest_near(done.col[c].w, rest.col[c].w, 1.0e-5)
+            }
+        }
+    }
+}
