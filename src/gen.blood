@@ -1,0 +1,233 @@
+namespace cave
+
+// Makes the world from a seed. It must always make the same one from WORLD_SEED, or the edits in old saves land in different
+// rock: gen_tests.blood pins its hash.
+
+// Hardness tiers, by height plus noise. TIER_NOISE <= 6 keeps y >= 49 soft and y <= 14 hard.
+priv const TIER_SCALE: f32 = 0.05
+priv const TIER_NOISE: f32 = 6.0
+priv const SOFT_ABOVE: f32 = 42.0
+priv const STONE_ABOVE: f32 = 21.0
+
+// Caves are air where two noise fields are both near zero, which traces winding tubes.
+priv const WORM_SCALE_XZ: f32 = 0.045
+priv const WORM_SCALE_Y: f32 = 0.09
+priv const WORM_BAND: f32 = 0.13
+
+// Agate balls per chunk and their largest radius, by tier. The smallest radius is 1.
+priv const AGATE_CLUSTERS: [i32; 3] = [20, 26, 36]
+priv const AGATE_MAX_RADIUS: [f32; 3] = [2.0, 2.5, 3.0]
+
+// The machine room's air, inclusive. Its floor is the layer below.
+priv const ROOM_MIN: Cell = Cell { x: 250, y: 45, z: 250 }
+priv const ROOM_MAX: Cell = Cell { x: 262, y: 49, z: 262 }
+priv const ROOM_SOFT_MARGIN: i32 = 4
+priv const MACHINE_ORIGIN: Cell = Cell { x: 255, y: 45, z: 250 }
+priv const MACHINE_LIGHT: Cell = Cell { x: 256, y: 46, z: 253 }
+priv const MACHINE_SIZE: i32 = 3
+priv const ROOM_LIGHT_AT: [i32; 3] = [252, 256, 260] // x and z of the ceiling lights, three by three
+
+priv const TUNNEL_STEPS: u64 = 150
+priv const TUNNEL_STRAIGHT: u64 = 4 // first steps, straight out through the wall
+priv const TUNNEL_RADIUS: f32 = 1.5
+priv const TUNNEL_TURN: f32 = 0.35 // most the heading changes per step, in radians
+priv const TUNNEL_MAX_TURN: f32 = 1.05 // most it strays from straight out
+priv const TUNNEL_TILT: f32 = 0.05 // most the slope changes per step
+priv const TUNNEL_MAX_TILT: f32 = 0.2 // steepest slope; keeps floor steps walkable
+priv const TUNNEL_LOWEST: f32 = 24.0 // limits for the tunnel's centre
+priv const TUNNEL_HIGHEST: f32 = 58.0
+
+/// Where each noise field is sampled. The noise is zero at every lattice point, so worm_b sits half a cell off worm_a:
+/// lined-up lattices would make a grid of holes.
+@derive(Copy)
+priv struct NoiseOffsets {
+    tier: V3
+    worm_a: V3
+    worm_b: V3
+}
+
+priv fn offsets_for(seed: u32) -> NoiseOffsets {
+    let o = NoiseOffsets { tier: V3 {}, worm_a: V3 {}, worm_b: V3 {} }
+    let rng = Rng.from_seed(seed)
+    for a in 0..3 {
+        o.tier = o.tier.with(a, rng.below(128).to_f32())
+        o.worm_a = o.worm_a.with(a, rng.below(128).to_f32())
+        o.worm_b = o.worm_b.with(a, rng.below(128).to_f32() + 0.5)
+    }
+    o
+}
+
+// x, y and z are block coordinates, scaled in the same step as the offset is added: the C compiler fused the two only for the
+// tiers, whose scaling stood in the call.
+priv fn tier_from(o: NoiseOffsets, x: i32, y: i32, z: i32) -> i32 {
+    let near_room = x >= ROOM_MIN.x - ROOM_SOFT_MARGIN && x <= ROOM_MAX.x + ROOM_SOFT_MARGIN
+        && y >= ROOM_MIN.y - ROOM_SOFT_MARGIN && y <= ROOM_MAX.y + ROOM_SOFT_MARGIN
+        && z >= ROOM_MIN.z - ROOM_SOFT_MARGIN && z <= ROOM_MAX.z + ROOM_SOFT_MARGIN
+    if near_room { return 0 }
+    let n = noise3(x.to_f32() * TIER_SCALE + o.tier.x, y.to_f32() * TIER_SCALE + o.tier.y, z.to_f32() * TIER_SCALE + o.tier.z)
+    let v = fma(TIER_NOISE, n, y.to_f32())
+    if v >= SOFT_ABOVE { 0 } else if v >= STONE_ABOVE { 1 } else { 2 }
+}
+
+/// Hardness of the rock at a position: 0 soft, 1 stone, 2 hard. Depends only on the seed, not on the blocks.
+pub fn World.tier_at(w: World, x: i32, y: i32, z: i32) -> i32 { tier_from(offsets_for(w.seed), x, y, z) }
+
+priv fn worm_at(o: NoiseOffsets, x: i32, y: i32, z: i32) -> bool {
+    let sx = x.to_f32() * WORM_SCALE_XZ
+    let sy = y.to_f32() * WORM_SCALE_Y
+    let sz = z.to_f32() * WORM_SCALE_XZ
+    noise3(sx + o.worm_a.x, sy + o.worm_a.y, sz + o.worm_a.z).abs() < WORM_BAND
+        && noise3(sx + o.worm_b.x, sy + o.worm_b.y, sz + o.worm_b.z).abs() < WORM_BAND
+}
+
+priv fn fill_rock(mut w: World, o: NoiseOffsets) {
+    let i: u64 = 0
+    for zu in 0..512 {
+        let z = zu.to_i32()
+        for yu in 0..64 {
+            let y = yu.to_i32()
+            for xu in 0..512 {
+                let x = xu.to_i32()
+                w.blocks[i] = if worm_at(o, x, y, z) { AIR } else { SOFT + tier_from(o, x, y, z).to_u8() }
+                i += 1
+            }
+        }
+    }
+}
+
+/// Turns the rock in a ball into agate, each block into the kind for the rock it replaces.
+priv fn agate_ball(mut w: World, c: Cell, radius: f32) {
+    let r = radius.to_i32()
+    for dz in -r..=r {
+        for dy in -r..=r {
+            for dx in -r..=r {
+                if (dx * dx + dy * dy + dz * dz).to_f32() > radius * radius { continue }
+                let at = c.add(cell(dx, dy, dz))
+                let agate = agate_for_rock(w.at(at))
+                if agate != AIR { let _ = w.write(at.x, at.y, at.z, agate) }
+            }
+        }
+    }
+}
+
+priv fn place_agate(mut w: World, o: NoiseOffsets, chunk: i32, mut rng: Rng) {
+    let left: [i32; 3] = AGATE_CLUSTERS
+    // Every column holds all three tiers, so this ends.
+    while left[0] + left[1] + left[2] > 0 {
+        let x = chunk % WORLD_SIZE * CHUNK_SIZE + rng.below(64)
+        let y = rng.below(64)
+        let z = chunk / WORLD_SIZE * CHUNK_SIZE + rng.below(64)
+        let tier = tier_from(o, x, y, z).to_u64()
+        let b = w.get(x, y, z)
+        if left[tier] == 0 || b < SOFT || b > HARD { continue }
+        left[tier] -= 1
+        let radius = rng.range(1.0, AGATE_MAX_RADIUS[tier])
+        agate_ball(mut w, cell(x, y, z), radius)
+    }
+}
+
+priv fn seal_edges(mut w: World) {
+    let far = WORLD_BLOCKS - 1
+    for a in 0..WORLD_BLOCKS {
+        for b in 0..WORLD_BLOCKS {
+            let _ = w.write(a, 0, b, BOUNDARY)
+            let _ = w.write(a, CHUNK_SIZE - 1, b, BOUNDARY)
+        }
+        for y in 0..CHUNK_SIZE {
+            let _ = w.write(a, y, 0, BOUNDARY)
+            let _ = w.write(a, y, far, BOUNDARY)
+            let _ = w.write(0, y, a, BOUNDARY)
+            let _ = w.write(far, y, a, BOUNDARY)
+        }
+    }
+}
+
+priv fn carve_room(mut w: World) {
+    for z in ROOM_MIN.z..=ROOM_MAX.z {
+        for x in ROOM_MIN.x..=ROOM_MAX.x {
+            let _ = w.write(x, ROOM_MIN.y - 1, z, SOFT)
+            for y in ROOM_MIN.y..=ROOM_MAX.y { let _ = w.write(x, y, z, AIR) }
+        }
+    }
+}
+
+/// The front face looks toward +z: a screen over a row of keys between two panels.
+priv fn machine_block(dx: i32, dy: i32, dz: i32) -> u8 {
+    if dz < MACHINE_SIZE - 1 { MACHINE_BODY } else if dy > 0 { MACHINE_SCREEN } else if dx == 1 { MACHINE_KEYS } else { MACHINE_PANEL }
+}
+
+priv fn place_machine(mut w: World) {
+    let m = MACHINE_ORIGIN
+    for dz in 0..MACHINE_SIZE {
+        for dy in 0..MACHINE_SIZE {
+            for dx in 0..MACHINE_SIZE {
+                let _ = w.write(m.x + dx, m.y + dy, m.z + dz, machine_block(dx, dy, dz))
+            }
+        }
+    }
+    w.machine_origin = MACHINE_ORIGIN
+    w.machine_light = MACHINE_LIGHT
+    w.room_min = ROOM_MIN
+    w.room_max = ROOM_MAX
+    for i in 0..ROOM_LIGHTS {
+        w.room_lights[i] = cell(ROOM_LIGHT_AT[i % 3], ROOM_MAX.y, ROOM_LIGHT_AT[i / 3])
+    }
+    w.has_machine = true
+}
+
+priv fn carve_tunnel_cell(mut w: World, x: i32, y: i32, z: i32) {
+    let room_floor = y == ROOM_MIN.y - 1 && x >= ROOM_MIN.x && x <= ROOM_MAX.x && z >= ROOM_MIN.z && z <= ROOM_MAX.z
+    if !room_floor && !block_is_machine(w.get(x, y, z)) { let _ = w.write(x, y, z, AIR) }
+}
+
+/// A walkable random walk. Its heading stays within about 60 degrees of `yaw`, so it leads away from the room, and too few
+/// steps to reach the world's edge keep it off the boundary.
+priv fn carve_tunnel(mut w: World, start: V3, yaw: f32, mut rng: Rng) {
+    let p = start
+    let turn: f32 = 0.0
+    let pitch: f32 = 0.0
+    for step in 0..TUNNEL_STEPS {
+        let c = block_containing(p)
+        for z in c.z - 2..=c.z + 2 {
+            for y in c.y - 2..=c.y + 2 {
+                for x in c.x - 2..=c.x + 2 {
+                    if p.distance(cell(x, y, z).to_v3()) <= TUNNEL_RADIUS { carve_tunnel_cell(mut w, x, y, z) }
+                }
+            }
+        }
+        if step >= TUNNEL_STRAIGHT {
+            turn = clampf(turn + rng.range(-TUNNEL_TURN, TUNNEL_TURN), -TUNNEL_MAX_TURN, TUNNEL_MAX_TURN)
+            pitch = clampf(pitch + rng.range(-TUNNEL_TILT, TUNNEL_TILT), -TUNNEL_MAX_TILT, TUNNEL_MAX_TILT)
+        }
+        p.x = fma(cos(yaw + turn), cos(pitch), p.x)
+        p.z = fma(sin(yaw + turn), cos(pitch), p.z)
+        p.y = clampf(p.y + sin(pitch), TUNNEL_LOWEST, TUNNEL_HIGHEST)
+    }
+}
+
+/// Boundary rock or the machine, whatever the seed.
+pub fn gen_pinned(x: i32, y: i32, z: i32) -> bool {
+    let m = MACHINE_ORIGIN
+    x <= 0 || y <= 0 || z <= 0 || x >= WORLD_BLOCKS - 1 || y >= CHUNK_SIZE - 1 || z >= WORLD_BLOCKS - 1
+        || (x >= m.x && y >= m.y && z >= m.z && x < m.x + MACHINE_SIZE && y < m.y + MACHINE_SIZE && z < m.z + MACHINE_SIZE)
+}
+
+/// Rebuilds every block from the seed and forgets all edits.
+pub fn World.generate(mut w: World, seed: u32) {
+    w.edits.clear()
+    w.seed = seed
+    let o = offsets_for(seed)
+    let rng = Rng.from_seed(~seed)
+    fill_rock(mut w, o)
+    for chunk in 0..WORLD_SIZE * WORLD_SIZE { place_agate(mut w, o, chunk, mut rng) }
+    seal_edges(mut w)
+    carve_room(mut w)
+    place_machine(mut w)
+    carve_tunnel(mut w, v3(262.0, 46.0, 256.0), 0.0, mut rng)
+    carve_tunnel(mut w, v3(256.0, 46.0, 262.0), TAU_QUARTER, mut rng)
+    carve_tunnel(mut w, v3(250.0, 46.0, 256.0), TAU_HALF, mut rng)
+    carve_tunnel(mut w, v3(260.0, 46.0, 250.0), -TAU_QUARTER, mut rng) // beside the machine
+}
+
+/// Feet position in the machine room, with the eye just inside claimed light and the machine within reach.
+pub fn spawn_point() -> V3 { v3(256.0, 44.501, 256.0) }

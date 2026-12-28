@@ -1,0 +1,23 @@
+namespace cave
+
+/// 64-bit FNV-1a over the blocks, chunk by chunk, as the C game's probe hashed them.
+fn world_hash(w: World) -> u64 {
+    let h: u64 = 1469598103934665603
+    for cz in 0..8 {
+        for cx in 0..8 {
+            for z in 0..64 {
+                for y in 0..64 {
+                    let row: u64 = cx * 64 + y * 512 + (cz * 64 + z) * 32768
+                    for x in 0..64 { h = (h ^ w.blocks[row + x].to_u64()).wrapping_mul(1099511628211) }
+                }
+            }
+        }
+    }
+    h
+}
+
+test "the world of WORLD_SEED is the one that old saves were made in" {
+    let w = World.new()
+    w.generate(WORLD_SEED)
+    assert world_hash(w) == 0xcf1cb1ffc510e969
+}

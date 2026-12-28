@@ -1,0 +1,174 @@
+namespace cave
+
+// The blocks, all in one buffer, in the order of `cell_index`. Everything outside the world is solid, and reads as AIR.
+
+pub const CHUNK_SIZE: i32 = 64
+pub const WORLD_SIZE: i32 = 8 // chunks along x, and along z
+pub const GRID_AREA: u64 = 64 // chunks
+pub const WORLD_BLOCKS: i32 = 512
+pub const WORLD_VOLUME: u64 = 16_777_216
+pub const WORLD_SEED: u32 = 1337
+pub const REACH: f32 = 6.0 // how far the player can dig, place and aim
+
+// Block types. Saves and atlas tiles use the numbers, so new ones go at the end.
+pub const AIR: u8 = 0
+pub const SOFT: u8 = 1
+pub const STONE: u8 = 2
+pub const HARD: u8 = 3
+pub const AGATE_SOFT: u8 = 4
+pub const BOUNDARY: u8 = 5
+pub const LAMP: u8 = 6
+pub const CACHE: u8 = 7
+pub const MACHINE_BODY: u8 = 8
+pub const MACHINE_SCREEN: u8 = 9
+pub const MACHINE_PANEL: u8 = 10
+pub const MACHINE_KEYS: u8 = 11
+pub const AGATE_STONE: u8 = 12
+pub const AGATE_HARD: u8 = 13
+// A wall ladder is named for the side its wall is on: LADDER_PX hugs a wall at +x.
+pub const LADDER_PX: u8 = 14
+pub const LADDER_NX: u8 = 15
+pub const LADDER_PZ: u8 = 16
+pub const LADDER_NZ: u8 = 17
+pub const BRIDGE_X: u8 = 18
+pub const BRIDGE_Z: u8 = 19
+pub const BEACON: u8 = 20 // tile 19; the coloured beacon tiles are 22 + colour
+pub const BLOCK_COUNT: u8 = 21
+
+pub fn block_is_wall_ladder(b: u8) -> bool { b >= LADDER_PX && b <= LADDER_NZ }
+pub fn block_is_bridge(b: u8) -> bool { b == BRIDGE_X || b == BRIDGE_Z }
+pub fn block_is_ladder(b: u8) -> bool { b >= LADDER_PX && b <= BRIDGE_Z }
+pub fn block_is_agate(b: u8) -> bool { b == AGATE_SOFT || b == AGATE_STONE || b == AGATE_HARD }
+pub fn block_is_machine(b: u8) -> bool { b >= MACHINE_BODY && b <= MACHINE_KEYS }
+
+/// For meshing and light.
+@inline
+pub fn block_solid(b: u8) -> bool { b != AIR && b != LAMP && b != CACHE && b < LADDER_PX }
+
+/// The hardness of rock, and of agate by the rock it sits in: 0 soft, 1 stone, 2 hard. -1 for any other block.
+pub fn block_rock_tier(b: u8) -> i32 {
+    match b {
+        SOFT | AGATE_SOFT => 0
+        STONE | AGATE_STONE => 1
+        HARD | AGATE_HARD => 2
+        _ => -1
+    }
+}
+
+/// The kind of agate that sits in this rock; AIR if it isn't rock.
+pub fn agate_for_rock(rock: u8) -> u8 {
+    match rock {
+        SOFT => AGATE_SOFT
+        STONE => AGATE_STONE
+        HARD => AGATE_HARD
+        _ => AIR
+    }
+}
+
+/// The axis that a ladder's cells, and its rails, run along: 0 x, 1 y, 2 z.
+pub fn ladder_axis(b: u8) -> u64 { if b == BRIDGE_X { 0 } else if b == BRIDGE_Z { 2 } else { 1 } }
+
+pub const ROOM_LIGHTS: u64 = 9 // the machine room's ceiling lights: part of the room, not blocks
+pub const ROOM_LIGHT_LEVEL: u8 = 15
+
+pub struct World {
+    pub blocks: Vec<u8>
+    pub seed: u32 = 0
+    pub machine_origin: Cell = Cell {} // lowest corner block
+    pub machine_light: Cell = Cell {} // the air cell that the machine's light comes from
+    pub room_min: Cell = Cell {} // the machine room's air, inclusive
+    pub room_max: Cell = Cell {}
+    pub room_lights: [Cell; 9]
+    pub has_machine: bool = false
+    pub edits: Vec<WorldEdit> // every player edit since world generation, in order
+}
+
+@derive(Copy, Eq)
+pub struct WorldEdit {
+    pub index: i32 // as in cell_index
+    pub kind: u8
+}
+
+/// A world of air, without a machine.
+pub fn World.new() -> World {
+    World { blocks: Vec.filled(WORLD_VOLUME, AIR), room_lights: [Cell {}; 9], edits: [] }
+}
+
+pub fn World.fill(mut w: World, b: u8) {
+    std.slice.fill(mut w.blocks, b)
+}
+
+@inline
+pub fn in_world(x: i32, y: i32, z: i32) -> bool {
+    x >= 0 && y >= 0 && z >= 0 && x < WORLD_BLOCKS && y < CHUNK_SIZE && z < WORLD_BLOCKS
+}
+
+/// Only for a cell inside the world.
+@inline
+pub fn cell_index(x: i32, y: i32, z: i32) -> u64 {
+    x.to_u64() | y.to_u64() << 9 | z.to_u64() << 15
+}
+
+/// The inverse of cell_index.
+@inline
+pub fn cell_from_index(i: u64) -> Cell {
+    cell((i & 511).to_i32(), (i >> 9 & 63).to_i32(), (i >> 15).to_i32())
+}
+
+@inline
+pub fn World.get(w: World, x: i32, y: i32, z: i32) -> u8 {
+    if in_world(x, y, z) { w.blocks[cell_index(x, y, z)] } else { AIR }
+}
+
+pub fn World.at(w: World, c: Cell) -> u8 { w.get(c.x, c.y, c.z) }
+
+@inline
+pub fn World.solid(w: World, x: i32, y: i32, z: i32) -> bool {
+    !in_world(x, y, z) || block_solid(w.blocks[cell_index(x, y, z)])
+}
+
+/// What the player collides with and stands on: `solid`, or a bridge.
+pub fn World.blocks_player(w: World, x: i32, y: i32, z: i32) -> bool {
+    w.solid(x, y, z) || block_is_bridge(w.get(x, y, z))
+}
+
+/// Air inside the world.
+pub fn World.free(w: World, x: i32, y: i32, z: i32) -> bool {
+    in_world(x, y, z) && w.get(x, y, z) == AIR
+}
+
+/// In the box of the machine room; false without a machine.
+pub fn World.in_room(w: World, x: i32, y: i32, z: i32) -> bool {
+    let lo = w.room_min
+    let hi = w.room_max
+    w.has_machine && x >= lo.x && x <= hi.x && y >= lo.y && y <= hi.y && z >= lo.z && z <= hi.z
+}
+
+/// For generation and save loading, never a player's edit. False outside the world.
+pub fn World.write(mut w: World, x: i32, y: i32, z: i32, b: u8) -> bool {
+    if !in_world(x, y, z) { return false }
+    w.blocks[cell_index(x, y, z)] = b
+    true
+}
+
+/// A player's edit, logged for the save file. light_block_changed must follow.
+pub fn World.edit(mut w: World, x: i32, y: i32, z: i32, b: u8) -> bool {
+    if !w.write(x, y, z, b) { return false }
+    w.edits.push(WorldEdit { index: cell_index(x, y, z).to_i32(), kind: b })
+    true
+}
+
+/// The number of the chunk that holds this column.
+pub fn chunk_of(x: i32, z: i32) -> u64 { ((z / CHUNK_SIZE) * WORLD_SIZE + x / CHUNK_SIZE).to_u64() }
+
+/// The chunk holding column (x, z), then each neighbour that meshes a face against it.
+pub fn affected_chunks(x: i32, z: i32) -> Vec<u64> {
+    let out: Vec<u64> = [chunk_of(x, z)]
+    let lx = x % CHUNK_SIZE
+    let lz = z % CHUNK_SIZE
+    if lx == 0 && x > 0 { out.push(chunk_of(x - 1, z)) }
+    if lx == CHUNK_SIZE - 1 && x + 1 < WORLD_BLOCKS { out.push(chunk_of(x + 1, z)) }
+    if lz == 0 && z > 0 { out.push(chunk_of(x, z - 1)) }
+    if lz == CHUNK_SIZE - 1 && z + 1 < WORLD_BLOCKS { out.push(chunk_of(x, z + 1)) }
+    out
+}
