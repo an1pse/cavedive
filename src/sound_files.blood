@@ -1,0 +1,118 @@
+namespace cave
+
+// The sounds and where their files are.
+
+@derive(Copy, Eq, Show)
+pub enum Sound {
+    CaveTone
+    Drip
+    Settle
+    Gust
+    StepSoft
+    StepStone
+    StepHard
+    Climb
+    Beam
+    Break
+    Refused
+    PickupAgate
+    PickupItem
+    PlaceLamp
+    PlaceLadder
+    PlaceBeacon
+    MachineHum
+    CrtWhine
+    KeyClick
+    Sell
+    Buy
+    Flame
+    Breath
+    Lose
+    SpecterWhisper
+    SpecterHunt
+    SpecterHit
+    SpecterDie
+    Overheat
+    BladeSwing
+    BladeKill
+}
+
+/// Every sound, in the order of Sound.index.
+pub const ALL_SOUNDS: [Sound; 31] = [
+    Sound.CaveTone, Sound.Drip, Sound.Settle, Sound.Gust, Sound.StepSoft, Sound.StepStone, Sound.StepHard, Sound.Climb,
+    Sound.Beam, Sound.Break, Sound.Refused, Sound.PickupAgate, Sound.PickupItem, Sound.PlaceLamp, Sound.PlaceLadder,
+    Sound.PlaceBeacon, Sound.MachineHum, Sound.CrtWhine, Sound.KeyClick, Sound.Sell, Sound.Buy, Sound.Flame, Sound.Breath,
+    Sound.Lose, Sound.SpecterWhisper, Sound.SpecterHunt, Sound.SpecterHit, Sound.SpecterDie, Sound.Overheat,
+    Sound.BladeSwing, Sound.BladeKill,
+]
+
+pub fn Sound.index(s: Sound) -> u64 {
+    for i in 0..ALL_SOUNDS.len() {
+        if ALL_SOUNDS[i] == s { return i }
+    }
+    0
+}
+
+/// A sound with numbered files has variants, counted from 0 whatever the first file's number: the 3 drips, the beacon's 6
+/// colours, and so on.
+pub fn Sound.variants(s: Sound) -> i32 {
+    match s {
+        .PlaceBeacon => 6
+        .Drip | .StepSoft | .StepStone | .StepHard => 3
+        .Settle | .Climb | .Break => 2
+        _ => 1
+    }
+}
+
+pub fn Sound.loops(s: Sound) -> bool {
+    match s {
+        .CaveTone | .Beam | .MachineHum | .CrtWhine | .Flame | .Breath | .SpecterWhisper | .SpecterHunt => true
+        _ => false
+    }
+}
+
+priv fn sound_base_name(s: Sound) -> str {
+    match s {
+        .CaveTone => "cave_tone"
+        .Drip => "drip"
+        .Settle => "settle"
+        .Gust => "gust"
+        .StepSoft => "step_soft"
+        .StepStone => "step_stone"
+        .StepHard => "step_hard"
+        .Climb => "climb"
+        .Beam => "beam"
+        .Break => "break"
+        .Refused => "refused"
+        .PickupAgate => "pickup_agate"
+        .PickupItem => "pickup_item"
+        .PlaceLamp => "place_lamp"
+        .PlaceLadder => "place_ladder"
+        .PlaceBeacon => "place_beacon"
+        .MachineHum => "machine_hum"
+        .CrtWhine => "crt_whine"
+        .KeyClick => "key_click"
+        .Sell => "sell"
+        .Buy => "buy"
+        .Flame => "flame"
+        .Breath => "breath"
+        .Lose => "lose"
+        .SpecterWhisper => "specter_whisper"
+        .SpecterHunt => "specter_hunt"
+        .SpecterHit => "specter_hit"
+        .SpecterDie => "specter_die"
+        .Overheat => "overheat"
+        .BladeSwing => "blade_swing"
+        .BladeKill => "blade_kill"
+    }
+}
+
+/// Without folder or extension.
+pub fn sound_file_name(s: Sound, variant: i32) -> str {
+    let base = sound_base_name(s)
+    match s {
+        .Drip | .Settle | .Gust | .StepSoft | .StepStone | .StepHard | .Climb | .Break => "${base}_${1 + variant}"
+        .PlaceBeacon => "${base}_${variant}"
+        _ => base
+    }
+}

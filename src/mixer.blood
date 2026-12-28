@@ -1,0 +1,238 @@
+namespace cave
+
+// The mixer: it fills stereo float buffers from a pool of voices, and knows nothing of the sound device. Sounds are mono.
+// Nothing is resampled: a sound plays as it is stored.
+
+pub const MIX_RATE: u64 = 44100
+pub const MIX_VOICES: u64 = 32
+pub const MIX_FADE_FRAMES: u64 = 220 // 5 ms: every start, stop and end of a one-shot fades over this
+pub const MIX_REF_DISTANCE: f32 = 2.0 // blocks: nearer than this a placed sound is at full volume
+
+/// One frame per sample.
+pub struct MixSound {
+    pub samples: Vec<f32>
+    pub loops: bool
+}
+
+/// Every loaded sound by Sound and variant; empty while audio is off.
+pub struct SoundBank {
+    pub sounds: Vec<Vec<MixSound>> // by Sound.index, then variant
+}
+
+pub fn SoundBank.new() -> SoundBank {
+    let sounds: Vec<Vec<MixSound>> = []
+    for _ in 0..ALL_SOUNDS.len() { sounds.push([]) }
+    SoundBank { sounds }
+}
+
+/// Adds the next variant of a sound.
+pub fn SoundBank.add(mut b: SoundBank, s: Sound, move sound: MixSound) {
+    b.sounds[s.index()].push(move sound)
+}
+
+@derive(Copy)
+pub struct MixListener {
+    pub position: V3
+    pub right: V3 // the camera's right vector; only its horizontal part is used
+}
+
+/// A stale one (its voice ended or was reused) does nothing.
+@derive(Copy, Eq, Show)
+pub struct VoiceId {
+    pub slot: u64
+    pub generation: u32 // which use of the slot
+}
+
+@derive(Copy)
+priv struct MixVoice {
+    sound: Sound = .CaveTone
+    variant: u64 = 0
+    frames: u64 = 0
+    loops: bool = false
+    active: bool = false
+    stopping: bool = false
+    generation: u32 = 0
+    pos: u64 = 0 // next frame of the sound
+    fade_in: u64 = 0 // frames faded in so far
+    fade_out: u64 = 0 // frames faded out so far, once stopping
+    gain: f32 = 0.0
+    at: Option<V3> = .None // None for an unplaced sound
+    max_distance: f32 = 0.0
+    last: Option<V2> = .None // the left and right gains the last block ended on; None before the first block
+}
+
+pub struct Mixer {
+    priv voices: Vec<MixVoice>
+    priv last_listener: V3 = V3 {} // where the listener was in the last block, for ranking voices
+    priv last_master: Option<f32> = .None
+}
+
+pub fn Mixer.new() -> Mixer {
+    let voices: Vec<MixVoice> = []
+    for _ in 0..MIX_VOICES { voices.push(MixVoice {}) }
+    Mixer { voices }
+}
+
+/// Frees all voices, so that the ids given out before stay stale.
+pub fn Mixer.reset(mut m: Mixer) {
+    for v in mut m.voices { v = MixVoice { generation: v.generation } }
+    m.last_listener = V3 {}
+    m.last_master = .None
+}
+
+priv fn mix_smooth01(t: f32) -> f32 { t * t * fma(-2.0, t, 3.0) }
+
+/// ref / max(d, ref), fading smoothly to 0 over the last 20% before max_distance. A max_distance of 0 or less is none.
+pub fn mix_distance_gain(d: f32, max_distance: f32) -> f32 {
+    let g = MIX_REF_DISTANCE / std.f32.max(d, MIX_REF_DISTANCE)
+    if max_distance <= 0.0 { return g }
+    if d >= max_distance { return 0.0 }
+    let fade = 0.2 * max_distance
+    if d > max_distance - fade { g *= mix_smooth01((max_distance - d) / fade) }
+    g
+}
+
+/// Equal power, horizontal: the left gain in x and the right one in y.
+pub fn mix_pan_gains(listener: V3, right: V3, at: V3) -> V2 {
+    let dx = at.x - listener.x
+    let dz = at.z - listener.z
+    let dl = std.f32.sqrt(fma(dx, dx, dz * dz))
+    let rl = std.f32.sqrt(fma(right.x, right.x, right.z * right.z))
+    let pan: f32 = 0.0 // on top of the listener, or no usable right vector: centred
+    if dl > 0.0001 && rl > 0.0001 { pan = fma(dx, right.x, dz * right.z) / (dl * rl) }
+    pan = std.f32.max(-1.0, std.f32.min(1.0, pan))
+    v2(cos((pan + 1.0) * PI / 4.0), sin((pan + 1.0) * PI / 4.0))
+}
+
+// A voice's gain at this listener, by where it is.
+priv fn mix_gain_at(listener: V3, gain: f32, at: Option<V3>, max_distance: f32) -> f32 {
+    if at is .Some(p) { gain * mix_distance_gain(listener.distance(p), max_distance) } else { gain }
+}
+
+priv fn mix_find(m: Mixer, id: VoiceId) -> bool {
+    id.slot < MIX_VOICES && m.voices[id.slot].active && m.voices[id.slot].generation == id.generation
+}
+
+/// Starts a sound at `gain`. An unplaced sound is centred, at its own volume. A placed one takes its volume and balance from
+/// where it is, and is silent beyond max_distance. With the pool full, the voice with the lowest current volume is replaced,
+/// unless that is a loop and the new sound is a quieter one-shot: then nothing starts.
+pub fn Mixer.play(mut m: Mixer, bank: SoundBank, s: Sound, variant: i32, gain: f32, at: Option<V3>, max_distance: f32) -> Option<VoiceId> {
+    let of_sound = s.index()
+    if variant < 0 || of_sound >= bank.sounds.len() || variant.to_u64() >= bank.sounds[of_sound].len() { return .None }
+    let which = variant.to_u64()
+    let frames = bank.sounds[of_sound][which].samples.len()
+    if frames == 0 { return .None }
+    let loops = bank.sounds[of_sound][which].loops
+    let eff = mix_gain_at(m.last_listener, gain, at, max_distance)
+    let free: Option<u64> = .None
+    for i in 0..MIX_VOICES {
+        if !m.voices[i].active {
+            free = .Some(i)
+            break
+        }
+    }
+    let slot: u64 = 0
+    if free is .Some(i) {
+        slot = i
+    } else {
+        // What each voice is worth now, for deciding which one to give up.
+        let lowest: f32 = 0.0
+        for i in 0..MIX_VOICES {
+            let v = m.voices[i]
+            let e = if v.stopping { 0.0 } else { mix_gain_at(m.last_listener, v.gain, v.at, v.max_distance) }
+            if i == 0 || e < lowest {
+                slot = i
+                lowest = e
+            }
+        }
+        if m.voices[slot].loops && !loops && eff < lowest { return .None }
+    }
+    let generation: u32 = (m.voices[slot].generation + 1) & 0xFFFFF
+    m.voices[slot] = MixVoice { sound: s, variant: which, frames, loops, active: true, generation, gain, at, max_distance }
+    .Some(VoiceId { slot, generation })
+}
+
+/// Only a placed sound moves.
+pub fn Mixer.move_to(mut m: Mixer, id: VoiceId, at: V3) {
+    if mix_find(m, id) && m.voices[id.slot].at.is_some() { m.voices[id.slot].at = .Some(at) }
+}
+
+pub fn Mixer.set_gain(mut m: Mixer, id: VoiceId, gain: f32) {
+    if mix_find(m, id) { m.voices[id.slot].gain = gain }
+}
+
+/// A loop not yet mixed starts this far into its file, 0 to 1.
+pub fn Mixer.offset(mut m: Mixer, id: VoiceId, part: f32) {
+    if mix_find(m, id) {
+        let frames = m.voices[id.slot].frames
+        m.voices[id.slot].pos = (part * frames.to_f32()).to_u64() % frames
+    }
+}
+
+/// Fades out, then frees.
+pub fn Mixer.stop(mut m: Mixer, id: VoiceId) {
+    if mix_find(m, id) { m.voices[id.slot].stopping = true }
+}
+
+pub fn Mixer.playing(m: Mixer, id: VoiceId) -> bool { mix_find(m, id) && !m.voices[id.slot].stopping }
+
+// Adds a voice's next block to `out`, ramping from the gains it ended on and from the last master.
+priv fn mix_voice_block(mut v: MixVoice, sound: MixSound, listener: MixListener, m0: f32, master: f32, mut out: [f32]) {
+    let frames = out.len() / 2
+    let tl = 0.7071068 * v.gain // centred: cos(PI / 4) on both sides
+    let tr = tl
+    if v.at is .Some(at) {
+        let d = mix_distance_gain(listener.position.distance(at), v.max_distance)
+        let pan = mix_pan_gains(listener.position, listener.right, at)
+        tl = v.gain * d * pan.x
+        tr = v.gain * d * pan.y
+    }
+    let from = v.last ?? v2(tl, tr)
+    for i in 0..frames {
+        if !v.active { break }
+        let t = i.to_f32() / frames.to_f32()
+        let e: f32 = 1.0
+        if v.fade_in < MIX_FADE_FRAMES {
+            e = v.fade_in.to_f32() / MIX_FADE_FRAMES.to_f32()
+            v.fade_in += 1
+        }
+        if !v.loops {
+            let left = v.frames - 1 - v.pos
+            if left < MIX_FADE_FRAMES { e = std.f32.min(e, left.to_f32() / MIX_FADE_FRAMES.to_f32()) }
+        }
+        if v.stopping {
+            e *= 1.0 - v.fade_out.to_f32() / MIX_FADE_FRAMES.to_f32()
+            v.fade_out += 1
+        }
+        let x = sound.samples[v.pos] * e * fma(master - m0, t, m0)
+        out[2 * i] = fma(x, fma(tl - from.x, t, from.x), out[2 * i])
+        out[2 * i + 1] = fma(x, fma(tr - from.y, t, from.y), out[2 * i + 1])
+        v.pos += 1
+        if v.pos >= v.frames {
+            if v.loops { v.pos = 0 } else { v.active = false }
+        }
+        if v.stopping && v.fade_out >= MIX_FADE_FRAMES { v.active = false }
+    }
+    v.last = .Some(v2(tl, tr))
+}
+
+/// Writes the next out.len() / 2 frames of every voice into `out` (interleaved stereo, overwritten). `master` multiplies
+/// everything.
+pub fn Mixer.mix(mut m: Mixer, bank: SoundBank, listener: MixListener, master: f32, mut out: [f32]) {
+    for i in 0..out.len() { out[i] = 0.0 }
+    m.last_listener = listener.position
+    let m0 = m.last_master ?? master
+    m.last_master = .Some(master)
+    for k in 0..MIX_VOICES {
+        if !m.voices[k].active { continue }
+        let of_sound = m.voices[k].sound.index()
+        let which = m.voices[k].variant
+        // A bank that no longer holds what the voice started with ends it.
+        if of_sound >= bank.sounds.len() || which >= bank.sounds[of_sound].len()
+            || bank.sounds[of_sound][which].samples.len() != m.voices[k].frames {
+            m.voices[k].active = false
+            continue
+        }
+        mix_voice_block(mut m.voices[k], bank.sounds[of_sound][which], listener, m0, master, mut out)
+    }
+}

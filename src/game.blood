@@ -1,0 +1,202 @@
+namespace cave
+
+// The economy, what is in hand, and survival.
+
+// Tunable numbers. Tier tables are indexed by tier; cost tables by the tier being bought (tier 1 is entry 0).
+priv const GAME_TOOL_COST: [i32; 2] = [400, 1500]
+priv const GAME_PACK_COST: [i32; 3] = [200, 700, 1800]
+priv const GAME_TOOL_SPEED: [f32; 3] = [1.0, 1.6, 2.4]
+priv const GAME_CAPACITY: [i32; 4] = [10, 20, 35, 60]
+
+priv const PLACEABLE_LAMP_COST: i32 = 40
+priv const LADDER_COST: i32 = 60
+priv const LANTERN_COST: i32 = 1000
+priv const BLADE_COST: i32 = 3000
+priv const LANTERN_FUEL: f32 = 300.0 // seconds
+// Hundredths of a credit per unit sold, so that every percent of stake raises the price.
+priv const RATE_BASE: i32 = 500
+priv const RATE_PER_STAKE: i32 = 20 // added per percent owned
+priv const STAKE_COST_BASE: i32 = 50
+priv const STAKE_COST_STEP: i32 = 10 // added per percent already owned
+priv const LOSS_FEE_DIVISOR: i32 = 4 // the machine keeps credits / 4
+priv const STAKE_PER_BONUS: i32 = 25 // percent owned for each step of stake_bonus
+
+priv const FUEL_DRAIN: f32 = 1.0 // per second, unclaimed, while the lantern burns
+priv const DARK_DRAIN: f32 = 1.0 / 30.0 // per second, unclaimed with no light of your own
+priv const DARK_REFILL: f32 = 0.25 // per second, claimed
+priv const HIT_DARK: f32 = 0.25 // of the dark meter, a specter's hit
+priv const MAX_STEP: f32 = 0.1 // longest dt Game.survive believes
+priv const MAX_GAME_TIME: f32 = 1000000000.0 // far beyond any play time, and still safe for the flicker's sines
+
+/// One lamp, in hand; dark full, every wild specter left, everything else zero.
+pub fn Game.fresh() -> Game {
+    Game { lamps: 1, held: .Lamp, dark: 1.0, specters_left: SPECTERS_WILD }
+}
+
+priv fn game_in_table(tier: i32, tiers: i32) -> bool { tier >= 0 && tier < tiers }
+
+/// A state that play can reach; loading accepts no other. The comparisons are written so that NaN fails them.
+pub fn Game.valid(g: Game) -> bool {
+    let stocked = match g.held {
+        .Tool => true
+        .Lamp => g.lamps > 0
+        .Ladder => g.ladders > 0
+        .Beacon => g.beacons > 0
+    }
+    game_in_table(g.tool_tier, TOOL_TIERS) && game_in_table(g.pack_tier, PACK_TIERS)
+        && g.credits >= 0 && g.lamps >= 0 && g.ladders >= 0 && g.beacons >= 0
+        && stocked
+        && g.stake >= 0 && g.stake <= 100 && g.machine_owned == (g.stake == 100)
+        && g.carried >= 0 && g.carried <= g.capacity()
+        && g.fuel >= 0.0 && g.fuel <= g.fuel_max()
+        && g.dark >= 0.0 && g.dark <= 1.0
+        && g.game_time >= 0.0 && g.game_time <= MAX_GAME_TIME
+        && g.specters_left >= 0 && g.specters_left <= SPECTERS_WILD
+}
+
+/// What a carried unit sells for, in hundredths of a credit.
+pub fn rate_hundredths(stake: i32) -> i32 {
+    std.i32.saturating_add(RATE_BASE, std.i32.saturating_mul(RATE_PER_STAKE, stake))
+}
+
+/// Credits for all carried units, rounded down once.
+pub fn Game.sale_total(g: Game) -> i32 { std.i32.saturating_mul(g.carried, rate_hundredths(g.stake)) / 100 }
+
+/// The price of the next percent.
+pub fn stake_cost(stake: i32) -> i32 {
+    std.i32.saturating_add(STAKE_COST_BASE, std.i32.saturating_mul(STAKE_COST_STEP, stake))
+}
+
+/// The specters that gather at a cache, and the agate that a blade kill pays.
+pub fn stake_bonus(stake: i32) -> i32 { 1 + stake / STAKE_PER_BONUS }
+
+/// None when maxed.
+pub fn Game.next_cost(g: Game, kind: Econ) -> Option<i32> {
+    match kind {
+        .Tool => if g.tool_tier < TOOL_TIERS - 1 { .Some(GAME_TOOL_COST[g.tool_tier.to_u64()]) } else { .None }
+        .Lantern => if g.has_lantern { .None } else { .Some(LANTERN_COST) }
+        .Pack => if g.pack_tier < PACK_TIERS - 1 { .Some(GAME_PACK_COST[g.pack_tier.to_u64()]) } else { .None }
+        .Lamp => .Some(PLACEABLE_LAMP_COST)
+        .Ladder => .Some(LADDER_COST)
+        .Beacon => .Some(BEACON_COST)
+        .Blade => if g.has_blade { .None } else { .Some(BLADE_COST) }
+        .Stake => if g.stake < 100 { .Some(stake_cost(g.stake)) } else { .None }
+    }
+}
+
+pub fn Game.sell(mut g: Game) -> bool {
+    if g.carried <= 0 { return false }
+    g.credits = std.i32.saturating_add(g.credits, g.sale_total())
+    g.carried = 0
+    true
+}
+
+/// Takes the price of `kind` and gives it, if it is available and affordable. A lantern comes full.
+pub fn Game.buy(mut g: Game, kind: Econ) -> bool {
+    let .Some(cost) = g.next_cost(kind) else { return false }
+    if g.credits < cost { return false }
+    g.credits -= cost
+    match kind {
+        .Tool => { g.tool_tier += 1 }
+        .Lantern => {
+            g.has_lantern = true
+            g.fuel = g.fuel_max()
+        }
+        .Pack => { g.pack_tier += 1 }
+        .Lamp => { g.lamps = std.i32.saturating_add(g.lamps, 1) }
+        .Ladder => { g.ladders = std.i32.saturating_add(g.ladders, 1) }
+        .Beacon => { g.beacons = std.i32.saturating_add(g.beacons, 1) }
+        .Blade => { g.has_blade = true }
+        .Stake => {
+            g.stake += 1
+            if g.stake == 100 { g.machine_owned = true }
+        }
+    }
+    true
+}
+
+pub fn Game.capacity(g: Game) -> i32 { GAME_CAPACITY[g.pack_tier.to_u64()] }
+/// 0 without the lantern.
+pub fn Game.fuel_max(g: Game) -> f32 { if g.has_lantern { LANTERN_FUEL } else { 0.0 } }
+pub fn Game.tool_speed(g: Game) -> f32 { GAME_TOOL_SPEED[g.tool_tier.to_u64()] }
+
+priv fn game_lantern_lit(g: Game) -> bool { g.has_lantern && g.fuel > 0.0 }
+
+/// What the player shines with, 0 for nothing.
+pub fn Game.light_level(g: Game) -> u8 {
+    if game_lantern_lit(g) { LANTERN_LEVEL } else if g.held == .Lamp { HELD_LAMP_LEVEL } else { 0 }
+}
+
+/// False if there is no lamp, ladder or beacon to take in hand.
+pub fn Game.select(mut g: Game, h: Held) -> bool {
+    if h == .Lamp && g.lamps <= 0 { return false }
+    if h == .Ladder && g.ladders <= 0 { return false }
+    if h == .Beacon && g.beacons <= 0 { return false }
+    g.held = h
+    true
+}
+
+priv fn game_held_after(h: Held) -> Held {
+    match h {
+        .Tool => .Lamp
+        .Lamp => .Ladder
+        .Ladder => .Beacon
+        .Beacon => .Tool
+    }
+}
+
+/// Tool, lamp, ladder, beacon, tool; an item with no stock is skipped.
+pub fn Game.toggle_held(mut g: Game) {
+    let h = g.held
+    for _ in 1..4 {
+        h = game_held_after(h)
+        if g.select(h) { return }
+    }
+    g.held = .Tool
+}
+
+/// A free lamp for a player with none and too poor to buy one.
+pub fn Game.lifeline(mut g: Game) -> bool {
+    if g.lamps > 0 || g.credits >= PLACEABLE_LAMP_COST { return false }
+    g.lamps = 1
+    true
+}
+
+/// A specter's: a quarter of the dark meter.
+pub fn Game.hit(mut g: Game) {
+    g.dark -= HIT_DARK
+    if g.dark < 0.0 { g.dark = 0.0 }
+}
+
+/// hurt: a specter has hit of late, and claimed light doesn't refill the meter yet.
+pub fn Game.survive(mut g: Game, claimed: bool, hurt: bool, dt: f32) {
+    if !(dt > 0.0) { return }
+    let step = if dt > MAX_STEP { MAX_STEP } else { dt }
+    if claimed {
+        if hurt { return }
+        g.dark = fma(DARK_REFILL, step, g.dark)
+        if g.dark > 1.0 { g.dark = 1.0 }
+    } else if game_lantern_lit(g) {
+        g.fuel = fma(-FUEL_DRAIN, step, g.fuel)
+        if g.fuel < 0.0 { g.fuel = 0.0 } // the rest of this step, at most 0.1 s, is ignored
+    } else if g.light_level() == 0 {
+        g.dark = fma(-DARK_DRAIN, step, g.dark)
+        if g.dark < 0.0 { g.dark = 0.0 }
+    }
+}
+
+/// How much of the word DARK's letter 0 to 3 is lit, 0 to 1.
+pub fn dark_letter_lit(dark: f32, letter: i32) -> f32 { clampf(dark / HIT_DARK - letter.to_f32(), 0.0, 1.0) }
+
+pub fn Game.lost(g: Game) -> bool { g.dark <= 0.0 }
+
+/// Returns the carried units dropped.
+pub fn Game.apply_loss(mut g: Game) -> i32 {
+    let dropped = g.carried
+    g.credits -= g.credits / LOSS_FEE_DIVISOR
+    g.carried = 0
+    g.fuel = g.fuel_max()
+    g.dark = 1.0
+    if g.held == .Lamp && g.lamps == 0 { g.held = .Tool } // a ladder or beacon in hand stays
+    dropped
+}
