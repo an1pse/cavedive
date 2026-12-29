@@ -10,7 +10,7 @@ Changes: the picture file (`sev_blade.png`) is unmodified. The game shows it mir
 
 ## cglm
 
-The matrix code (`src/matrix.blood`) follows [cglm](https://github.com/recp/cglm) by Recep Aslantas, whose license is:
+The matrix code (`src/maths/matrix.blood`) follows [cglm](https://github.com/recp/cglm) by Recep Aslantas, whose license is:
 
 ```text
 The MIT License (MIT)
@@ -38,4 +38,4 @@ SOFTWARE.
 
 ## stb_perlin
 
-The cave noise (`src/noise.blood`) follows [stb_perlin.h](https://github.com/nothings/stb) v0.5 by Sean Barrett, which is in the public domain.
+The cave noise (`src/maths/noise.blood`) follows [stb_perlin.h](https://github.com/nothings/stb) v0.5 by Sean Barrett, which is in the public domain.

@@ -1,9 +1,8 @@
-build/
-nob
-nob.c
-nob.old
 .DS_Store
-.cache/
-docs/
-vendored/SDL/VisualC/tests/
-vendored/SDL/VisualC-GDK/tests/
+/.cache/
+/build/
+/docs/
+
+# Parts of the SDL source that the repository leaves out
+/vendored/SDL/VisualC/tests/
+/vendored/SDL/VisualC-GDK/tests/
