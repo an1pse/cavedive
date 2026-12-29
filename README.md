@@ -8,7 +8,7 @@ A first-person mining game in a dark voxel cave, written in [Blood](https://gith
 
 ## Build and run
 
-You need macOS 15 or later on Apple silicon, Blood 0.0.25, Clang 16 or later, and CMake 3.16 or later. SDL3 is in the repository, and CMake builds it once, which takes minutes.
+You need macOS 15 or later on Apple silicon, Blood 0.0.26, Clang 16 or later, and CMake 3.16 or later. SDL3 is in the repository, and CMake builds it once, which takes minutes.
 
 ```console
 tools/bundle.sh

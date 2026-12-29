@@ -7,7 +7,7 @@
 Standard library only. Each file has a random stream of its own (seeded from its
 name), so changing one sound never changes another, and two runs write identical
 bytes. Mono, 16-bit, 44.1 kHz. Every file is normalised to PEAK; how loud each
-sound is next to the others is decided in src/sound_events.blood.
+sound is next to the others is decided in src/sound/sound_events.blood.
 
 One-shots start and end at 0 (a short fade). Loops join seamlessly: noise is
 cross-faded with its own continuation, tones have whole cycles, and the loop is

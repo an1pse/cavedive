@@ -12,19 +12,19 @@ tools/bundle.sh              # SDL3 the first time (minutes), then build/cavediv
 blood check                  # must stay free of diagnostics
 blood lint                   # fix what is real; the advice left today is deliberate
 blood test --release         # every test; without --release the ones that generate the world time out
-blood test --release src/save_tests.blood        # one file
+blood test --release src/save/save_tests.blood   # one file
 open build/cavedive.app
 ./build/cavedive.app/Contents/MacOS/cavedive     # log in the terminal
 ```
 
-Blood 0.0.25 (pre-alpha: a new version can break the code), OpenGL 4.1 core, SDL3 from `vendored/SDL`, macOS 15 on Apple silicon only. The language's own guide is `~/.blood/default/share/skill/SKILL.md`. Read its `references/traps.md` before writing Blood: overflow, a bad index and a division by zero stop the game, in release builds too.
+Blood 0.0.26 (pinned by `toolchain` in `package.blood`; pre-alpha: a new version can break the code), OpenGL 4.1 core, SDL3 from `vendored/SDL`, macOS 15 on Apple silicon only. The language's own guide is `~/.blood/default/share/skill/SKILL.md`. Read its `references/traps.md` before writing Blood: overflow, a bad index and a division by zero stop the game, in release builds too.
 
 - **A normal run loads and overwrites the player's real save.** To try the game, set `CFFIXED_USER_HOME=/some/scratch/folder` first (macOS), or use a capture.
 - Check the frame rate only in a game launched with `open`. A window started from the terminal stays unfocused and ignores vsync.
 
 ## Verifying changes
 
-**Tests** (`src/<name>_tests.blood`) cover everything GL-free without a window. `CAVEDIVE_SAVE_FULL=k/n` makes `save_tests.blood` also load every damaged save that passes validation, part k of n, from 0: run three parts at the same time (5 minutes), with `--timeout 300` and `BLOOD_NO_VERDICT_CACHE=1`, because Blood remembers a test's verdict and doesn't see the variable change.
+**Tests** (`<name>_tests.blood`, beside the file they test) cover everything GL-free without a window. `CAVEDIVE_SAVE_FULL=k/n` makes `save_tests.blood` also load every damaged save that passes validation, part k of n, from 0: run three parts at the same time (5 minutes), with `--timeout 300` and `BLOOD_NO_VERDICT_CACHE=1`, because Blood remembers a test's verdict and doesn't see the variable change.
 
 **Captures** cover rendering. Don't use macOS screenshots, which miss the game window. The comment at the top of `src/capture.blood` lists the variables that set the scene.
 
@@ -50,7 +50,19 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 
 ## Structure
 
-- Everything is in one namespace, `cave`, so each name is declared once in the whole package, `priv` ones included.
+| Folder of `src/` | What |
+| --- | --- |
+| `src/` itself | The state, the frame loop and what joins the parts: `edit`, `session`, `input`, `capture` |
+| `maths/` | Numbers, matrices, noise |
+| `world/` | Blocks, generation, light, meshing, aiming, distances |
+| `play/` | The rules of play, but for the menus |
+| `ui/` | The menus, their rules included, the HUD and 2D drawing |
+| `models/` | Box models, held items and the look of specters |
+| `render/` | Shaders, the world's pass, textures, the darkness effect |
+| `sound/`, `save/` | Sounds; the save and the settings |
+| `platform/` | The OpenGL and SDL bindings, and the window |
+
+- The folders only sort the files. Everything is in one namespace, `cave`, so each name is declared once in the whole package, `priv` ones included.
 - There are no global variables. `Sim` (`state.blood`) is the state of play, and `App` (`app.blood`) holds it beside the window, the GPU's objects and the sound. A function takes the smallest part it needs. `App`'s methods are the only code that sees everything.
 - The rules of play are GL-free (`game`, `dig`, `ladder`, `beacon`, `menu`, `flood`, `specter`, `combat`): they change state, blocks and light. `edit.blood` and `session.blood` call them, then re-mesh. What needs the GPU, SDL or the disk says so in its `needs { .. }`.
 - The order of `App.frame` (`app.blood`) matters. Edits and losing come before the light texture's `sync`, so that their light shows in the same frame. The HUD, the held item and the menus come after `Post.end`, so that the darkness effect doesn't touch them.
@@ -90,7 +102,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 
 ## Atlas and models
 
-`python3 tools/gen_atlas.py` writes `assets/atlas.png`, and runs `tools/gen_models.py`, which writes `src/models_data.blood`. Never edit the two by hand: regenerate and commit them together. The atlas is 256×256 RGBA, with v growing downward. In code, u divides by `ATLAS_W` and v by `ATLAS_H`, never one size for both.
+`python3 tools/gen_atlas.py` writes `assets/atlas.png`, and runs `tools/gen_models.py`, which writes `src/models/models_data.blood`. Never edit the two by hand: regenerate and commit them together. The atlas is 256×256 RGBA, with v growing downward. In code, u divides by `ATLAS_W` and v by `ATLAS_H`, never one size for both.
 
 | Where | What |
 | --- | --- |

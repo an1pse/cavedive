@@ -10,4 +10,5 @@ Package {
             frameworks: ["OpenGL", "Cocoa", "Carbon", "IOKit", "CoreVideo", "CoreAudio", "AudioToolbox", "AVFoundation", "CoreMedia", "CoreHaptics", "GameController", "ForceFeedback", "Foundation", "Metal", "QuartzCore", "UniformTypeIdentifiers"]
         }
     }
+    toolchain: "0.0.26"
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Box models and their painted art. gen_atlas.py runs this: paint() draws the art into the atlas, and write_blood()
-writes src/models_data.blood. Never edit it by hand.
+writes src/models/models_data.blood. Never edit it by hand.
 
 A model is a list of boxes in model units (1/16 of a block, 1 texel per unit for the world models). Each box face names
 a texture (Tex), and the generator paints one patch of the atlas for every (texture, face size) pair, then packs them.
@@ -1068,6 +1068,6 @@ def write_blood(root):
                  f"pub const MODEL_{name}_LO: V3 = {v3([min(b.lo[a] for b in boxes) for a in range(3)])}",
                  f"pub const MODEL_{name}_HI: V3 = {v3([max(b.hi[a] for b in boxes) for a in range(3)])}", ""]
         first += len(boxes)
-    with open(os.path.join(root, "src", "models_data.blood"), "w") as f:
+    with open(os.path.join(root, "src", "models", "models_data.blood"), "w") as f:
         f.write("\n".join(lines + ["]", ""] + defs))
 
