@@ -20,7 +20,7 @@ open build/cavedive.app
 Blood 0.0.26 (pinned by `toolchain` in `package.blood`; pre-alpha: a new version can break the code), SDL3 from `vendored/SDL`, whose GPU API draws with Metal, macOS 15 on Apple silicon only. The language's own guide is `~/.blood/default/share/skill/SKILL.md`. Read its `references/traps.md` before writing Blood: overflow, a bad index and a division by zero stop the game, in release builds too.
 
 - **A normal run loads and overwrites the player's real save.** To try the game, set `CFFIXED_USER_HOME=/some/scratch/folder` first (macOS), or use a capture.
-- Check the frame rate only in a game launched with `open`. A window started from the terminal stays unfocused and ignores vsync.
+- Check the frame rate only in a game launched with `open`. A window started from the terminal stays unfocused.
 
 ## Verifying changes
 
