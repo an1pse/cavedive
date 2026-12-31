@@ -44,8 +44,7 @@ pub fn App.hand_reset(mut a: App) {
 priv fn DigReport.beams(r: DigReport, g: Game) -> bool { beam_running(g.held == .Tool, r.button, r.in_reach, r.refused, r.fight) }
 
 // Draws what is in hand, and the blade once owned, in the light at the eye.
-priv fn App.hand_draw(mut a: App, walked: f32, dt: f32) needs { Gl } {
-    let pose = a.hand.step(a.sim.game, walked, dt)
+priv fn App.hand_draw(a: App, pose: HeldPose) needs { Gl } {
     let drill = pose.sprite < TOOL_TIERS
     let heat = if drill { a.sim.combat.hot / OVERHEAT_TIME } else { 0.0 } // only a drill glows
     let tint = a.sim.light.tint_at(block_containing(a.sim.camera.position), light_flicker(a.sim.game.game_time))
@@ -132,20 +131,23 @@ priv fn App.carry_lamp(mut a: App) {
     light_set_player(mut a.sim.light, a.sim.world, block_containing(a.sim.camera.position), level)
 }
 
-// Everything over the world. The darkness effect doesn't touch it.
-priv fn App.overlay_draw(mut a: App, walked: f32, dt: f32) needs { Gl } {
+// Moves what is in hand and fills the 2D batches, before anything is drawn. Returns the hand's pose, or .None if a menu
+// hides it.
+priv fn App.overlay_record(mut a: App, walked: f32, dt: f32) -> Option<HeldPose> {
     let w = a.window.pixel_width
     let h = a.window.pixel_height
+    a.ui.frame_begin(w, h)
     if a.sim.menu.open == .Closed {
-        a.hand_draw(walked, dt)
+        let pose = a.hand.step(a.sim.game, walked, dt)
         if !a.capture.hides_ui {
             let progress = a.edit.progress(a.sim.combat)
             hud_draw(mut a.ui, a.sim.game, a.sim.world, a.sim.beacons, a.sim.camera, a.edit.crosshair, progress, w, h)
         }
         if a.sim.menu.shutting > 0.0 { screen_shut_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, w, h) }
-    } else if !a.capture.hides_ui {
-        screen_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, w, h)
+        return .Some(pose)
     }
+    if !a.capture.hides_ui { screen_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, w, h) }
+    .None
 }
 
 // The order matters. Edits and losing come before the light's upload, so that their light shows in the same frame.
@@ -162,12 +164,15 @@ priv fn App.frame(mut a: App, dt: f32) -> f32 needs { Sdl, Gl } {
     menu_step(mut a.sim.menu, dt)
     a.carry_lamp() // after a loss may have moved the player
     a.light_texture.sync(mut a.sim.light)
+    let pose = a.overlay_record(walked, dt)
 
     a.post.begin()
     world_draw(a.gfx.shader, a.light_texture, a.chunks, a.gfx.models, a.gfx.specters, a.sim.world, a.sim.specters, a.sim.camera,
         a.sim.settings.fov, a.window.aspect(), a.sim.game.game_time)
     a.post.end(std.f32.min(1.0 - a.sim.game.dark + a.session.flinch(), 1.0))
-    a.overlay_draw(walked, dt)
+    // Over the world, where the darkness effect doesn't touch them.
+    if pose is .Some(p) { a.hand_draw(p) }
+    a.ui.draw()
     walked
 }
 

@@ -1,0 +1,84 @@
+namespace cave
+
+// What the shaders are told, packed as Metal lays it out: in fours, so that no value falls into a gap.
+
+/// A matrix's 16 floats, by columns.
+priv fn mat4_floats(m: Mat4) -> [f32; 16] {
+    let c = m.col
+    [
+        c[0].x, c[0].y, c[0].z, c[0].w, c[1].x, c[1].y, c[1].z, c[1].w
+        c[2].x, c[2].y, c[2].z, c[2].w, c[3].x, c[3].y, c[3].z, c[3].w
+    ]
+}
+
+/// The view, then the projection.
+pub fn uniform_view(view: Mat4, projection: Mat4) -> [f32; 32] {
+    let v = mat4_floats(view)
+    let p = mat4_floats(projection)
+    let out: [f32; 32] = [0.0; 32]
+    for i in 0..16 {
+        out[i] = v[i]
+        out[16 + i] = p[i]
+    }
+    out
+}
+
+/// lo.xyz, on, hi.xyz, 0: the box of Models.machine_draw.
+pub fn uniform_light_box(on: bool, lo: V3, hi: V3) -> [f32; 8] {
+    [lo.x, lo.y, lo.z, if on { 1.0 } else { 0.0 }, hi.x, hi.y, hi.z, 0.0]
+}
+
+/// mvp, then each column of `normals` followed by a 0.
+pub fn uniform_held(mvp: Mat4, normals: Mat3) -> [f32; 28] {
+    let m = mat4_floats(mvp)
+    let out: [f32; 28] = [0.0; 28]
+    for i in 0..16 { out[i] = m[i] }
+    for i in 0..3 {
+        out[16 + 4 * i] = normals.col[i].x
+        out[17 + 4 * i] = normals.col[i].y
+        out[18 + 4 * i] = normals.col[i].z
+    }
+    out
+}
+
+/// tint.rgb, no brighter than full light, then heat.
+pub fn uniform_tint(tint: V3, heat: f32) -> [f32; 4] {
+    [std.f32.min(tint.x, 1.0), std.f32.min(tint.y, 1.0), std.f32.min(tint.z, 1.0), heat]
+}
+
+// How far through its death, 0..1.
+priv fn specter_dissolved(s: Specter) -> f32 {
+    if s.mood != .Dying { return 0.0 }
+    std.f32.min(s.dying / (if s.burn >= BURN_TIME { BURNT_SHOWN } else { DYING_SHOWN }), 1.0)
+}
+
+/// foot.xyz, yaw; anger, burn, lunge, dying; time, flicker, 0, 0; orb_centre.xyz, 0; then xyz and radius of the 13 orbs.
+pub fn uniform_specter(s: Specter, game_time: f32) -> [f32; 68] {
+    let orbs = shroud_orbs(game_time, s.anger, s.seed)
+    let gone = specter_dissolved(s)
+    let out: [f32; 68] = [0.0; 68]
+    out[0] = s.position.x
+    out[1] = s.position.y
+    out[2] = s.position.z
+    out[3] = radians(s.yaw)
+    out[4] = s.anger
+    out[5] = s.burn / BURN_TIME
+    out[6] = s.lunge
+    out[7] = gone
+    out[8] = fma(s.seed.to_f32(), 1.7, game_time) // each moves to its own beat
+    out[9] = light_flicker(game_time)
+    let mean = V3 {}
+    for i in 0..SHROUD_ORBS {
+        mean = mean.add(orbs[i].at.scale(1.0 / SHROUD_ORBS.to_f32()))
+        // one by one, here and there
+        let dark = gone * (SHROUD_ORBS + 1).to_f32() > (i * 5 % SHROUD_ORBS + 1).to_f32()
+        out[16 + 4 * i] = orbs[i].at.x
+        out[17 + 4 * i] = orbs[i].at.y
+        out[18 + 4 * i] = orbs[i].at.z
+        out[19 + 4 * i] = if dark { 0.0 } else { orbs[i].radius }
+    }
+    out[12] = mean.x
+    out[13] = mean.y
+    out[14] = mean.z
+    out
+}

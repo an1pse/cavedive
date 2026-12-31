@@ -86,47 +86,27 @@ priv fn specter_in_view(s: Specter, planes: [V4; 6]) -> bool {
         v3(p.x + REACH_SIDE, p.y + REACH_UP, p.z + REACH_SIDE))
 }
 
-// How far through its death, 0..1.
-priv fn specter_dissolved(s: Specter) -> f32 {
-    if s.mood != .Dying { return 0.0 }
-    std.f32.min(s.dying / (if s.burn >= BURN_TIME { BURNT_SHOWN } else { DYING_SHOWN }), 1.0)
-}
-
-// The uniforms of one specter, its orbs among them.
 priv fn specter_uniforms(g: SpecterGl, s: Specter, game_time: f32) needs { Gl } {
-    let orbs = shroud_orbs(game_time, s.anger, s.seed)
-    let gone = specter_dissolved(s)
-    let packed: [f32; 52] = [0.0; 52]
-    let mean = V3 {}
-    for i in 0..SHROUD_ORBS {
-        mean = mean.add(orbs[i].at.scale(1.0 / SHROUD_ORBS.to_f32()))
-        // one by one, here and there
-        let out = gone * (SHROUD_ORBS + 1).to_f32() > (i * 5 % SHROUD_ORBS + 1).to_f32()
-        packed[4 * i] = orbs[i].at.x
-        packed[4 * i + 1] = orbs[i].at.y
-        packed[4 * i + 2] = orbs[i].at.z
-        packed[4 * i + 3] = if out { 0.0 } else { orbs[i].radius }
-    }
-    let centre: [f32; 3] = [mean.x, mean.y, mean.z]
-    let foot: [f32; 3] = [s.position.x, s.position.y, s.position.z]
-    Gl.uniform4fv(g.orbs, SHROUD_ORBS.to_i32(), packed)
-    Gl.uniform3fv(g.orb_centre, 1, centre)
-    Gl.uniform3fv(g.foot, 1, foot)
-    Gl.uniform1f(g.yaw, radians(s.yaw))
-    Gl.uniform1f(g.anger, s.anger)
-    Gl.uniform1f(g.burn, s.burn / BURN_TIME)
-    Gl.uniform1f(g.lunge, s.lunge)
-    Gl.uniform1f(g.dying, gone)
-    Gl.uniform1f(g.time, fma(s.seed.to_f32(), 1.7, game_time)) // each moves to its own beat
+    let packed = uniform_specter(s, game_time)
+    Gl.uniform3fv(g.foot, 1, packed[0..3])
+    Gl.uniform1f(g.yaw, packed[3])
+    Gl.uniform1f(g.anger, packed[4])
+    Gl.uniform1f(g.burn, packed[5])
+    Gl.uniform1f(g.lunge, packed[6])
+    Gl.uniform1f(g.dying, packed[7])
+    Gl.uniform1f(g.time, packed[8])
+    Gl.uniform1f(g.flicker, packed[9])
+    Gl.uniform3fv(g.orb_centre, 1, packed[12..15])
+    Gl.uniform4fv(g.orbs, SHROUD_ORBS.to_i32(), packed[16..68])
 }
 
 /// At the end of world_draw, inside the darkness pass. Needs the light texture on unit 1, as world_draw leaves it.
 pub fn SpecterGl.draw(g: SpecterGl, specters: Specters, view: Mat4, projection: Mat4, planes: [V4; 6], game_time: f32) needs { Gl } {
     if specters.list.is_empty() { return }
     Gl.use_program(g.shader)
-    Gl.uniform_matrix4fv(g.view, 1, false, mat4_floats(view))
-    Gl.uniform_matrix4fv(g.projection, 1, false, mat4_floats(projection))
-    Gl.uniform1f(g.flicker, light_flicker(game_time))
+    let matrices = uniform_view(view, projection)
+    Gl.uniform_matrix4fv(g.view, 1, false, matrices[0..16])
+    Gl.uniform_matrix4fv(g.projection, 1, false, matrices[16..32])
     Gl.bind_vertex_array(g.vao)
 
     for s in specters.list {

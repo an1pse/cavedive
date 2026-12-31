@@ -191,15 +191,13 @@ priv fn screen_glass_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: Men
     }
 }
 
-priv fn screen_machine_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: MenuLines, px_w: i32, px_h: i32) needs { Gl } {
+priv fn screen_machine_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: MenuLines, px_w: i32, px_h: i32) {
     let s = l.scale
-    ui.begin(px_w, px_h)
     ui_int_rect(mut ui, 0, 0, px_w, px_h, SCREEN_SHADE)
     screen_eye_casings(mut ui, l.frame, s)
     screen_hood_draw(mut ui, l.frame, s)
     ui.end(false)
 
-    ui.begin(px_w, px_h)
     screen_eyes_draw(mut ui, m, g, l.lines - 2 - l.first, l.frame, s)
     screen_glass_draw(mut ui, m, g, l, text, SCREEN_GREEN)
     ui.end(true)
@@ -214,16 +212,12 @@ priv fn screen_machine_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: M
     } else {
         foot - (foot - title) * g.stake / 100
     }
-    ui.begin(px_w, px_h)
     screen_glass_draw(mut ui, m, g, l, text, SCREEN_WARM)
     if g.stake < 100 { // in the margins, clear of the text
         ui_int_rect(mut ui, l.frame.x, edge, 4 * s, s, SCREEN_LEVEL)
         ui_int_rect(mut ui, l.frame.x + l.frame.w - 4 * s, edge, 4 * s, s, SCREEN_LEVEL)
     }
-    Gl.enable(GL_SCISSOR_TEST)
-    Gl.scissor(0, 0, px_w, px_h - edge)
-    ui.end(true)
-    Gl.disable(GL_SCISSOR_TEST)
+    ui.end_above(true, edge)
 }
 
 priv fn screen_key_draw(mut ui: Ui, b: MenuBox, s: i32, down: bool, paint: V4) {
@@ -243,13 +237,12 @@ priv fn screen_slot_draw(mut ui: Ui, slot: MenuBox, s: i32, at: f32) {
     ui.plate(x + s, slot.y + s, (SCREEN_KNOB_W - 2) * s, slot.h - 2 * s, s, SCREEN_STRIPE)
 }
 
-priv fn screen_keys_draw(mut ui: Ui, m: Menu, settings: Settings, l: MenuLayout, text: MenuLines, px_w: i32, px_h: i32) needs { Gl } {
+priv fn screen_keys_draw(mut ui: Ui, m: Menu, settings: Settings, l: MenuLayout, text: MenuLines, px_w: i32, px_h: i32) {
     let s = l.scale
     let last = l.lines - 1
     let f = l.frame
     let first = l.line[l.first.to_u64()]
     let pause = m.open == .Pause
-    ui.begin(px_w, px_h)
     ui_int_rect(mut ui, 0, 0, px_w, px_h, if pause { SCREEN_SHADE_PAUSE } else { SCREEN_SHADE_SETTINGS })
     ui.plate(f.x, f.y, f.w, f.h, s, SCREEN_BEIGE)
     for i in 0i32..4 {
@@ -282,7 +275,7 @@ priv fn screen_keys_draw(mut ui: Ui, m: Menu, settings: Settings, l: MenuLayout,
 }
 
 /// The open menu. Nothing may call it while none is.
-pub fn screen_draw(mut ui: Ui, m: Menu, g: Game, settings: Settings, px_w: i32, px_h: i32) needs { Gl } {
+pub fn screen_draw(mut ui: Ui, m: Menu, g: Game, settings: Settings, px_w: i32, px_h: i32) {
     let text = menu_lines(m, g, settings)
     let l = menu_layout_for(m, g, settings, px_w, px_h)
     if m.open == .Machine {
@@ -293,14 +286,12 @@ pub fn screen_draw(mut ui: Ui, m: Menu, g: Game, settings: Settings, px_w: i32, 
 }
 
 /// The machine's eyes falling shut, once its screen has closed.
-pub fn screen_shut_draw(mut ui: Ui, m: Menu, g: Game, settings: Settings, px_w: i32, px_h: i32) needs { Gl } {
+pub fn screen_shut_draw(mut ui: Ui, m: Menu, g: Game, settings: Settings, px_w: i32, px_h: i32) {
     let was = m
     was.open = .Machine
     let l = menu_layout_for(was, g, settings, px_w, px_h)
-    ui.begin(px_w, px_h)
     screen_eye_casings(mut ui, l.frame, l.scale)
     ui.end(false)
-    ui.begin(px_w, px_h)
     screen_eyes_draw(mut ui, m, g, l.lines - 2 - l.first, l.frame, l.scale)
     ui.end(true)
 }

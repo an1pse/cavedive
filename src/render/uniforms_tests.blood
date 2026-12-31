@@ -1,0 +1,44 @@
+namespace cave
+
+test "the view comes before the projection, each by columns" {
+    let view = Mat4.identity().translate(v3(1.0, 2.0, 3.0))
+    let projection = Mat4.identity().scale(v3(4.0, 5.0, 6.0))
+    let packed = uniform_view(view, projection)
+    assert packed[0] == 1.0 && packed[12] == 1.0 && packed[13] == 2.0 && packed[14] == 3.0 && packed[15] == 1.0
+    assert packed[16] == 4.0 && packed[21] == 5.0 && packed[26] == 6.0 && packed[31] == 1.0
+}
+
+test "the light box's flag sits behind its low corner" {
+    let expected: [f32; 8] = [1.0, 2.0, 3.0, 1.0, 4.0, 5.0, 6.0, 0.0]
+    assert uniform_light_box(true, v3(1.0, 2.0, 3.0), v3(4.0, 5.0, 6.0)) == expected
+    assert uniform_light_box(false, v3(1.0, 2.0, 3.0), v3(4.0, 5.0, 6.0))[3] == 0.0
+}
+
+test "each column of a held model's normals is padded to four" {
+    let packed = uniform_held(Mat4.identity(), Mat3.identity())
+    let expected: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+    for i in 0..12 { assert packed[16 + i] == expected[i] }
+}
+
+test "a held model's tint is never above full light" {
+    let expected: [f32; 4] = [1.0, 0.5, 1.0, 0.25]
+    assert uniform_tint(v3(2.0, 0.5, 1.0), 0.25) == expected
+}
+
+test "a specter's uniforms: its place, its mood, its clock, then its orbs" {
+    let s = Specter { position: v3(5.0, 6.0, 7.0), yaw: 90.0, anger: 0.5, burn: BURN_TIME / 4.0, lunge: 0.75, seed: 3 }
+    let packed = uniform_specter(s, 2.0)
+    assert packed[0] == 5.0 && packed[1] == 6.0 && packed[2] == 7.0 && packed[3] == radians(90.0)
+    assert packed[4] == 0.5 && packed[5] == 0.25 && packed[6] == 0.75 && packed[7] == 0.0
+    assert packed[8] == fma(3.0, 1.7, 2.0) && packed[9] == light_flicker(2.0) && packed[10] == 0.0 && packed[11] == 0.0
+    let orbs = shroud_orbs(2.0, 0.5, 3)
+    assert packed[15] == 0.0
+    assert packed[16] == orbs[0].at.x && packed[17] == orbs[0].at.y && packed[18] == orbs[0].at.z
+    assert packed[67] == orbs[12].radius && packed[67] > 0.0
+
+    s.mood = .Dying
+    s.dying = DYING_SHOWN
+    let gone = uniform_specter(s, 2.0)
+    assert gone[7] == 1.0
+    for i in 0..SHROUD_ORBS { assert gone[19 + 4 * i] == 0.0 }
+}

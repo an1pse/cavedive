@@ -1,6 +1,7 @@
 namespace cave
 
-// 2D drawing in one batch: Ui.begin, then rects, text and sprites in back-to-front order, then Ui.end.
+// 2D drawing: Ui.frame_begin, then batches of rects, text and sprites in back-to-front order, each closed by Ui.end or
+// Ui.end_above. Ui.draw sends them all at once, because SDL's GPU API allows no upload while a pass is drawing.
 // Units are screen pixels from the top left, rounded to whole ones. Colours are 0-1, alpha not premultiplied.
 
 priv const UI_ATLAS_W: f32 = ATLAS_W.to_f32()
@@ -46,6 +47,15 @@ pub fn atlas_tile_uv(tile: i32) -> V4 {
     v4(x, y, x + 16.0 / UI_ATLAS_W, y + 16.0 / UI_ATLAS_H)
 }
 
+/// A run of the frame's vertices that is drawn in one go.
+@derive(Copy, Eq, Show)
+pub struct UiBatch {
+    pub first: u64
+    pub vertices: u64
+    pub crt: bool // darkens every third pixel row
+    pub bottom: Option<i32> // the pixel row, from the top, above which nothing of it shows
+}
+
 pub struct Ui {
     pub atlas: u32
     pub shader: u32
@@ -55,7 +65,8 @@ pub struct Ui {
     pub crt_uniform: i32
     pub screen_w: i32 = 0
     pub screen_h: i32 = 0
-    pub batch: Vec<f32> // keeps its memory between frames
+    pub batches: Vec<UiBatch> // these two keep their memory between frames
+    pub floats: Vec<f32> // the vertices of every batch
 }
 
 /// .None, said on stderr, if the game can't go on.
@@ -76,24 +87,26 @@ pub fn ui_init(atlas_texture: u32) -> Option<Ui> needs { Gl, std.sys.Stdio } {
     Gl.vertex_attrib_pointer(1, 2, GL_FLOAT, false, stride, 8)
     Gl.enable_vertex_attrib_array(2)
     Gl.vertex_attrib_pointer(2, 4, GL_FLOAT, false, stride, 16)
-    .Some(Ui { atlas: atlas_texture, shader, vao, vbo, screen_size_uniform, crt_uniform, batch: [] })
+    .Some(Ui { atlas: atlas_texture, shader, vao, vbo, screen_size_uniform, crt_uniform, batches: [], floats: [] })
 }
 
-pub fn Ui.begin(mut ui: Ui, px_w: i32, px_h: i32) {
+/// Empties every batch, for a picture of this size.
+pub fn Ui.frame_begin(mut ui: Ui, px_w: i32, px_h: i32) {
     ui.screen_w = px_w
     ui.screen_h = px_h
-    ui.batch.clear()
+    ui.batches.clear()
+    ui.floats.clear()
 }
 
-priv fn ui_vertex_push(mut batch: Vec<f32>, x: f32, y: f32, u: f32, v: f32, color: V4) {
-    batch.push(x)
-    batch.push(y)
-    batch.push(u)
-    batch.push(v)
-    batch.push(color.x)
-    batch.push(color.y)
-    batch.push(color.z)
-    batch.push(color.w)
+priv fn ui_vertex_push(mut floats: Vec<f32>, x: f32, y: f32, u: f32, v: f32, color: V4) {
+    floats.push(x)
+    floats.push(y)
+    floats.push(u)
+    floats.push(v)
+    floats.push(color.x)
+    floats.push(color.y)
+    floats.push(color.z)
+    floats.push(color.w)
 }
 
 // Edges land on whole pixels, so that glyphs stay crisp wherever the caller puts them.
@@ -102,12 +115,12 @@ priv fn ui_quad(mut ui: Ui, x: f32, y: f32, w: f32, h: f32, uv_min: V2, uv_max: 
     let x1 = std.f32.floor(x + w + 0.5)
     let y0 = std.f32.floor(y + 0.5)
     let y1 = std.f32.floor(y + h + 0.5)
-    ui_vertex_push(mut ui.batch, x0, y0, uv_min.x, uv_min.y, color)
-    ui_vertex_push(mut ui.batch, x1, y0, uv_max.x, uv_min.y, color)
-    ui_vertex_push(mut ui.batch, x1, y1, uv_max.x, uv_max.y, color)
-    ui_vertex_push(mut ui.batch, x0, y0, uv_min.x, uv_min.y, color)
-    ui_vertex_push(mut ui.batch, x1, y1, uv_max.x, uv_max.y, color)
-    ui_vertex_push(mut ui.batch, x0, y1, uv_min.x, uv_max.y, color)
+    ui_vertex_push(mut ui.floats, x0, y0, uv_min.x, uv_min.y, color)
+    ui_vertex_push(mut ui.floats, x1, y0, uv_max.x, uv_min.y, color)
+    ui_vertex_push(mut ui.floats, x1, y1, uv_max.x, uv_max.y, color)
+    ui_vertex_push(mut ui.floats, x0, y0, uv_min.x, uv_min.y, color)
+    ui_vertex_push(mut ui.floats, x1, y1, uv_max.x, uv_max.y, color)
+    ui_vertex_push(mut ui.floats, x0, y1, uv_min.x, uv_max.y, color)
 }
 
 pub fn Ui.rect(mut ui: Ui, x: f32, y: f32, w: f32, h: f32, rgba: V4) {
@@ -187,24 +200,51 @@ pub fn ui_text_width(s: str, scale: f32) -> f32 {
     (s.len() * FONT_CELL.to_u64()).to_f32() * scale
 }
 
-/// Draws the batch; crt darkens every third pixel row.
-pub fn Ui.end(ui: Ui, crt: bool) needs { Gl } {
+priv fn ui_batch_close(mut ui: Ui, crt: bool, bottom: Option<i32>) {
+    let first: u64 = 0
+    if ui.batches.len() > 0 {
+        let last = ui.batches[ui.batches.len() - 1]
+        first = last.first + last.vertices
+    }
+    let vertices = ui.floats.len() / UI_VERTEX_FLOATS - first
+    if vertices > 0 { ui.batches.push(UiBatch { first, vertices, crt, bottom }) }
+}
+
+/// Closes a batch: what was added since the last one. crt darkens every third pixel row.
+pub fn Ui.end(mut ui: Ui, crt: bool) { ui_batch_close(mut ui, crt, .None) }
+
+/// The same, with everything above the pixel row `bottom` cut off.
+pub fn Ui.end_above(mut ui: Ui, crt: bool, bottom: i32) { ui_batch_close(mut ui, crt, .Some(bottom)) }
+
+/// How many pixel rows from the top a batch's `bottom` cuts off, kept inside a picture that may have been resized since.
+pub fn ui_scissor_height(bottom: i32, target_h: i32) -> i32 { std.num.clamp(bottom, 0, target_h) }
+
+/// Draws the frame's batches in order.
+pub fn Ui.draw(ui: Ui) needs { Gl } {
+    if ui.batches.is_empty() { return }
     Gl.use_program(ui.shader)
     Gl.uniform2f(ui.screen_size_uniform, ui.screen_w.to_f32(), ui.screen_h.to_f32())
-    Gl.uniform1i(ui.crt_uniform, if crt { 1 } else { 0 })
     Gl.active_texture(GL_TEXTURE0)
     Gl.bind_texture(GL_TEXTURE_2D, ui.atlas)
 
     Gl.bind_vertex_array(ui.vao)
     Gl.bind_buffer(GL_ARRAY_BUFFER, ui.vbo)
-    gl_buffer_floats(GL_ARRAY_BUFFER, ui.batch, GL_STREAM_DRAW)
+    gl_buffer_floats(GL_ARRAY_BUFFER, ui.floats, GL_STREAM_DRAW)
 
     Gl.disable(GL_DEPTH_TEST)
     Gl.disable(GL_CULL_FACE)
     Gl.enable(GL_BLEND)
     Gl.blend_func(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-    Gl.draw_arrays(GL_TRIANGLES, 0, (ui.batch.len() / UI_VERTEX_FLOATS).to_i32())
+    for b in ui.batches {
+        Gl.uniform1i(ui.crt_uniform, if b.crt { 1 } else { 0 })
+        if b.bottom is .Some(bottom) {
+            Gl.enable(GL_SCISSOR_TEST)
+            Gl.scissor(0, 0, ui.screen_w, ui.screen_h - ui_scissor_height(bottom, ui.screen_h)) // GL counts rows from the bottom
+        }
+        Gl.draw_arrays(GL_TRIANGLES, b.first.to_i32(), b.vertices.to_i32())
+        Gl.disable(GL_SCISSOR_TEST)
+    }
 
-    // The world needs blending off; draw() turns depth testing and culling on itself.
+    // The world needs blending off; world_draw turns depth testing and culling on itself.
     Gl.disable(GL_BLEND)
 }

@@ -97,13 +97,13 @@ pub fn Models.init(atlas: u32) -> Option<Models> needs { Gl, std.sys.Stdio } {
 // light_sample_point does, from the cell that a face inside the box looks out into.
 pub fn Models.machine_draw(m: Models, s: VoxelShader, w: World) needs { Gl } {
     let at = w.machine_origin.to_v3()
-    let lo: [f32; 3] = [at.x - 0.5, at.y - 0.5, at.z - 0.5] // the outer bounds of the 27 solid cells
-    let hi: [f32; 3] = [at.x + 2.5, at.y + 2.5, at.z + 2.5]
+    // The outer bounds of the 27 solid cells.
+    let box = uniform_light_box(true, v3(at.x - 0.5, at.y - 0.5, at.z - 0.5), v3(at.x + 2.5, at.y + 2.5, at.z + 2.5))
     let offset: [f32; 3] = [at.x, at.y, at.z]
     Gl.uniform3fv(s.chunk_offset, 1, offset)
     Gl.uniform1i(s.light_box_on, 1)
-    Gl.uniform3fv(s.light_box_min, 1, lo)
-    Gl.uniform3fv(s.light_box_max, 1, hi)
+    Gl.uniform3fv(s.light_box_min, 1, box[0..3])
+    Gl.uniform3fv(s.light_box_max, 1, box[4..7])
     Gl.bind_vertex_array(m.machine.vao)
     Gl.draw_arrays(GL_TRIANGLES, 0, m.machine.vertices)
     Gl.uniform1i(s.light_box_on, 0)
@@ -130,22 +130,13 @@ pub fn Models.held_pass_begin(m: Models, texture: u32, tint: V3) needs { Gl } {
     Gl.use_program(m.held_shader)
     Gl.active_texture(GL_TEXTURE0)
     Gl.bind_texture(GL_TEXTURE_2D, texture)
-    Gl.uniform3f(m.tint_uniform, std.f32.min(tint.x, 1.0), std.f32.min(tint.y, 1.0), std.f32.min(tint.z, 1.0))
-}
-
-/// A matrix's 16 floats, by columns, as GL takes them.
-pub fn mat4_floats(m: Mat4) -> [f32; 16] {
-    let c = m.col
-    [
-        c[0].x, c[0].y, c[0].z, c[0].w, c[1].x, c[1].y, c[1].z, c[1].w
-        c[2].x, c[2].y, c[2].z, c[2].w, c[3].x, c[3].y, c[3].z, c[3].w
-    ]
+    Gl.uniform3fv(m.tint_uniform, 1, uniform_tint(tint, 0.0)[0..3]) // each part sets its own heat
 }
 
 pub fn Models.held_part_draw(m: Models, part: GpuMesh, mvp: Mat4, normals: Mat3, heat: f32) needs { Gl } {
-    let c = normals.col
-    let rotation: [f32; 9] = [c[0].x, c[0].y, c[0].z, c[1].x, c[1].y, c[1].z, c[2].x, c[2].y, c[2].z]
-    Gl.uniform_matrix4fv(m.mvp_uniform, 1, false, mat4_floats(mvp))
+    let h = uniform_held(mvp, normals)
+    let rotation: [f32; 9] = [h[16], h[17], h[18], h[20], h[21], h[22], h[24], h[25], h[26]] // GL takes them without the gaps
+    Gl.uniform_matrix4fv(m.mvp_uniform, 1, false, h[0..16])
     Gl.uniform_matrix3fv(m.rotation_uniform, 1, false, rotation)
     Gl.uniform1f(m.heat_uniform, heat)
     Gl.bind_vertex_array(part.vao)

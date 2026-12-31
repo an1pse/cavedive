@@ -92,7 +92,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - Specters are drawn last in `world_draw` (`specter_gl.blood`), from the cubes of `specter_shape.blood`; all their motion is in the vertex shader. It shares the voxel shader's light formulas through `LIGHT_GLSL` (`shaders.blood`) and needs the light texture on unit 1.
 - Keep the near plane at 0.1, or nearer in very wide views (`world_draw`). At 1.0 the player saw through nearby walls.
 - `chunk_mesh` must stay fast: one dig re-meshes up to 3 whole chunks in a frame. Time it with idle gaps between calls, as in play. A tight loop reads several times too fast.
-- `world_draw` expects blending to be off, and `Ui.end` turns it off again.
+- `world_draw` expects blending to be off, and `Ui.draw` turns it off again.
 - Every step of the darkness effect must change nothing at 0.
 - Held models: `HeldPose.dy` is never negative, because the screen's bottom edge hides the cut-off grip. The owner wants the drills close, low and to the right, with the corner of the screen cutting off their backs, and all three as small as the first (`model_tests.blood` pins the bounds).
 - The drill's beam (`held_beam_mvp`, `model.blood`) runs from the posed tool's tip to the crosshair, so it needs no target. It is drawn only while `beam_running` (`sound_events.blood`) says so, and it is never a light: it must not burn specters or claim territory. `CAVEDIVE_BEAM=1` shows it in a capture.

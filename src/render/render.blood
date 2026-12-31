@@ -79,8 +79,9 @@ pub fn world_draw(shader: VoxelShader, light: LightTexture, chunks: Chunks, mode
     let planes = frustum_planes(projection.mul(view))
 
     Gl.use_program(shader.program)
-    Gl.uniform_matrix4fv(shader.projection, 1, false, mat4_floats(projection))
-    Gl.uniform_matrix4fv(shader.view, 1, false, mat4_floats(view))
+    let matrices = uniform_view(view, projection)
+    Gl.uniform_matrix4fv(shader.view, 1, false, matrices[0..16])
+    Gl.uniform_matrix4fv(shader.projection, 1, false, matrices[16..32])
     Gl.uniform1f(shader.flicker, light_flicker(game_time))
 
     Gl.active_texture(GL_TEXTURE1)
