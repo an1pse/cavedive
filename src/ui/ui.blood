@@ -1,7 +1,7 @@
 namespace cave
 
 // 2D drawing: Ui.frame_begin, then batches of rects, text and sprites in back-to-front order, each closed by Ui.end or
-// Ui.end_above. Ui.draw sends them all at once, because SDL's GPU API allows no upload while a pass is drawing.
+// Ui.end_below. Ui.upload sends them all at once, because SDL's GPU API allows no upload while a pass is drawing.
 // Units are screen pixels from the top left, rounded to whole ones. Colours are 0-1, alpha not premultiplied.
 
 priv const UI_ATLAS_W: f32 = ATLAS_W.to_f32()
@@ -15,6 +15,7 @@ priv const UI_ICONS_LEFT: i32 = 128
 priv const UI_ICONS_TOP: i32 = 248
 
 priv const UI_VERTEX_FLOATS: u64 = 8 // x, y, u, v, r, g, b, a
+priv const UI_ROOM_BYTES: u32 = 256 * 1024 // for the vertices, to begin with
 
 /// Centre of the atlas's opaque white texel, for drawing untextured shapes.
 pub const ATLAS_WHITE_UV: V2 = V2 { x: 0.498046875, y: 0.248046875 }
@@ -53,41 +54,41 @@ pub struct UiBatch {
     pub first: u64
     pub vertices: u64
     pub crt: bool // darkens every third pixel row
-    pub bottom: Option<i32> // the pixel row, from the top, above which nothing of it shows
+    pub top: Option<i32> // the pixel row, from the top, above which nothing of it shows
+}
+
+/// Where the vertices go on the GPU. Both buffers are rewritten in every frame, so both are cycled.
+@derive(Copy)
+priv struct UiRoom {
+    vertices: GpuBuffer
+    transfer: GpuTransfer
+    bytes: u32 // of each
 }
 
 pub struct Ui {
-    pub atlas: u32
-    pub shader: u32
-    pub vao: u32
-    pub vbo: u32
-    pub screen_size_uniform: i32
-    pub crt_uniform: i32
+    pipeline: GpuPipeline
+    atlas: GpuTextureBinding
+    room: UiRoom
     pub screen_w: i32 = 0
     pub screen_h: i32 = 0
     pub batches: Vec<UiBatch> // these two keep their memory between frames
     pub floats: Vec<f32> // the vertices of every batch
 }
 
+/// .None, said on stderr, if it can't be made.
+priv fn ui_room_create(d: GpuDevice, bytes: u32) -> Option<UiRoom> needs { Gpu, std.sys.Stdio } {
+    .Some(UiRoom { vertices: gpu_vertices_create(d, bytes)?, transfer: gpu_transfer_create(d, bytes)?, bytes })
+}
+
 /// .None, said on stderr, if the game can't go on.
-pub fn ui_init(atlas_texture: u32) -> Option<Ui> needs { Gl, std.sys.Stdio } {
-    let shader = ui_shader_create()?
-    let screen_size_uniform = uniform_find(shader, "screen_size")?
-    let crt_uniform = uniform_find(shader, "crt")?
-
-    let vao = gl_gen_vertex_array()
-    let vbo = gl_gen_buffer()
-    Gl.bind_vertex_array(vao)
-    Gl.bind_buffer(GL_ARRAY_BUFFER, vbo)
-
-    let stride: i32 = 32
-    Gl.enable_vertex_attrib_array(0)
-    Gl.vertex_attrib_pointer(0, 2, GL_FLOAT, false, stride, 0)
-    Gl.enable_vertex_attrib_array(1)
-    Gl.vertex_attrib_pointer(1, 2, GL_FLOAT, false, stride, 8)
-    Gl.enable_vertex_attrib_array(2)
-    Gl.vertex_attrib_pointer(2, 4, GL_FLOAT, false, stride, 16)
-    .Some(Ui { atlas: atlas_texture, shader, vao, vbo, screen_size_uniform, crt_uniform, batches: [], floats: [] })
+pub fn ui_init(d: GpuDevice, atlas: GpuTexture, nearest: GpuSampler) -> Option<Ui> needs { Gpu, std.sys.Stdio } {
+    .Some(Ui {
+        pipeline: gpu_pipeline_create(d, pipeline_spec(.Flat))?
+        atlas: GpuTextureBinding { texture: atlas.raw, sampler: nearest.raw }
+        room: ui_room_create(d, UI_ROOM_BYTES)?
+        batches: []
+        floats: []
+    })
 }
 
 /// Empties every batch, for a picture of this size.
@@ -200,51 +201,66 @@ pub fn ui_text_width(s: str, scale: f32) -> f32 {
     (s.len() * FONT_CELL.to_u64()).to_f32() * scale
 }
 
-priv fn ui_batch_close(mut ui: Ui, crt: bool, bottom: Option<i32>) {
+priv fn ui_batch_close(mut ui: Ui, crt: bool, top: Option<i32>) {
     let first: u64 = 0
     if ui.batches.len() > 0 {
         let last = ui.batches[ui.batches.len() - 1]
         first = last.first + last.vertices
     }
     let vertices = ui.floats.len() / UI_VERTEX_FLOATS - first
-    if vertices > 0 { ui.batches.push(UiBatch { first, vertices, crt, bottom }) }
+    if vertices > 0 { ui.batches.push(UiBatch { first, vertices, crt, top }) }
 }
 
 /// Closes a batch: what was added since the last one. crt darkens every third pixel row.
 pub fn Ui.end(mut ui: Ui, crt: bool) { ui_batch_close(mut ui, crt, .None) }
 
-/// The same, with everything above the pixel row `bottom` cut off.
-pub fn Ui.end_above(mut ui: Ui, crt: bool, bottom: i32) { ui_batch_close(mut ui, crt, .Some(bottom)) }
+/// The same, but it shows only from the pixel row `top` down.
+pub fn Ui.end_below(mut ui: Ui, crt: bool, top: i32) { ui_batch_close(mut ui, crt, .Some(top)) }
 
-/// How many pixel rows from the top a batch's `bottom` cuts off, kept inside a picture that may have been resized since.
-pub fn ui_scissor_height(bottom: i32, target_h: i32) -> i32 { std.num.clamp(bottom, 0, target_h) }
+/// The first pixel row that a batch's `top` lets show, kept inside a picture that may have been resized since.
+pub fn ui_scissor_top(top: i32, target_h: i32) -> i32 { std.num.clamp(top, 0, target_h) }
 
-/// Draws the frame's batches in order.
-pub fn Ui.draw(ui: Ui) needs { Gl } {
-    if ui.batches.is_empty() { return }
-    Gl.use_program(ui.shader)
-    Gl.uniform2f(ui.screen_size_uniform, ui.screen_w.to_f32(), ui.screen_h.to_f32())
-    Gl.active_texture(GL_TEXTURE0)
-    Gl.bind_texture(GL_TEXTURE_2D, ui.atlas)
+/// How many bytes to make room for, when there is room for `room` and `needed` are.
+priv fn ui_room_for(room: u32, needed: u32) -> u32 {
+    let bytes = room
+    while bytes < needed { bytes *= 2 }
+    bytes
+}
 
-    Gl.bind_vertex_array(ui.vao)
-    Gl.bind_buffer(GL_ARRAY_BUFFER, ui.vbo)
-    gl_buffer_floats(GL_ARRAY_BUFFER, ui.floats, GL_STREAM_DRAW)
-
-    Gl.disable(GL_DEPTH_TEST)
-    Gl.disable(GL_CULL_FACE)
-    Gl.enable(GL_BLEND)
-    Gl.blend_func(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-    for b in ui.batches {
-        Gl.uniform1i(ui.crt_uniform, if b.crt { 1 } else { 0 })
-        if b.bottom is .Some(bottom) {
-            Gl.enable(GL_SCISSOR_TEST)
-            Gl.scissor(0, 0, ui.screen_w, ui.screen_h - ui_scissor_height(bottom, ui.screen_h)) // GL counts rows from the bottom
-        }
-        Gl.draw_arrays(GL_TRIANGLES, b.first.to_i32(), b.vertices.to_i32())
-        Gl.disable(GL_SCISSOR_TEST)
+/// Sends every batch's vertices, before the frame's first pass. False, said on stderr, on failure.
+pub fn Ui.upload(mut ui: Ui, d: GpuDevice) -> bool needs { Gpu, std.sys.Stdio } {
+    if ui.batches.is_empty() { return true }
+    let bytes = (ui.floats.len() * 4).to_u32()
+    if bytes > ui.room.bytes {
+        let .Some(room) = ui_room_create(d, ui_room_for(ui.room.bytes, bytes)) else { return false }
+        Gpu.release_buffer(d, ui.room.vertices) // SDL keeps both until the GPU is done with the last frame
+        Gpu.release_transfer(d, ui.room.transfer)
+        ui.room = room
     }
+    let to = GpuBufferRegion { buffer: ui.room.vertices.raw, size: bytes }
+    gpu_upload_through(d, ui.room.transfer, true, bytes,
+        { address => let _ = Gpu.copy_floats_in(address, ui.floats, bytes.to_u64()) },
+        { pass, transfer => Gpu.upload_buffer(pass, GpuTransferLocation { transfer_buffer: transfer.raw }, to, true) })
+}
 
-    // The world needs blending off; world_draw turns depth testing and culling on itself.
-    Gl.disable(GL_BLEND)
+/// Draws the frame's batches in order, over its picture, in a pass of their own. Call Ui.upload first. False, said on stderr,
+/// on failure.
+pub fn Ui.draw(ui: Ui, f: GpuFrame) -> bool needs { Gpu, std.sys.Stdio } {
+    if ui.batches.is_empty() { return true }
+    let .Some(pass) = gpu_pass_begin(f.commands, f.target, .Keep, .None) else { return false }
+    let buffers: [GpuBufferBinding; 1] = [GpuBufferBinding { buffer: ui.room.vertices.raw }]
+    let textures: [GpuTextureBinding; 1] = [ui.atlas]
+    Gpu.bind_pipeline(pass, ui.pipeline)
+    Gpu.bind_vertex_buffers(pass, 0, buffers, 1)
+    Gpu.bind_fragment_samplers(pass, 0, textures, 1)
+    Gpu.push_vertex_uniform(f.commands, 0, [ui.screen_w.to_f32(), ui.screen_h.to_f32(), 0.0, 0.0], 16)
+    for b in ui.batches {
+        let y = if b.top is .Some(top) { ui_scissor_top(top, f.h) } else { 0 }
+        if y == f.h { continue } // nothing of it shows, and Metal wants no empty scissor
+        Gpu.set_scissor(pass, GpuRect { y, w: f.w, h: f.h - y }) // it stays set, so a batch without a cut sets it too
+        Gpu.push_fragment_uniform(f.commands, 0, [if b.crt { 1.0 } else { 0.0 }, f.h.to_f32(), 0.0, 0.0], 16)
+        Gpu.draw(pass, b.vertices.to_u32(), 1, b.first.to_u32(), 0)
+    }
+    Gpu.end_pass(pass)
+    true
 }

@@ -217,7 +217,7 @@ priv fn screen_machine_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: M
         ui_int_rect(mut ui, l.frame.x, edge, 4 * s, s, SCREEN_LEVEL)
         ui_int_rect(mut ui, l.frame.x + l.frame.w - 4 * s, edge, 4 * s, s, SCREEN_LEVEL)
     }
-    ui.end_above(true, edge)
+    ui.end_below(true, edge)
 }
 
 priv fn screen_key_draw(mut ui: Ui, b: MenuBox, s: i32, down: bool, paint: V4) {

@@ -18,6 +18,7 @@ pub struct App {
     pub chunks: Chunks
     pub light_texture: LightTexture
     pub post: Post
+    pub ui: Ui
     pub failed: bool = false // the GPU can't go on, which was said: the loop ends as if the player quit
     pub debug: bool = false // CAVEDIVE_DEBUG=1
     pub jump_ready: bool = true
@@ -122,8 +123,22 @@ priv fn App.carry_lamp(mut a: App) {
     light_set_player(mut a.sim.light, a.sim.world, block_containing(a.sim.camera.position), level)
 }
 
-// Draws the world as it is now, with the darkness effect, and what is in hand, unless a menu hides it. False, said on stderr,
-// on failure.
+// The HUD or the open menu, for a picture of this size.
+priv fn App.overlay_record(mut a: App, w: i32, h: i32) {
+    a.ui.frame_begin(w, h)
+    if a.sim.menu.open != .Closed {
+        if !a.capture.hides_ui { screen_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, w, h) }
+        return
+    }
+    if !a.capture.hides_ui {
+        let progress = a.edit.progress(a.sim.combat)
+        hud_draw(mut a.ui, a.sim.game, a.sim.world, a.sim.beacons, a.sim.camera, a.edit.crosshair, progress, w, h)
+    }
+    if a.sim.menu.shutting > 0.0 { screen_shut_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, w, h) }
+}
+
+// Draws the world as it is now, with the darkness effect, what is in hand, unless a menu hides it, and the 2D that
+// overlay_record left. False, said on stderr, on failure.
 priv fn App.picture_draw(mut a: App, f: GpuFrame, pose: Option<HeldPose>) -> bool needs { Gpu, std.sys.Stdio } {
     if !a.post.fit(a.window.gpu, f.w, f.h) { return false }
     let .Some(pass) = a.post.begin(f.commands) else { return false }
@@ -131,8 +146,9 @@ priv fn App.picture_draw(mut a: App, f: GpuFrame, pose: Option<HeldPose>) -> boo
         a.sim.settings.fov, f.w.to_f32() / f.h.to_f32(), a.sim.game.game_time)
     Gpu.end_pass(pass)
     if !a.post.end(f, std.f32.min(1.0 - a.sim.game.dark + a.session.flinch(), 1.0)) { return false }
-    // Over the world, where the darkness effect doesn't touch it.
-    if pose is .Some(p) { a.hand_draw(f, p) } else { true }
+    // Over the world, where the darkness effect doesn't touch them.
+    if pose is .Some(p) && !a.hand_draw(f, p) { return false }
+    a.ui.draw(f)
 }
 
 // Without a picture, only the drawing is left out. The order matters. Edits and losing come before the light's upload, so that
@@ -152,7 +168,8 @@ priv fn App.frame(mut a: App, picture: Option<GpuFrame>, dt: f32) -> f32 needs {
     if !a.light_texture.sync(a.window.gpu, mut a.sim.light) { a.failed = true }
     let pose: Option<HeldPose> = if a.sim.menu.open == .Closed { .Some(a.hand.step(a.sim.game, walked, dt)) } else { .None }
     if picture is .Some(f) {
-        if !a.picture_draw(f, pose) { a.failed = true }
+        a.overlay_record(f.w, f.h)
+        if !a.ui.upload(a.window.gpu) || !a.picture_draw(f, pose) { a.failed = true }
         if !Gpu.submit(f.commands) { // after a failure too: the window waits for its picture
             gpu_failed("submit a frame")
             a.failed = true
@@ -191,11 +208,12 @@ priv fn app_open() -> Option<App> needs { Sdl, Gpu, std.sys.Env, std.sys.Fs, std
     let gfx = Graphics.init(window.gpu)?
     let light_texture = LightTexture.init(window.gpu)?
     let post = post_init(window.gpu, window.pixel_width, window.pixel_height)?
+    let ui = ui_init(window.gpu, gfx.atlas, gfx.nearest)?
     if capture.active() && !capture.open(window) { return .None }
     let audio = if capture.active() { Audio.silent() } else { Audio.start()? } // captures stay silent and deterministic
     .Some(App {
         sim: Sim.new()
-        capture, window, audio, gfx, light_texture, post
+        capture, window, audio, gfx, light_texture, post, ui
         hand: HeldAnim { shown: 0 }
         rules: SoundRules.new()
         chunks: Chunks.new()

@@ -6,7 +6,8 @@ namespace cave
 // still returns a handle.
 //
 // Each upload has its own transfer buffer and commands, submitted and released at once, and a changed mesh is a new one.
-// So nothing here is cycled: SDL never frees the copies that cycling makes, and a new game uploads everything in a row.
+// So nothing here is cycled: SDL never frees the copies that cycling makes, and a new game uploads everything in a row. Only
+// the 2D vertices (ui.blood), sent once a frame, keep their buffers and cycle them.
 
 /// Vertices on the GPU.
 @derive(Copy)
@@ -49,15 +50,32 @@ priv fn gpu_failed(what: str) needs { Gpu, std.sys.Stdio } {
     std.sys.Stdio.eprintln("GPU: couldn't $what: ${sdl_string(Gpu.get_error())}")
 }
 
+/// .None, said on stderr, on failure.
+priv fn gpu_transfer_create(d: GpuDevice, bytes: u32) -> Option<GpuTransfer> needs { Gpu, std.sys.Stdio } {
+    let transfer = Gpu.create_transfer(d, GpuTransferInfo { usage: SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size: bytes })
+    if transfer is .None { gpu_failed("create a transfer buffer of $bytes bytes") }
+    transfer
+}
+
+/// .None, said on stderr, on failure.
+priv fn gpu_vertices_create(d: GpuDevice, bytes: u32) -> Option<GpuBuffer> needs { Gpu, std.sys.Stdio } {
+    let buffer = Gpu.create_buffer(d, GpuBufferInfo { usage: SDL_GPU_BUFFERUSAGE_VERTEX, size: bytes })
+    if buffer is .None { gpu_failed("create a vertex buffer of $bytes bytes") }
+    buffer
+}
+
 /// Sends bytes to the GPU, outside any pass: fill writes them to the address it gets, copy records where they go.
 priv fn gpu_upload(d: GpuDevice, bytes: u32, fill: u64 -> (), copy: (GpuCopyPass, GpuTransfer) -> ()) -> bool
     needs { Gpu, std.sys.Stdio } {
-    let .Some(transfer) = Gpu.create_transfer(d, GpuTransferInfo { usage: SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size: bytes }) else {
-        gpu_failed("create a transfer buffer of $bytes bytes")
-        return false
-    }
+    let .Some(transfer) = gpu_transfer_create(d, bytes) else { return false }
     defer Gpu.release_transfer(d, transfer) // SDL keeps it until the GPU has read it
-    let to = Gpu.map_transfer(d, transfer, false)
+    gpu_upload_through(d, transfer, false, bytes, fill, copy)
+}
+
+/// The same, through a transfer buffer of the caller's. cycle: the GPU may still be reading what it last held.
+priv fn gpu_upload_through(d: GpuDevice, transfer: GpuTransfer, cycle: bool, bytes: u32, fill: u64 -> (),
+    copy: (GpuCopyPass, GpuTransfer) -> ()) -> bool needs { Gpu, std.sys.Stdio } {
+    let to = Gpu.map_transfer(d, transfer, cycle)
     if to == 0 {
         gpu_failed("map a transfer buffer of $bytes bytes")
         return false
@@ -88,10 +106,7 @@ priv fn gpu_upload(d: GpuDevice, bytes: u32, fill: u64 -> (), copy: (GpuCopyPass
 pub fn gpu_mesh_create(d: GpuDevice, data: [f32], floats_per_vertex: u64) -> Option<GpuMesh> needs { Gpu, std.sys.Stdio } {
     if data.len() == 0 { return .Some(GpuMesh {}) }
     let bytes = (data.len() * 4).to_u32()
-    let .Some(buffer) = Gpu.create_buffer(d, GpuBufferInfo { usage: SDL_GPU_BUFFERUSAGE_VERTEX, size: bytes }) else {
-        gpu_failed("create a vertex buffer of $bytes bytes")
-        return .None
-    }
+    let buffer = gpu_vertices_create(d, bytes)?
     let sent = gpu_upload(d, bytes,
         { to => let _ = Gpu.copy_floats_in(to, data, bytes.to_u64()) },
         { pass, transfer =>
