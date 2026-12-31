@@ -17,14 +17,14 @@ open build/cavedive.app
 ./build/cavedive.app/Contents/MacOS/cavedive     # log in the terminal
 ```
 
-Blood 0.0.26 (pinned by `toolchain` in `package.blood`; pre-alpha: a new version can break the code), OpenGL 4.1 core, SDL3 from `vendored/SDL`, macOS 15 on Apple silicon only. The language's own guide is `~/.blood/default/share/skill/SKILL.md`. Read its `references/traps.md` before writing Blood: overflow, a bad index and a division by zero stop the game, in release builds too.
+Blood 0.0.26 (pinned by `toolchain` in `package.blood`; pre-alpha: a new version can break the code), SDL3 from `vendored/SDL`, whose GPU API draws with Metal, macOS 15 on Apple silicon only. The language's own guide is `~/.blood/default/share/skill/SKILL.md`. Read its `references/traps.md` before writing Blood: overflow, a bad index and a division by zero stop the game, in release builds too.
 
 - **A normal run loads and overwrites the player's real save.** To try the game, set `CFFIXED_USER_HOME=/some/scratch/folder` first (macOS), or use a capture.
 - Check the frame rate only in a game launched with `open`. A window started from the terminal stays unfocused and ignores vsync.
 
 ## Verifying changes
 
-**Tests** (`<name>_tests.blood`, beside the file they test) cover everything GL-free without a window. `CAVEDIVE_SAVE_FULL=k/n` makes `save_tests.blood` also load every damaged save that passes validation, part k of n, from 0: run three parts at the same time (5 minutes), with `--timeout 300` and `BLOOD_NO_VERDICT_CACHE=1`, because Blood remembers a test's verdict and doesn't see the variable change.
+**Tests** (`<name>_tests.blood`, beside the file they test) cover everything GPU-free without a window. `CAVEDIVE_SAVE_FULL=k/n` makes `save_tests.blood` also load every damaged save that passes validation, part k of n, from 0: run three parts at the same time (5 minutes), with `--timeout 300` and `BLOOD_NO_VERDICT_CACHE=1`, because Blood remembers a test's verdict and doesn't see the variable change.
 
 **Captures** cover rendering. Don't use macOS screenshots, which miss the game window. The comment at the top of `src/capture.blood` lists the variables that set the scene.
 
@@ -34,7 +34,7 @@ python3 tools/ppm2png.py out.ppm out.png
 tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 ```
 
-- Captures are byte-deterministic. Before a refactoring, take a set with `captures.sh`, then compare after each step. The window must keep its size, so turn off a tiling window manager first.
+- Captures are byte-deterministic. Before a refactoring, take a set with `captures.sh`, then compare after each step. Only a change of renderer may differ, by as little as `python3 tools/captures_diff.py <old folder> <new folder>` allows. The window must keep its size, so turn off a tiling window manager first.
 - The machine room, spawn point included, is claimed territory, where the dark meter refills. To capture darkness, add `CAVEDIVE_CAMERA="253,45.12,274,90,0"` (a black tunnel; `256,46.12,270,-90,0` looks back at the lit room, where the darkness effect shows), and keep `CAVEDIVE_DARK` well above 0, or the capture ends in a loss.
 - A capture with the eye inside rock is black.
 - `CAVEDIVE_NO_UI=1` leaves out the HUD and the menus. After a change to the interface, two sets taken with it must be identical.
@@ -60,12 +60,12 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 | `models/` | Box models, held items and the look of specters |
 | `render/` | Shaders, the world's pass, textures, the darkness effect |
 | `sound/`, `save/` | Sounds; the save and the settings |
-| `platform/` | The OpenGL and SDL bindings, and the window |
+| `platform/` | The bindings of SDL and its GPU API, what the drawing needs from it (`gpu_device.blood`), and the window |
 
 - The folders only sort the files. Everything is in one namespace, `cave`, so each name is declared once in the whole package, `priv` ones included.
 - There are no global variables. `Sim` (`state.blood`) is the state of play, and `App` (`app.blood`) holds it beside the window, the GPU's objects and the sound. A function takes the smallest part it needs. `App`'s methods are the only code that sees everything.
-- The rules of play are GL-free (`game`, `dig`, `ladder`, `beacon`, `menu`, `flood`, `specter`, `combat`): they change state, blocks and light. `edit.blood` and `session.blood` call them, then re-mesh. What needs the GPU, SDL or the disk says so in its `needs { .. }`.
-- The order of `App.frame` (`app.blood`) matters. Edits and losing come before the light texture's `sync`, so that their light shows in the same frame. The HUD, the held item and the menus come after `Post.end`, so that the darkness effect doesn't touch them.
+- The rules of play are GPU-free (`game`, `dig`, `ladder`, `beacon`, `menu`, `flood`, `specter`, `combat`): they change state, blocks and light. `edit.blood` and `session.blood` call them, then re-mesh. What needs the GPU, SDL or the disk says so in its `needs { .. }`.
+- The order of `App.frame` (`app.blood`) matters. Edits and losing come before the light texture's `sync`, so that their light shows in the same frame. The HUD, the held item and the menus come after `Post.end`, so that the darkness effect doesn't touch them. Every upload comes before the first pass, because SDL allows none inside one, and the wait for the window's picture comes before the input is read (`App.loop_run`), so that the controls don't lag.
 - Time is the frame's `dt` and `game.game_time`, never the wall clock, or captures stop being repeatable.
 - While a menu is open, the world takes no input, and survival and game time stand still. Each input function checks `menu.open` itself.
 - The mouse pointer shows while a menu is open (`App.pointer_update`, `input.blood`), except in captures. Where the rows, keys and sliders are is worked out once, in `menu_layout_for` (`menu.blood`), for both drawing and clicking.
@@ -87,16 +87,17 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 
 ## Rendering
 
-- Two pairs of functions repeat the same maths in Blood and in the voxel shader, so change both together: `Light.tint_at` (`light.blood`) and the shader's light formulas, and `light_sample_point` (`model.blood`) and `sample_point`. `LIGHT_GLSL` (`shaders.blood`) repeats the light constants of `light.blood` as text, and `shaders_tests.blood` fails when they differ. It also pins a hash of every shader: update it after a change on purpose.
+- Two pairs of functions repeat the same maths in Blood and in the voxel shader, so change both together: `Light.tint_at` (`light.blood`) and the shader's light formulas, and `light_sample_point` (`model.blood`) and `sample_point`. `LIGHT_MSL` (`shaders.blood`) repeats the light constants of `light.blood` as text, and `shaders_tests.blood` fails when they differ. It also pins a hash of every shader: update it after a change on purpose.
 - `LAMP`, `CACHE` and `BEACON` cells are baked into the chunk mesh as models. `MACHINE_*` cells mesh to nothing, and `Models.machine_draw` draws the machine once, near the end of `world_draw`, followed by `room_lights_draw` for the ceiling fixtures.
-- Specters are drawn last in `world_draw` (`specter_gl.blood`), from the cubes of `specter_shape.blood`; all their motion is in the vertex shader. It shares the voxel shader's light formulas through `LIGHT_GLSL` (`shaders.blood`) and needs the light texture on unit 1.
-- Keep the near plane at 0.1, or nearer in very wide views (`world_draw`). At 1.0 the player saw through nearby walls.
+- Specters are drawn last in `world_draw` (`specter_gpu.blood`), from the cubes of `specter_shape.blood`; all their motion is in the vertex shader. It shares the voxel shader's light formulas through `LIGHT_MSL` (`shaders.blood`), and reads the light texture in the vertex stage, at slot 0. The voxel shader reads it in the fragment stage, at slot 1.
+- Keep the near plane at 0.1, or nearer in very wide views (`world_draw`). At 1.0 the player saw through nearby walls. Depth runs from 0 to 1, in `mat4_perspective` and in `frustum_planes` alike.
 - `chunk_mesh` must stay fast: one dig re-meshes up to 3 whole chunks in a frame. Time it with idle gaps between calls, as in play. A tight loop reads several times too fast.
-- `world_draw` expects blending to be off, and `Ui.draw` turns it off again.
+- Each pipeline states its own blending, depth and culling (`pipeline_spec`, `shaders.blood`), so none depends on what was drawn before.
+- A shader's uniforms hold only `float4` and `float4x4`, because Metal gives other types gaps or sizes of their own. `uniforms.blood` packs them.
 - Every step of the darkness effect must change nothing at 0.
 - Held models: `HeldPose.dy` is never negative, because the screen's bottom edge hides the cut-off grip. The owner wants the drills close, low and to the right, with the corner of the screen cutting off their backs, and all three as small as the first (`model_tests.blood` pins the bounds).
 - The drill's beam (`held_beam_mvp`, `model.blood`) runs from the posed tool's tip to the crosshair, so it needs no target. It is drawn only while `beam_running` (`sound_events.blood`) says so, and it is never a light: it must not burn specters or claim territory. `CAVEDIVE_BEAM=1` shows it in a capture.
-- `assets/sev_blade.png`, the Severance Blade, is TheWiseHedgehog's art under CC BY 4.0: not generated and not in the atlas. Keep its credit in `assets/CREDITS.md`, and list there any change to how the game shows it. `blade_gl.blood` extrudes it pixel by pixel, and `blade_mvp` stands it up and turns it half round (the owner wants it mirrored), so its tip stays at the picture's top left and its grip at the bottom right.
+- `assets/sev_blade.png`, the Severance Blade, is TheWiseHedgehog's art under CC BY 4.0: not generated and not in the atlas. Keep its credit in `assets/CREDITS.md`, and list there any change to how the game shows it. `blade_gpu.blood` extrudes it pixel by pixel, and `blade_mvp` stands it up and turns it half round (the owner wants it mirrored), so its tip stays at the picture's top left and its grip at the bottom right.
 - Keep the HUD small. The owner rejected an Infiniminer-style HUD.
 - Green light is the machine's and warm light is the player's, on the machine's screen too. `screen.blood` draws its glass twice, the second time warm and cut off with a scissor at the height that the stake has reached. Only that screen is green: the pause menu and the settings are keys, because the player can be far from the machine.
 
@@ -126,6 +127,6 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - The owner wants the drill stealthy: specters never hear the beam, and the player hears a soft hum (the owner found a faint one too quiet). A beam kill still calls the others (`specter_kill`), which keeps the Severance Blade the only quiet kill.
 - `python3 tools/gen_sounds.py` writes every WAV in `assets/sounds/`; `--check` verifies them. Never edit a WAV by hand: regenerate and commit. A file deliberately replaced by a recording must be removed from the generator.
 - How loud each sound is next to the others is set in the volumes table of `sound_events.blood`, not in the files, which are all normalised to the same peak.
-- `sound_events.blood` owns what plays when, and `mixer.blood` how it sounds. Both are GL-free and tested. Only `audio.blood` touches SDL's audio. Captures and tests never open a device, so their `SoundBank` is empty and the rules must run on without any sound.
+- `sound_events.blood` owns what plays when, and `mixer.blood` how it sounds. Both are GPU-free and tested. Only `audio.blood` touches SDL's audio. Captures and tests never open a device, so their `SoundBank` is empty and the rules must run on without any sound.
 - A loop is kept on by the rules, not by the mixer's answer, or with no device it would restart every frame.
 - Everything that blocks the frame loop for long (a new game) calls `Audio.fade_out_now` first, so the stream never runs dry at full volume.

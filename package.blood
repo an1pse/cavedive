@@ -3,11 +3,11 @@ Package {
     entry: "cave.main"
     ffi: Ffi {
         // tools/build_sdl.sh must have built the library first.
-        symbols: ["SDL_*", "gl*"]
+        symbols: ["SDL_*"]
         macos: Link {
             libs: ["SDL3", "objc"]
             ld_flags: ["-Lbuild/sdl"]
-            frameworks: ["OpenGL", "Cocoa", "Carbon", "IOKit", "CoreVideo", "CoreAudio", "AudioToolbox", "AVFoundation", "CoreMedia", "CoreHaptics", "GameController", "ForceFeedback", "Foundation", "Metal", "QuartzCore", "UniformTypeIdentifiers"]
+            frameworks: ["Cocoa", "Carbon", "IOKit", "CoreVideo", "CoreAudio", "AudioToolbox", "AVFoundation", "CoreMedia", "CoreHaptics", "GameController", "ForceFeedback", "Foundation", "Metal", "QuartzCore", "UniformTypeIdentifiers"]
         }
     }
     toolchain: "0.0.26"

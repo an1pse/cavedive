@@ -9,10 +9,6 @@ pub struct SdlWindow { priv raw: u64 }
 
 @derive(Copy)
 @repr(transparent)
-pub struct SdlGlContext { priv raw: u64 }
-
-@derive(Copy)
-@repr(transparent)
 pub struct SdlAudioStream { priv raw: u64 }
 
 @repr(C)
@@ -34,13 +30,8 @@ pub extern service Sdl {
     fn memcpy(@ptr mut dst: [u8], src: u64, n: u64) -> u64 = "SDL_memcpy";
     fn getenv(name: std.ffi.CStr) -> Option<std.ffi.CStr> = "SDL_getenv";
 
-    fn gl_set_attribute(attr: i32, value: i32) -> bool = "SDL_GL_SetAttribute";
     fn create_window(title: std.ffi.CStr, w: i32, h: i32, flags: u64) -> Option<SdlWindow> = "SDL_CreateWindow";
     fn destroy_window(window: SdlWindow) -> () = "SDL_DestroyWindow";
-    fn gl_create_context(window: SdlWindow) -> Option<SdlGlContext> = "SDL_GL_CreateContext";
-    fn gl_destroy_context(context: SdlGlContext) -> bool = "SDL_GL_DestroyContext";
-    fn gl_set_swap_interval(interval: i32) -> bool = "SDL_GL_SetSwapInterval";
-    fn gl_swap_window(window: SdlWindow) -> bool = "SDL_GL_SwapWindow";
     fn set_window_relative_mouse_mode(window: SdlWindow, enabled: bool) -> bool = "SDL_SetWindowRelativeMouseMode";
     fn get_window_relative_mouse_mode(window: SdlWindow) -> bool = "SDL_GetWindowRelativeMouseMode";
     fn get_window_flags(window: SdlWindow) -> u64 = "SDL_GetWindowFlags";
@@ -75,14 +66,6 @@ pub extern service Sdl {
 
 pub const SDL_INIT_AUDIO: u32 = 0x10
 pub const SDL_INIT_VIDEO: u32 = 0x20
-pub const SDL_GL_DEPTH_SIZE: i32 = 6
-pub const SDL_GL_CONTEXT_MAJOR_VERSION: i32 = 17
-pub const SDL_GL_CONTEXT_MINOR_VERSION: i32 = 18
-pub const SDL_GL_CONTEXT_FLAGS: i32 = 19
-pub const SDL_GL_CONTEXT_PROFILE_MASK: i32 = 20
-pub const SDL_GL_CONTEXT_PROFILE_CORE: i32 = 1
-pub const SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG: i32 = 2
-pub const SDL_WINDOW_OPENGL: u64 = 0x2
 pub const SDL_WINDOW_OCCLUDED: u64 = 0x4
 pub const SDL_WINDOW_HIDDEN: u64 = 0x8
 pub const SDL_WINDOW_RESIZABLE: u64 = 0x20

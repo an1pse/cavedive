@@ -5,8 +5,9 @@
     python3 tools/captures_diff.py --self-test
 
 A picture passes if no channel is off by more than 2 of 255, except in at most 0.1% of its pixels. For each PPM of A
-it prints the name, the largest difference of a channel, how many pixels are over 2, their percentage, and ok or LOOK.
-Exits 1 if any says LOOK. Between two builds of one renderer, use captures.sh: they must match byte for byte.
+or B it prints the name, the largest difference of a channel, how many pixels are over 2, their percentage, and ok or
+LOOK. A picture that only one folder has is a LOOK too. Exits 1 if any says LOOK. Between two builds of one renderer,
+use captures.sh: they must match byte for byte.
 """
 import contextlib
 import io
@@ -34,16 +35,16 @@ def difference(a, b):
 
 
 def compare(folder_a, folder_b):
-    """Prints a line for each picture of A. True if there are any and all pass."""
-    names = sorted(n for n in os.listdir(folder_a) if n.endswith(".ppm"))
+    """Prints a line for each picture of A or B. True if there are any and all pass."""
+    in_a, in_b = ({n for n in os.listdir(f) if n.endswith(".ppm")} for f in (folder_a, folder_b))
+    names = sorted(in_a | in_b)
     passed = 0
     for name in names:
-        path_b = os.path.join(folder_b, name)
-        if not os.path.exists(path_b):
-            print(f"{name:28} missing  LOOK")
+        if name not in in_a or name not in in_b:
+            print(f"{name:28} only in the {'first' if name in in_a else 'second'} folder  LOOK")
             continue
         w, h, a = read_ppm(os.path.join(folder_a, name))
-        w_b, h_b, b = read_ppm(path_b)
+        w_b, h_b, b = read_ppm(os.path.join(folder_b, name))
         if (w, h) != (w_b, h_b):
             print(f"{name:28} {w}x{h} against {w_b}x{h_b}  LOOK")
             continue
@@ -65,13 +66,15 @@ def self_test():
             rgb[p * 7 * 3 + 1] += by  # one channel, in pixels apart from each other
         return bytes(rgb)
 
-    def run(b):  # what compare says of b, a picture or None, against the grey one
+    def run(b, only_b=None):  # what compare says of b, a picture or None, against the grey one
         with tempfile.TemporaryDirectory() as top:
             for name, picture in (("a", (w, h, grey)), ("b", b)):
                 os.mkdir(os.path.join(top, name))
                 if picture:
                     with open(os.path.join(top, name, "x.ppm"), "wb") as f:
                         f.write(b"P6\n%d %d\n255\n" % picture[:2] + picture[2])
+            if only_b:
+                open(os.path.join(top, "b", only_b), "wb").close()
             with contextlib.redirect_stdout(io.StringIO()):
                 return compare(os.path.join(top, "a"), os.path.join(top, "b"))
 
@@ -83,6 +86,8 @@ def self_test():
     assert not run((w, h, changed(2, -3))), "2 pixels in 1000 off by 3, darker"
     assert not run((h, w, grey)), "another size"
     assert not run(None), "a missing picture"
+    assert not run((w, h, grey), only_b="y.ppm"), "a picture that only the second folder has"
+    assert run((w, h, grey), only_b="y.txt"), "another file there"
     with tempfile.TemporaryDirectory() as empty, contextlib.redirect_stdout(io.StringIO()):
         assert not compare(empty, empty), "nothing to compare"
     print("captures_diff: self-test ok")

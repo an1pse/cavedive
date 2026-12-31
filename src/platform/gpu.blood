@@ -336,9 +336,7 @@ pub extern service Gpu {
     fn create_buffer(device: GpuDevice, info: GpuBufferInfo) -> Option<GpuBuffer> = "SDL_CreateGPUBuffer";
     fn create_transfer(device: GpuDevice, info: GpuTransferInfo) -> Option<GpuTransfer> = "SDL_CreateGPUTransferBuffer";
     fn release_shader(device: GpuDevice, shader: GpuShader) -> () = "SDL_ReleaseGPUShader";
-    fn release_pipeline(device: GpuDevice, pipeline: GpuPipeline) -> () = "SDL_ReleaseGPUGraphicsPipeline";
     fn release_texture(device: GpuDevice, texture: GpuTexture) -> () = "SDL_ReleaseGPUTexture";
-    fn release_sampler(device: GpuDevice, sampler: GpuSampler) -> () = "SDL_ReleaseGPUSampler";
     fn release_buffer(device: GpuDevice, buffer: GpuBuffer) -> () = "SDL_ReleaseGPUBuffer";
     fn release_transfer(device: GpuDevice, transfer: GpuTransfer) -> () = "SDL_ReleaseGPUTransferBuffer";
 
@@ -411,7 +409,6 @@ pub const SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE: u32 = 2
 pub const SDL_GPU_LOADOP_LOAD: u32 = 0
 pub const SDL_GPU_LOADOP_CLEAR: u32 = 1
 pub const SDL_GPU_LOADOP_DONT_CARE: u32 = 2
-pub const SDL_GPU_STOREOP_STORE: u32 = 0
 pub const SDL_GPU_STOREOP_DONT_CARE: u32 = 1
 
 /// For `defer keep(array)`: the array lives until the block ends.
