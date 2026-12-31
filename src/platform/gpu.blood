@@ -367,6 +367,7 @@ pub extern service Gpu {
     fn download_texture(pass: GpuCopyPass, from: GpuTextureRegion, to: GpuTextureTransfer) -> () = "SDL_DownloadFromGPUTexture"; // done when the fence is
 
     // Into mapped memory. Sdl.memcpy reads it.
+    fn clear(to: u64, byte: i32, bytes: u64) -> u64 = "SDL_memset";
     fn copy_floats_in(to: u64, @ptr data: [f32], bytes: u64) -> u64 = "SDL_memcpy";
     fn copy_bytes_in(to: u64, @ptr data: [u8], bytes: u64) -> u64 = "SDL_memcpy";
 

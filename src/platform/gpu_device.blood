@@ -6,8 +6,9 @@ namespace cave
 // still returns a handle.
 //
 // Each upload has its own transfer buffer and commands, submitted and released at once, and a changed mesh is a new one.
-// So nothing here is cycled: SDL never frees the copies that cycling makes, and a new game uploads everything in a row. Only
-// the 2D vertices (ui.blood), sent once a frame, keep their buffers and cycle them.
+// So nothing here is cycled: SDL never frees the copies that cycling makes, and a new game uploads everything in a row. Two
+// uploads during play keep theirs and cycle them: the 2D vertices (ui.blood), sent once a frame, and a chunk that an edit
+// changed (render.blood), whose buffer would take longer to make than to fill.
 
 /// Vertices on the GPU.
 @derive(Copy)
@@ -55,6 +56,18 @@ priv fn gpu_transfer_create(d: GpuDevice, bytes: u32) -> Option<GpuTransfer> nee
     let transfer = Gpu.create_transfer(d, GpuTransferInfo { usage: SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size: bytes })
     if transfer is .None { gpu_failed("create a transfer buffer of $bytes bytes") }
     transfer
+}
+
+/// The same, to keep. macOS makes memory only as it is first written, which takes 3 ms for a chunk: that is done here, and not
+/// in the frame that first needs the buffer.
+pub fn gpu_transfer_create_kept(d: GpuDevice, bytes: u32) -> Option<GpuTransfer> needs { Gpu, std.sys.Stdio } {
+    let transfer = gpu_transfer_create(d, bytes)?
+    let to = Gpu.map_transfer(d, transfer, false)
+    if to != 0 { // or the next upload says that it can't be mapped
+        let _ = Gpu.clear(to, 0, bytes.to_u64())
+        Gpu.unmap_transfer(d, transfer)
+    }
+    .Some(transfer)
 }
 
 /// .None, said on stderr, on failure.
@@ -105,9 +118,18 @@ priv fn gpu_upload_through(d: GpuDevice, transfer: GpuTransfer, cycle: bool, byt
 /// No data gives an empty mesh. .None, said on stderr, on failure.
 pub fn gpu_mesh_create(d: GpuDevice, data: [f32], floats_per_vertex: u64) -> Option<GpuMesh> needs { Gpu, std.sys.Stdio } {
     if data.len() == 0 { return .Some(GpuMesh {}) }
+    let transfer = gpu_transfer_create(d, (data.len() * 4).to_u32())?
+    defer Gpu.release_transfer(d, transfer) // SDL keeps it until the GPU has read it
+    gpu_mesh_create_through(d, transfer, data, floats_per_vertex)
+}
+
+/// The same, through a transfer buffer of the caller's that is big enough. It is cycled.
+pub fn gpu_mesh_create_through(d: GpuDevice, transfer: GpuTransfer, data: [f32], floats_per_vertex: u64) -> Option<GpuMesh>
+    needs { Gpu, std.sys.Stdio } {
+    if data.len() == 0 { return .Some(GpuMesh {}) }
     let bytes = (data.len() * 4).to_u32()
     let buffer = gpu_vertices_create(d, bytes)?
-    let sent = gpu_upload(d, bytes,
+    let sent = gpu_upload_through(d, transfer, true, bytes,
         { to => let _ = Gpu.copy_floats_in(to, data, bytes.to_u64()) },
         { pass, transfer =>
             let from = GpuTransferLocation { transfer_buffer: transfer.raw }

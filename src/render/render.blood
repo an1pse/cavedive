@@ -4,10 +4,12 @@ namespace cave
 
 priv const Z_FAR: f32 = 100.0
 
-/// The mesh of each chunk, by its number, and one on the CPU that every rebuild reuses.
+/// The mesh of each chunk, by its number, and what every rebuild reuses: a mesh on the CPU, and the way to the GPU.
 pub struct Chunks {
     sent: [GpuMesh; 64] // empty until the chunk's first upload
     mesh: Mesh
+    transfer: Option<GpuTransfer> = .None // from rebuild_all on; a frame that rebuilds several chunks makes a copy for each
+    transfer_bytes: u32 = 0
 }
 
 pub fn Chunks.new() -> Chunks { Chunks { sent: [GpuMesh {}; 64], mesh: Mesh { items: [] } } }
@@ -19,25 +21,48 @@ priv fn chunk_origin(chunk: u64) -> V3 {
     v3(ox.to_f32(), 0.0, oz.to_f32())
 }
 
-/// Meshes one chunk and sends it to the GPU, in place of what it had there. False, said on stderr, on failure.
+// The transfer buffer for changed chunks, remade if it can't hold these bytes. .None, said on stderr, on failure.
+priv fn Chunks.transfer_for(mut c: Chunks, d: GpuDevice, bytes: u32) -> Option<GpuTransfer> needs { Gpu, std.sys.Stdio } {
+    if c.transfer is .Some(kept) {
+        if bytes <= c.transfer_bytes { return .Some(kept) }
+        Gpu.release_transfer(d, kept)
+        c.transfer = .None
+    }
+    c.transfer_bytes = bytes + bytes / 8 + 4 // digging makes the mesh grow; never 0, which SDL refuses
+    c.transfer = gpu_transfer_create_kept(d, c.transfer_bytes)
+    c.transfer
+}
+
+// Puts a new mesh in place of what the chunk had.
+priv fn Chunks.replace(mut c: Chunks, d: GpuDevice, chunk: u64, sent: Option<GpuMesh>) -> bool needs { Gpu } {
+    let .Some(mesh) = sent else { return false }
+    c.sent[chunk].release(d)
+    c.sent[chunk] = mesh
+    true
+}
+
+/// Meshes a chunk that an edit changed, and sends it to the GPU. False, said on stderr, on failure.
 pub fn Chunks.rebuild(mut c: Chunks, d: GpuDevice, w: World, beacons: Vec<PlacedBeacon>, chunk: u64) -> bool
     needs { Gpu, std.sys.Stdio } {
     c.mesh.items.clear()
     chunk_mesh(mut c.mesh, w, beacons, chunk)
-    let .Some(sent) = gpu_mesh_create(d, c.mesh.items, VERTEX_FLOATS) else { return false }
-    c.sent[chunk].release(d)
-    c.sent[chunk] = sent
-    true
+    let .Some(transfer) = c.transfer_for(d, (c.mesh.items.len() * 4).to_u32()) else { return false }
+    c.replace(d, chunk, gpu_mesh_create_through(d, transfer, c.mesh.items, VERTEX_FLOATS))
 }
 
-/// Every chunk; returns the number of vertices. .None, said on stderr, on failure.
+/// Every chunk, each through a transfer buffer of its own; returns the number of vertices. .None, said on stderr, on failure.
 pub fn Chunks.rebuild_all(mut c: Chunks, d: GpuDevice, w: World, beacons: Vec<PlacedBeacon>) -> Option<u64>
     needs { Gpu, std.sys.Stdio } {
     let count: u64 = 0
+    let largest: u64 = 0
     for i in 0..GRID_AREA {
-        if !c.rebuild(d, w, beacons, i) { return .None }
+        c.mesh.items.clear()
+        chunk_mesh(mut c.mesh, w, beacons, i)
+        if !c.replace(d, i, gpu_mesh_create(d, c.mesh.items, VERTEX_FLOATS)) { return .None }
         count += c.sent[i].vertices.to_u64()
+        largest = std.num.max(largest, c.mesh.items.len())
     }
+    let _ = c.transfer_for(d, (largest * 4).to_u32())? // ready for the first edit
     .Some(count)
 }
 
