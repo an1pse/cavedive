@@ -127,8 +127,8 @@ priv fn App.carry_lamp(mut a: App) {
 priv fn App.picture_draw(mut a: App, f: GpuFrame, pose: Option<HeldPose>) -> bool needs { Gpu, std.sys.Stdio } {
     if !a.post.fit(a.window.gpu, f.w, f.h) { return false }
     let .Some(pass) = a.post.begin(f.commands) else { return false }
-    world_draw(f.commands, pass, a.gfx, a.light_texture, a.chunks, a.sim.world, a.sim.camera, a.sim.settings.fov,
-        f.w.to_f32() / f.h.to_f32(), a.sim.game.game_time)
+    world_draw(f.commands, pass, a.gfx, a.light_texture, a.chunks, a.sim.world, a.sim.specters, a.sim.camera,
+        a.sim.settings.fov, f.w.to_f32() / f.h.to_f32(), a.sim.game.game_time)
     Gpu.end_pass(pass)
     if !a.post.end(f, std.f32.min(1.0 - a.sim.game.dark + a.session.flinch(), 1.0)) { return false }
     // Over the world, where the darkness effect doesn't touch it.
