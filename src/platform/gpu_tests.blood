@@ -62,3 +62,31 @@ test "a colour target's fields are where C looks for them" {
     assert bytes[32] == 2
     assert bytes[56] == 1
 }
+
+test "a texture's side is at least one pixel" {
+    let want: [(i32, u32); 4] = [(-1, 1), (0, 1), (1, 1), (1366, 1366)]
+    for (px, side) in want { assert gpu_extent(px) == side }
+}
+
+priv fn assert_layout(l: VertexLayout, stride: u32, attributes: [(u32, u32)]) {
+    let (pitch, got) = gpu_layout(l)
+    assert pitch == stride
+    assert got.len() == attributes.len()
+    for i in 0..attributes.len() {
+        let (format, offset) = attributes[i]
+        assert got[i].location == i.to_u32()
+        assert got[i].format == format
+        assert got[i].offset == offset
+    }
+}
+
+test "the vertex layouts: strides, formats and offsets" {
+    let model: [(u32, u32); 3] = [(SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0), (SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 12), (SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 24)]
+    let flat: [(u32, u32); 3] = [(SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 0), (SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 8), (SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 16)]
+    let cubes: [(u32, u32); 3] = [(SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 0), (SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 16), (SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, 32)]
+    let nothing: [(u32, u32); 0] = []
+    assert_layout(.Model, 32, model)
+    assert_layout(.Flat, 32, flat)
+    assert_layout(.Cubes, 36, cubes)
+    assert_layout(.Nothing, 0, nothing)
+}

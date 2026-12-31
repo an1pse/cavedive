@@ -4,7 +4,7 @@ namespace cave
 
 @derive(Copy)
 pub struct Blade {
-    mesh: GpuMesh
+    mesh: GlMesh
     picture: u32
 }
 

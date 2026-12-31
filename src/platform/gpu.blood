@@ -322,6 +322,7 @@ pub struct GpuRect {
 }
 
 pub extern service Gpu {
+    fn get_error() -> std.ffi.CStr = "SDL_GetError";
     fn create_device(formats: u32, debug: bool, driver: Option<std.ffi.CStr>) -> Option<GpuDevice> = "SDL_CreateGPUDevice";
     fn destroy_device(device: GpuDevice) -> () = "SDL_DestroyGPUDevice";
     fn claim_window(device: GpuDevice, window: SdlWindow) -> bool = "SDL_ClaimWindowForGPUDevice"; // with vsync

@@ -1,104 +1,189 @@
 namespace cave
 
-// A program of its own that proves the route from Blood to Metal: a triangle whose colour is a uniform, in a window and in
-// a texture that is read back.
+// A program of its own that proves the GPU layer (gpu_device.blood) on the device: a triangle whose colour is a uniform,
+// in a window and in a texture that is read back, then small pictures of what each helper promises, whose pixels it checks.
 //   blood build cave.gpu_proof -o build/gpu_proof
-//   build/gpu_proof [out.ppm]    shows the window for 2 seconds, prints the texture's centre pixel, and saves the texture
+//   build/gpu_proof [out.ppm]    shows the window for 2 seconds, prints the triangle's centre pixel and how many checks
+//                                went wrong, and saves the triangle
 
 priv const PROOF_SHOWN: u64 = 2 * SDL_NS_PER_SECOND
-priv const PROOF_SIZE: u32 = 64
-priv const PROOF_BYTES: u32 = PROOF_SIZE * PROOF_SIZE * 4
+priv const PROOF_SIZE: i32 = 64
+priv const PROOF_BYTES: u32 = 64 * 64 * 4
+priv const PROOF_ORANGE: [f32; 4] = [1.0, 0.5, 0.0, 1.0]
+priv const PROOF_RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0]
+priv const PROOF_GREEN: [f32; 4] = [0.0, 1.0, 0.0, 1.0]
+priv const PROOF_BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0]
 
-priv const PROOF_MSL: str = """
+// The normal is (0, 0, 1) in every mesh here: a wrong offset shows as a wrong brightness.
+priv const PROOF_MODEL_MSL: str = """
 #include <metal_stdlib>
 using namespace metal;
 
-struct Corner { float2 position [[attribute(0)]]; };
+struct Corner {
+    float3 position [[attribute(0)]];
+    float3 normal [[attribute(1)]];
+    float2 uv [[attribute(2)]];
+};
+struct Place { float4 at; float4 depth; }; // the middle and half the size; x is the depth
+struct Inside { float4 position [[position]]; float light; float2 uv; };
 
-vertex float4 vertex_main(Corner corner [[stage_in]]) {
-    return float4(corner.position, 0.0, 1.0);
-}
-
-fragment float4 fragment_main(constant float4 &color [[buffer(0)]]) {
-    return color;
+vertex Inside vertex_main(Corner corner [[stage_in]], constant Place &place [[buffer(0)]]) {
+    float2 xy = place.at.xy + corner.position.xy * place.at.zw;
+    return { float4(xy, corner.position.z + place.depth.x, 1.0), corner.normal.z, corner.uv };
 }
 """
 
-priv fn proof_shader(d: GpuDevice, stage: u32, entry: std.ffi.CStr, uniforms: u32) -> Option<GpuShader> needs { Gpu } {
-    let code = std.bytes.of_str(PROOF_MSL)
-    defer keep(code)
-    Gpu.create_shader(d, GpuShaderInfo {
-        code_size: code.len()
-        code: Gpu.code_address(code, 0, 0)
-        entrypoint: entry.as_ptr()
-        format: SDL_GPU_SHADERFORMAT_MSL
-        stage
-        num_uniform_buffers: uniforms
-    })
+priv const PROOF_COLOR_MSL: str = """
+#include <metal_stdlib>
+using namespace metal;
+
+struct Inside { float4 position [[position]]; float light; float2 uv; };
+
+fragment float4 fragment_main(Inside in [[stage_in]], constant float4 &color [[buffer(0)]]) {
+    return color * in.light;
+}
+"""
+
+priv const PROOF_PICTURE_MSL: str = """
+#include <metal_stdlib>
+using namespace metal;
+
+struct Inside { float4 position [[position]]; float light; float2 uv; };
+
+fragment float4 fragment_main(Inside in [[stage_in]], constant float4 &shift [[buffer(0)]],
+        texture2d<float> picture [[texture(0)]], sampler nearest [[sampler(0)]]) {
+    return picture.sample(nearest, in.uv + shift.xy);
+}
+"""
+
+// Like the specters: an instance is a square, and its light is read in the vertex shader.
+priv const PROOF_CUBES_MSL: str = """
+#include <metal_stdlib>
+using namespace metal;
+
+struct Item {
+    float4 at [[attribute(0)]]; // the middle, half the size, the depth
+    float4 where [[attribute(1)]]; // in the light
+    float part [[attribute(2)]];
+};
+struct Inside { float4 position [[position]]; float4 color [[flat]]; };
+
+constant float2 corners[6] = { {-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1} };
+
+vertex Inside vertex_main(Item item [[stage_in]], uint i [[vertex_id]],
+        texture3d<float> light [[texture(0)]], sampler linear [[sampler(0)]]) {
+    float2 warm_green = light.sample(linear, item.where.xyz, level(0)).rg;
+    return { float4(item.at.xy + corners[i] * item.at.z, item.at.w, 1.0), float4(warm_green, item.part, 1.0) };
 }
 
-priv fn proof_pipeline(d: GpuDevice) -> Option<GpuPipeline> needs { Gpu } {
-    let .Some(vertex) = proof_shader(d, SDL_GPU_SHADERSTAGE_VERTEX, c"vertex_main", 0) else { return .None }
-    defer Gpu.release_shader(d, vertex)
-    let .Some(fragment) = proof_shader(d, SDL_GPU_SHADERSTAGE_FRAGMENT, c"fragment_main", 1) else { return .None }
-    defer Gpu.release_shader(d, fragment)
+fragment float4 fragment_main(Inside in [[stage_in]]) { return in.color; }
+"""
 
-    let buffers: Vec<GpuVertexBuffer> = [GpuVertexBuffer { pitch: 8 }]
-    defer keep(buffers)
-    let attributes: Vec<GpuVertexAttribute> = [GpuVertexAttribute { format: SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2 }]
-    defer keep(attributes)
-    let formats: Vec<GpuColorTargetFormat> = [GpuColorTargetFormat { format: SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM }]
-    defer keep(formats)
-    Gpu.create_pipeline(d, GpuPipelineInfo {
-        vertex_shader: vertex.raw
-        fragment_shader: fragment.raw
-        vertex_input_state: GpuVertexInput {
-            vertex_buffer_descriptions: Gpu.vertex_buffers_address(buffers, 0, 0)
-            num_vertex_buffers: 1
-            vertex_attributes: Gpu.vertex_attributes_address(attributes, 0, 0)
-            num_vertex_attributes: 1
-        }
-        rasterizer_state: GpuRasterizer { cull_mode: SDL_GPU_CULLMODE_BACK, enable_depth_clip: true }
-        target_info: GpuPipelineTargets {
-            color_target_descriptions: Gpu.color_formats_address(formats, 0, 0)
-            num_color_targets: 1
-        }
-    })
+priv const PROOF_FLAT_MSL: str = """
+#include <metal_stdlib>
+using namespace metal;
+
+struct Corner {
+    float2 pixel [[attribute(0)]];
+    float2 uv [[attribute(1)]];
+    float4 color [[attribute(2)]];
+};
+struct Inside { float4 position [[position]]; float4 color; };
+
+vertex Inside vertex_main(Corner corner [[stage_in]], constant float4 &screen [[buffer(0)]]) {
+    float2 at = corner.pixel / screen.xy * 2.0 - 1.0;
+    return { float4(at.x, -at.y, 0.0, 1.0), float4(corner.uv, corner.color.zw) };
 }
 
-/// The triangle's corners in a vertex buffer, point up.
-priv fn proof_mesh(d: GpuDevice) -> Option<GpuBuffer> needs { Gpu } {
-    let corners: [f32; 6] = [0.0, 0.8, -0.8, -0.8, 0.8, -0.8]
-    let bytes: u32 = 24
-    let .Some(transfer) = Gpu.create_transfer(d, GpuTransferInfo { usage: SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size: bytes }) else { return .None }
-    defer Gpu.release_transfer(d, transfer)
-    let to = Gpu.map_transfer(d, transfer, false)
-    if to == 0 { return .None }
-    let _ = Gpu.copy_floats_in(to, corners, bytes.to_u64())
-    Gpu.unmap_transfer(d, transfer)
+fragment float4 fragment_main(Inside in [[stage_in]]) { return in.color; }
+"""
 
-    let .Some(buffer) = Gpu.create_buffer(d, GpuBufferInfo { usage: SDL_GPU_BUFFERUSAGE_VERTEX, size: bytes }) else { return .None }
-    let .Some(commands) = Gpu.acquire_commands(d) else { return .None }
-    let .Some(copy) = Gpu.begin_copy(commands) else { return .None }
-    Gpu.upload_buffer(copy, GpuTransferLocation { transfer_buffer: transfer.raw }, GpuBufferRegion { buffer: buffer.raw, size: bytes }, false)
-    Gpu.end_copy(copy)
-    if Gpu.submit(commands) { .Some(buffer) } else { .None }
+// One triangle over the whole picture, like the darkness effect.
+priv const PROOF_SCREEN_MSL: str = """
+#include <metal_stdlib>
+using namespace metal;
+
+vertex float4 vertex_main(uint i [[vertex_id]]) {
+    return float4(i == 1 ? 3.0 : -1.0, i == 2 ? 3.0 : -1.0, 0.0, 1.0);
+}
+"""
+
+priv const PROOF_COPY_MSL: str = """
+#include <metal_stdlib>
+using namespace metal;
+
+fragment float4 fragment_main(float4 position [[position]], texture2d<float> scene [[texture(0)]], sampler nearest [[sampler(0)]]) {
+    return scene.sample(nearest, position.xy / 64.0);
+}
+"""
+
+// The 64 texels of the volume, 8 in a row, each 8 pixels wide.
+priv const PROOF_VOLUME_MSL: str = """
+#include <metal_stdlib>
+using namespace metal;
+
+fragment float4 fragment_main(float4 position [[position]], texture3d<float> light [[texture(0)]], sampler linear [[sampler(0)]]) {
+    uint2 square = uint2(position.xy) / 8;
+    uint n = square.y * 8 + square.x;
+    return float4(light.sample(linear, (float3(n % 4, n / 4 % 4, n / 16) + 0.5) / 4.0).rg, 0.0, 1.0);
+}
+"""
+
+priv fn proof_spec(fragment: str, blend: Blend, depth: DepthUse, cull: bool, color_format: u32) -> PipelineSpec {
+    PipelineSpec {
+        vertex: PROOF_MODEL_MSL
+        vertex_uniforms: 1
+        fragment_samplers: if fragment == PROOF_PICTURE_MSL { 1 } else { 0 }
+        fragment: fragment.clone()
+        fragment_uniforms: 1
+        layout: .Model
+        blend
+        depth
+        cull
+        color_format
+        has_depth: true
+    }
 }
 
-priv fn proof_draw(commands: GpuCommands, target: GpuTexture, pipeline: GpuPipeline, mesh: GpuBuffer) -> bool needs { Gpu } {
-    let colors: [GpuColorTarget; 1] = [GpuColorTarget { texture: target.raw, clear_color: [0.1, 0.1, 0.2, 1.0], load_op: SDL_GPU_LOADOP_CLEAR }]
-    let .Some(pass) = Gpu.begin_pass(commands, colors, 1, .None) else { return false }
-    let buffers: [GpuBufferBinding; 1] = [GpuBufferBinding { buffer: mesh.raw }]
-    let color: [f32; 4] = [1.0, 0.5, 0.0, 1.0]
-    Gpu.bind_pipeline(pass, pipeline)
+priv fn proof_screen_spec(fragment: str) -> PipelineSpec {
+    PipelineSpec {
+        vertex: PROOF_SCREEN_MSL
+        fragment: fragment.clone()
+        fragment_samplers: 1
+        layout: .Nothing
+        color_format: SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM
+    }
+}
+
+priv fn proof_bind(pass: GpuPass, buffer: GpuBuffer) needs { Gpu } {
+    let buffers: [GpuBufferBinding; 1] = [GpuBufferBinding { buffer: buffer.raw }]
     Gpu.bind_vertex_buffers(pass, 0, buffers, 1)
-    Gpu.push_fragment_uniform(commands, 0, color, 16)
-    Gpu.draw(pass, 3, 1, 0, 0)
+}
+
+/// at: the middle and half the size, in clip space.
+priv fn proof_draw(c: GpuCommands, pass: GpuPass, pipeline: GpuPipeline, mesh: GpuMesh, at: [f32; 4], depth: f32, color: [f32; 4])
+    needs { Gpu } {
+    let .Some(buffer) = mesh.buffer else { return }
+    let place: [f32; 8] = [at[0], at[1], at[2], at[3], depth, 0.0, 0.0, 0.0]
+    Gpu.bind_pipeline(pass, pipeline)
+    proof_bind(pass, buffer)
+    Gpu.push_vertex_uniform(c, 0, place, 32)
+    Gpu.push_fragment_uniform(c, 0, color, 16)
+    Gpu.draw(pass, mesh.vertices, 1, 0, 0)
+}
+
+/// The triangle over a picture of w by h, with a depth texture of its own.
+priv fn proof_triangle(d: GpuDevice, c: GpuCommands, picture: GpuTexture, w: i32, h: i32, pipeline: GpuPipeline, mesh: GpuMesh) -> bool
+    needs { Gpu, std.sys.Stdio } {
+    let .Some(depth) = gpu_texture_create(d, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, w, h) else { return false }
+    defer Gpu.release_texture(d, depth)
+    let .Some(pass) = gpu_pass_begin(c, picture, .Clear, .Some(depth)) else { return false }
+    proof_draw(c, pass, pipeline, mesh, [0.0, 0.0, 1.0, 1.0], 0.5, PROOF_ORANGE)
     Gpu.end_pass(pass)
     true
 }
 
-priv fn proof_show(d: GpuDevice, window: SdlWindow, pipeline: GpuPipeline, mesh: GpuBuffer) -> bool needs { Sdl, Gpu } {
+priv fn proof_show(d: GpuDevice, window: SdlWindow, pipeline: GpuPipeline, mesh: GpuMesh) -> bool needs { Sdl, Gpu, std.sys.Stdio } {
     let end = Sdl.get_ticks_ns() + PROOF_SHOWN
     while Sdl.get_ticks_ns() < end {
         while sdl_poll() is .Some(event) {
@@ -106,33 +191,31 @@ priv fn proof_show(d: GpuDevice, window: SdlWindow, pipeline: GpuPipeline, mesh:
         }
         let .Some(commands) = Gpu.acquire_commands(d) else { return false }
         let picture = gpu_window_picture(commands, window)
-        let drawn = if picture is .Some((texture, _, _)) { proof_draw(commands, texture, pipeline, mesh) } else { false }
+        let drawn = if picture is .Some((texture, w, h)) { proof_triangle(d, commands, texture, w.to_i32(), h.to_i32(), pipeline, mesh) } else { false }
         if !Gpu.submit(commands) || !drawn { return false }
     }
     true
 }
 
-/// The texture after drawing into it: blue, green, red and alpha of each pixel, rows from the top.
-priv fn proof_read_back(d: GpuDevice, pipeline: GpuPipeline, mesh: GpuBuffer) -> Option<Vec<u8>> needs { Sdl, Gpu } {
-    let .Some(texture) = Gpu.create_texture(d, GpuTextureInfo {
-        format: SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM
-        usage: SDL_GPU_TEXTUREUSAGE_COLOR_TARGET
-        width: PROOF_SIZE
-        height: PROOF_SIZE
-    }) else { return .None }
-    defer Gpu.release_texture(d, texture)
-    let .Some(transfer) = Gpu.create_transfer(d, GpuTransferInfo { usage: SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, size: PROOF_BYTES }) else { return .None }
+/// What draw leaves in a picture of the window's format: blue, green, red and alpha of each pixel, rows from the top.
+priv fn proof_read_back(d: GpuDevice, draw: (GpuCommands, GpuTexture) -> bool) -> Option<Vec<u8>> needs { Sdl, Gpu, std.sys.Stdio } {
+    let picture = gpu_texture_create(d, SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, PROOF_SIZE, PROOF_SIZE)?
+    defer Gpu.release_texture(d, picture)
+    let transfer = Gpu.create_transfer(d, GpuTransferInfo { usage: SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, size: PROOF_BYTES })?
     defer Gpu.release_transfer(d, transfer)
 
-    let .Some(commands) = Gpu.acquire_commands(d) else { return .None }
-    if !proof_draw(commands, texture, pipeline, mesh) { return .None }
-    let .Some(copy) = Gpu.begin_copy(commands) else { return .None }
-    Gpu.download_texture(copy, GpuTextureRegion { texture: texture.raw, w: PROOF_SIZE, h: PROOF_SIZE }, GpuTextureTransfer { transfer_buffer: transfer.raw })
-    Gpu.end_copy(copy)
-    let .Some(fence) = Gpu.submit_with_fence(commands) else { return .None }
+    let commands = Gpu.acquire_commands(d)?
+    let drawn = draw(commands, picture)
+    let copy: Option<GpuCopyPass> = if drawn { Gpu.begin_copy(commands) } else { .None }
+    if copy is .Some(pass) {
+        let side = PROOF_SIZE.to_u32()
+        Gpu.download_texture(pass, GpuTextureRegion { texture: picture.raw, w: side, h: side }, GpuTextureTransfer { transfer_buffer: transfer.raw })
+        Gpu.end_copy(pass)
+    }
+    let fence = Gpu.submit_with_fence(commands)?
     defer Gpu.release_fence(d, fence)
     let fences: [GpuFence; 1] = [fence]
-    if !Gpu.wait_for_fences(d, true, fences, 1) { return .None }
+    if copy is .None || !Gpu.wait_for_fences(d, true, fences, 1) { return .None }
 
     let from = Gpu.map_transfer(d, transfer, false)
     if from == 0 { return .None }
@@ -140,6 +223,238 @@ priv fn proof_read_back(d: GpuDevice, pipeline: GpuPipeline, mesh: GpuBuffer) ->
     let _ = Sdl.memcpy(mut pixels, from, PROOF_BYTES.to_u64())
     Gpu.unmap_transfer(d, transfer)
     .Some(pixels)
+}
+
+/// A picture made of a texture alone.
+priv fn proof_screen(d: GpuDevice, pipeline: GpuPipeline, texture: GpuTexture, sampler: GpuSampler) -> Option<Vec<u8>> needs { Sdl, Gpu, std.sys.Stdio } {
+    let textures: [GpuTextureBinding; 1] = [GpuTextureBinding { texture: texture.raw, sampler: sampler.raw }]
+    proof_read_back(d) { commands, picture =>
+        let pass = gpu_pass_begin(commands, picture, .Replace, .None)
+        if pass is .Some(p) {
+            Gpu.bind_pipeline(p, pipeline)
+            Gpu.bind_fragment_samplers(p, 0, textures, 1)
+            Gpu.draw(p, 3, 1, 0, 0)
+            Gpu.end_pass(p)
+        }
+        pass is .Some(_)
+    }
+}
+
+/// Whether the pixel at x, y is this red, green, blue and alpha, give or take the rounding. If not, it is said on stderr.
+priv fn proof_pixel(pixels: Vec<u8>, what: str, x: i32, y: i32, want: [i32; 4]) -> bool needs { std.sys.Stdio } {
+    let at = ((y * PROOF_SIZE + x) * 4).to_u64()
+    let got: [i32; 4] = [pixels[at + 2].to_i32(), pixels[at + 1].to_i32(), pixels[at].to_i32(), pixels[at + 3].to_i32()]
+    for i in 0..4 {
+        let off = got[i] - want[i]
+        if off < -1 || off > 1 {
+            std.sys.Stdio.eprintln("WRONG: $what: channel $i is ${got[i]}, not ${want[i]}")
+            return false
+        }
+    }
+    true
+}
+
+/// The middle and half the size of square i, of 4 in a row, 16 pixels wide.
+priv fn proof_square(i: i32) -> [f32; 4] {
+    [(i % 4).to_f32() * 0.5 - 0.75, 0.75 - (i / 4).to_f32() * 0.5, 0.25, 0.25]
+}
+
+/// The light's volume, written whole and then a box of it, with an odd width: every texel, and what lies between two.
+priv fn proof_volume(d: GpuDevice, mut wrong: u32) -> Option<GpuTexture> needs { Sdl, Gpu, std.sys.Stdio } {
+    let light = gpu_volume_create(d, SDL_GPU_TEXTUREFORMAT_R8G8_UNORM, 4, 4, 4)?
+    let texels: Vec<u8> = []
+    for z in 0..4 { for y in 0..4 { for x in 0..4 {
+        texels.push((x * 60 + z * 15).to_u8())
+        texels.push((y * 60).to_u8())
+    } } }
+    if !gpu_texture_upload(d, light, cell(0, 0, 0), cell(4, 4, 4), texels) { return .None }
+    let box: Vec<u8> = []
+    for z in 1..3 { for y in 2..4 { for x in 1..4 {
+        let warm = (100 + box.len()).to_u8()
+        let green = 255 - warm
+        let at = (z * 16 + y * 4 + x) * 2
+        box.push(warm)
+        box.push(green)
+        texels[at] = warm
+        texels[at + 1] = green
+    } } }
+    if !gpu_texture_upload(d, light, cell(1, 2, 1), cell(3, 2, 2), box) { return .None }
+    if !gpu_texture_upload(d, light, cell(0, 0, 0), cell(0, 4, 4), []) { return .None }
+
+    let linear = gpu_sampler_create(d, SDL_GPU_FILTER_LINEAR)?
+    defer Gpu.release_sampler(d, linear)
+    let pipeline = gpu_pipeline_create(d, proof_screen_spec(PROOF_VOLUME_MSL))?
+    defer Gpu.release_pipeline(d, pipeline)
+    let pixels = proof_screen(d, pipeline, light, linear)?
+    for n in 0..64 {
+        let at = n * 2
+        let x = (n % 8 * 8 + 4).to_i32()
+        let y = (n / 8 * 8 + 4).to_i32()
+        if !proof_pixel(pixels, "texel $n of the volume", x, y, [texels[at].to_i32(), texels[at + 1].to_i32(), 0, 255]) { wrong += 1 }
+    }
+    .Some(light)
+}
+
+/// Squares that each show one promise of the layer, drawn over three passes, and how many pixels came out wrong.
+priv fn proof_scene(d: GpuDevice) -> Option<u32> needs { Sdl, Gpu, std.sys.Stdio } {
+    let wrong: u32 = 0
+    let light = proof_volume(d, mut wrong)?
+    defer Gpu.release_texture(d, light)
+
+    let rgba = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM
+    let scene = gpu_texture_create(d, rgba, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, PROOF_SIZE, PROOF_SIZE)?
+    defer Gpu.release_texture(d, scene)
+    let depth = gpu_texture_create(d, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, PROOF_SIZE, PROOF_SIZE)?
+    defer Gpu.release_texture(d, depth)
+    let pixel = gpu_texture_create(d, rgba, SDL_GPU_TEXTUREUSAGE_SAMPLER, 0, -1)? // a window without pixels
+    Gpu.release_texture(d, pixel)
+    let picture = gpu_texture_create(d, rgba, SDL_GPU_TEXTUREUSAGE_SAMPLER, 2, 2)?
+    defer Gpu.release_texture(d, picture)
+    let red_green_blue_white: [u8; 16] = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]
+    if !gpu_texture_upload(d, picture, cell(0, 0, 0), cell(2, 2, 1), red_green_blue_white) { return .None }
+    let nearest = gpu_sampler_create(d, SDL_GPU_FILTER_NEAREST)?
+    defer Gpu.release_sampler(d, nearest)
+    let linear = gpu_sampler_create(d, SDL_GPU_FILTER_LINEAR)?
+    defer Gpu.release_sampler(d, linear)
+
+    let solid = gpu_pipeline_create(d, proof_spec(PROOF_COLOR_MSL, .Off, .TestAndWrite, true, rgba))?
+    defer Gpu.release_pipeline(d, solid)
+    let two_sided = gpu_pipeline_create(d, proof_spec(PROOF_COLOR_MSL, .Off, .TestOnly, false, rgba))?
+    defer Gpu.release_pipeline(d, two_sided)
+    let glow = gpu_pipeline_create(d, proof_spec(PROOF_COLOR_MSL, .Added, .TestAndWrite, true, rgba))?
+    defer Gpu.release_pipeline(d, glow)
+    let textured = gpu_pipeline_create(d, proof_spec(PROOF_PICTURE_MSL, .Off, .TestAndWrite, true, rgba))?
+    defer Gpu.release_pipeline(d, textured)
+    let cubes = gpu_pipeline_create(d, PipelineSpec {
+        vertex: PROOF_CUBES_MSL
+        fragment: PROOF_CUBES_MSL
+        vertex_samplers: 1
+        layout: .Cubes
+        color_format: rgba
+        has_depth: true
+        depth: .TestAndWrite
+        cull: true
+    })?
+    defer Gpu.release_pipeline(d, cubes)
+    let flat = gpu_pipeline_create(d, PipelineSpec {
+        vertex: PROOF_FLAT_MSL
+        fragment: PROOF_FLAT_MSL
+        vertex_uniforms: 1
+        layout: .Flat
+        blend: .Over
+        color_format: rgba
+    })?
+    defer Gpu.release_pipeline(d, flat)
+    let copy = gpu_pipeline_create(d, proof_screen_spec(PROOF_COPY_MSL))?
+    defer Gpu.release_pipeline(d, copy)
+
+    let square_corners: [f32; 48] = [
+        -1.0, -1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0,
+        1.0, -1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0,
+        1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0,
+        -1.0, -1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0,
+        1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0,
+        -1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+    ]
+    let square = gpu_mesh_create(d, square_corners, 8)?
+    defer square.release(d)
+    let empty = gpu_mesh_create(d, [], 8)?
+    defer empty.release(d)
+    // In square 12, halfway between two texels of the volume; in square 13, at its right edge.
+    let left = proof_square(12)
+    let right = proof_square(13)
+    let items: [f32; 18] = [
+        left[0], left[1], 0.25, 0.5, 0.25, 0.25, 0.125, 0.0, 1.0,
+        right[0], right[1], 0.25, 0.5, 1.0, 0.125, 0.125, 0.0, 0.5,
+    ]
+    let two_cubes = gpu_mesh_create(d, items, 9)?
+    defer two_cubes.release(d)
+    // Over square 9, whose top left pixel is (16, 32).
+    let flat_corners: [f32; 48] = [
+        16.0, 32.0, 0.25, 0.75, 9.0, 9.0, 1.0, 0.5,
+        32.0, 32.0, 0.25, 0.75, 9.0, 9.0, 1.0, 0.5,
+        32.0, 48.0, 0.25, 0.75, 9.0, 9.0, 1.0, 0.5,
+        16.0, 32.0, 0.25, 0.75, 9.0, 9.0, 1.0, 0.5,
+        32.0, 48.0, 0.25, 0.75, 9.0, 9.0, 1.0, 0.5,
+        16.0, 48.0, 0.25, 0.75, 9.0, 9.0, 1.0, 0.5,
+    ]
+    let flats = gpu_mesh_create(d, flat_corners, 8)?
+    defer flats.release(d)
+
+    let c = Gpu.acquire_commands(d)?
+    let turned = proof_square(4)
+    let turned_two_sided = proof_square(5)
+    if gpu_pass_begin(c, scene, .Clear, .Some(depth)) is .Some(p) {
+        proof_draw(c, p, solid, square, proof_square(0), 0.5, PROOF_ORANGE)
+        proof_draw(c, p, solid, square, proof_square(1), 0.3, PROOF_GREEN)
+        proof_draw(c, p, solid, square, proof_square(1), 0.6, PROOF_RED)
+        proof_draw(c, p, two_sided, square, proof_square(2), 0.3, PROOF_BLUE)
+        proof_draw(c, p, solid, square, proof_square(2), 0.6, PROOF_RED)
+        proof_draw(c, p, solid, square, proof_square(3), 0.3, PROOF_GREEN)
+        proof_draw(c, p, two_sided, square, proof_square(3), 0.6, PROOF_RED)
+        proof_draw(c, p, solid, square, [turned[0], turned[1], -0.25, 0.25], 0.5, PROOF_RED)
+        proof_draw(c, p, two_sided, square, [turned_two_sided[0], turned_two_sided[1], -0.25, 0.25], 0.5, PROOF_BLUE)
+        proof_draw(c, p, solid, square, proof_square(6), 1.5, PROOF_RED)
+        proof_draw(c, p, solid, square, proof_square(7), 0.1, PROOF_GREEN)
+        proof_draw(c, p, solid, square, proof_square(8), 0.5, [0.25, 0.5, 0.0, 0.25])
+        proof_draw(c, p, solid, square, proof_square(9), 0.5, PROOF_ORANGE)
+        proof_draw(c, p, solid, empty, proof_square(14), 0.5, PROOF_RED)
+        proof_draw(c, p, solid, square, proof_square(15), -0.5, PROOF_RED)
+        Gpu.end_pass(p)
+    }
+    if gpu_pass_begin(c, scene, .Keep, .Some(depth)) is .Some(p) {
+        proof_draw(c, p, solid, square, proof_square(7), 0.9, PROOF_RED)
+        proof_draw(c, p, glow, square, proof_square(8), 0.9, [0.25, 0.25, 0.5, 0.25])
+        let pictures: [GpuTextureBinding; 1] = [GpuTextureBinding { texture: picture.raw, sampler: nearest.raw }]
+        Gpu.bind_fragment_samplers(p, 0, pictures, 1)
+        proof_draw(c, p, textured, square, proof_square(10), 0.5, [0.0, 0.0, 0.0, 0.0])
+        proof_draw(c, p, textured, square, proof_square(11), 0.5, [1.0, 0.0, 0.0, 0.0])
+        if two_cubes.buffer is .Some(buffer) {
+            let lights: [GpuTextureBinding; 1] = [GpuTextureBinding { texture: light.raw, sampler: linear.raw }]
+            Gpu.bind_pipeline(p, cubes)
+            Gpu.bind_vertex_samplers(p, 0, lights, 1)
+            proof_bind(p, buffer)
+            Gpu.draw(p, 6, two_cubes.vertices, 0, 0)
+        }
+        Gpu.end_pass(p)
+    }
+    if gpu_pass_begin(c, scene, .Keep, .None) is .Some(p) {
+        if flats.buffer is .Some(buffer) {
+            Gpu.bind_pipeline(p, flat)
+            proof_bind(p, buffer)
+            Gpu.push_vertex_uniform(c, 0, [64.0, 64.0, 0.0, 0.0], 16)
+            Gpu.draw(p, flats.vertices, 1, 0, 0)
+        }
+        Gpu.end_pass(p)
+    }
+    if !Gpu.submit(c) { return .None }
+
+    let pixels = proof_screen(d, copy, scene, nearest)?
+    let checks: Vec<(str, i32, i32, [i32; 4])> = [
+        ("0, a colour that the next passes keep", 8, 8, [255, 128, 0, 255]),
+        ("1, behind a nearer one", 24, 8, [0, 255, 0, 255]),
+        ("2, behind one that writes no depth", 40, 8, [255, 0, 0, 255]),
+        ("3, one that writes no depth, behind a nearer one", 56, 8, [0, 255, 0, 255]),
+        ("4, a back face", 8, 24, [0, 0, 0, 255]),
+        ("5, a back face without culling", 24, 24, [0, 0, 255, 255]),
+        ("6, beyond the far plane", 40, 24, [0, 0, 0, 255]),
+        ("7, behind what an earlier pass drew", 56, 24, [255, 0, 0, 255]),
+        ("8, Added", 8, 40, [128, 191, 128, 128]),
+        ("9, Over", 24, 40, [159, 159, 128, 191]),
+        ("10, the picture's top left", 39, 39, [255, 0, 0, 255]),
+        ("10, the picture's top right", 40, 39, [0, 255, 0, 255]),
+        ("10, the picture's bottom left", 39, 40, [0, 0, 255, 255]),
+        ("10, the picture's bottom right", 40, 40, [255, 255, 255, 255]),
+        ("11, right of the picture's edge", 52, 36, [0, 255, 0, 255]),
+        ("12, light between two texels", 8, 56, [30, 30, 255, 255]),
+        ("13, light at the volume's edge", 24, 56, [180, 0, 128, 255]),
+        ("14, an empty mesh", 40, 56, [0, 0, 0, 255]),
+        ("15, before the near plane", 56, 56, [0, 0, 0, 255]),
+    ]
+    for (what, x, y, want) in checks {
+        if !proof_pixel(pixels, "square $what", x, y, want) { wrong += 1 }
+    }
+    .Some(wrong)
 }
 
 priv fn proof_save(path: str, pixels: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -172,18 +487,26 @@ pub fn proof_run() -> u8 needs { Sdl, Gpu, std.sys.Env, std.sys.Fs, std.sys.Stdi
     if !Gpu.claim_window(d, window) { return proof_failed("claim") }
     defer Gpu.release_window(d, window)
 
-    let .Some(pipeline) = proof_pipeline(d) else { return proof_failed("pipeline") }
+    let .Some(pipeline) = gpu_pipeline_create(d, proof_spec(PROOF_COLOR_MSL, .Off, .TestAndWrite, true, SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM)) else { return 1 }
     defer Gpu.release_pipeline(d, pipeline)
-    let .Some(mesh) = proof_mesh(d) else { return proof_failed("mesh") }
-    defer Gpu.release_buffer(d, mesh)
+    let corners: [f32; 24] = [
+        0.0, 0.8, 0.0, 0.0, 0.0, 1.0, 0.5, 0.0,
+        -0.8, -0.8, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0,
+        0.8, -0.8, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0,
+    ]
+    let .Some(mesh) = gpu_mesh_create(d, corners, 8) else { return 1 }
+    defer mesh.release(d)
 
     if !proof_show(d, window, pipeline, mesh) { return proof_failed("window's picture") }
-    let .Some(pixels) = proof_read_back(d, pipeline, mesh) else { return proof_failed("read back") }
+    let read = proof_read_back(d) { commands, picture => proof_triangle(d, commands, picture, PROOF_SIZE, PROOF_SIZE, pipeline, mesh) }
+    let .Some(pixels) = read else { return proof_failed("read back") }
     let centre = ((PROOF_SIZE / 2 * PROOF_SIZE + PROOF_SIZE / 2) * 4).to_u64()
     std.sys.Stdio.write_out("centre: blue ${pixels[centre]}, green ${pixels[centre + 1]}, red ${pixels[centre + 2]}\n")?
     let args = std.os.args()
     if args.len() > 0 { proof_save(args[0], pixels)? }
-    0
+    let .Some(wrong) = proof_scene(d) else { return proof_failed("scene") }
+    std.sys.Stdio.write_out("wrong pixels: $wrong\n")?
+    if wrong == 0 { 0 } else { 1 }
 }
 
 namespace cave.gpu_proof

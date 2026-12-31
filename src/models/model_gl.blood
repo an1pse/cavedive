@@ -8,7 +8,7 @@ priv const BEAM_GLOW: f32 = 0.03
 
 /// A model on the GPU.
 @derive(Copy)
-pub struct GpuMesh {
+pub struct GlMesh {
     pub vao: u32 = 0
     pub vbo: u32 = 0
     pub vertices: i32 = 0
@@ -16,11 +16,11 @@ pub struct GpuMesh {
 
 pub struct Models {
     atlas: u32
-    machine: GpuMesh
-    room_light: GpuMesh
-    held_body: Vec<GpuMesh> // by the place in ALL_MODELS; empty for the world's models
-    held_emitter: Vec<GpuMesh> // empty for all but the drills
-    beam: GpuMesh // a box of half width 1 around the way from the origin to (0, 0, -1)
+    machine: GlMesh
+    room_light: GlMesh
+    held_body: Vec<GlMesh> // by the place in ALL_MODELS; empty for the world's models
+    held_emitter: Vec<GlMesh> // empty for all but the drills
+    beam: GlMesh // a box of half width 1 around the way from the origin to (0, 0, -1)
     held_shader: u32
     mvp_uniform: i32
     rotation_uniform: i32
@@ -40,25 +40,25 @@ pub fn vertex_layout() needs { Gl } {
 }
 
 /// A model on the GPU: built once around its own origin.
-pub fn gpu_mesh_upload(move mesh: Mesh) -> GpuMesh needs { Gl } {
+pub fn gpu_mesh_upload(move mesh: Mesh) -> GlMesh needs { Gl } {
     let vao = gl_gen_vertex_array()
     let vbo = gl_gen_buffer()
     Gl.bind_vertex_array(vao)
     Gl.bind_buffer(GL_ARRAY_BUFFER, vbo)
     gl_buffer_floats(GL_ARRAY_BUFFER, mesh.items.view_of(), GL_STATIC_DRAW)
     vertex_layout()
-    GpuMesh { vao, vbo, vertices: (mesh.items.len() / VERTEX_FLOATS).to_i32() }
+    GlMesh { vao, vbo, vertices: (mesh.items.len() / VERTEX_FLOATS).to_i32() }
 }
 
-priv fn models_whole(id: ModelId) -> GpuMesh needs { Gl } {
+priv fn models_whole(id: ModelId) -> GlMesh needs { Gl } {
     let mesh = Mesh { items: [] }
     let _ = model_emit(mut mesh, id, 0, V3 {})
     gpu_mesh_upload(move mesh)
 }
 
-priv fn models_part(id: ModelId, emitter: bool) -> GpuMesh needs { Gl } {
+priv fn models_part(id: ModelId, emitter: bool) -> GlMesh needs { Gl } {
     let mesh = Mesh { items: [] }
-    if model_emit_part(mut mesh, id, emitter) == 0 { return GpuMesh {} }
+    if model_emit_part(mut mesh, id, emitter) == 0 { return GlMesh {} }
     gpu_mesh_upload(move mesh)
 }
 
@@ -68,13 +68,13 @@ pub fn Models.init(atlas: u32) -> Option<Models> needs { Gl, std.sys.Stdio } {
     let machine = models_whole(.Machine)
     let room_light = models_whole(.RoomLight)
 
-    let held_body: Vec<GpuMesh> = []
-    let held_emitter: Vec<GpuMesh> = []
+    let held_body: Vec<GlMesh> = []
+    let held_emitter: Vec<GlMesh> = []
     for i in 0..ALL_MODELS.len() {
         let id = ALL_MODELS[i]
         let held = i >= 5 // the held ones are last, the drills first among them
-        held_body.push(if held { models_part(id, false) } else { GpuMesh {} })
-        held_emitter.push(if held { models_part(id, true) } else { GpuMesh {} })
+        held_body.push(if held { models_part(id, false) } else { GlMesh {} })
+        held_emitter.push(if held { models_part(id, true) } else { GlMesh {} })
     }
 
     let mesh = Mesh { items: [] }
@@ -133,7 +133,7 @@ pub fn Models.held_pass_begin(m: Models, texture: u32, tint: V3) needs { Gl } {
     Gl.uniform3fv(m.tint_uniform, 1, uniform_tint(tint, 0.0)[0..3]) // each part sets its own heat
 }
 
-pub fn Models.held_part_draw(m: Models, part: GpuMesh, mvp: Mat4, normals: Mat3, heat: f32) needs { Gl } {
+pub fn Models.held_part_draw(m: Models, part: GlMesh, mvp: Mat4, normals: Mat3, heat: f32) needs { Gl } {
     let h = uniform_held(mvp, normals)
     let rotation: [f32; 9] = [h[16], h[17], h[18], h[20], h[21], h[22], h[24], h[25], h[26]] // GL takes them without the gaps
     Gl.uniform_matrix4fv(m.mvp_uniform, 1, false, h[0..16])
