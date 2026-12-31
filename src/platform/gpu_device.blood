@@ -58,8 +58,8 @@ priv fn gpu_transfer_create(d: GpuDevice, bytes: u32) -> Option<GpuTransfer> nee
     transfer
 }
 
-/// The same, to keep. macOS makes memory only as it is first written, which takes 3 ms for a chunk: that is done here, and not
-/// in the frame that first needs the buffer.
+/// The same, to keep. macOS makes memory only as it is first written, which takes 3 ms for a chunk: that is done here for the
+/// first copy. A frame that sends a second chunk makes SDL add another copy, and pays for that one itself, once.
 pub fn gpu_transfer_create_kept(d: GpuDevice, bytes: u32) -> Option<GpuTransfer> needs { Gpu, std.sys.Stdio } {
     let transfer = gpu_transfer_create(d, bytes)?
     let to = Gpu.map_transfer(d, transfer, false)
@@ -223,7 +223,7 @@ pub fn gpu_layout(l: VertexLayout) -> (u32, Vec<GpuVertexAttribute>) {
             GpuVertexAttribute { location: 1, format: SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offset: 12 },
             GpuVertexAttribute { location: 2, format: SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offset: 24 },
         ])
-        .Cubes => (36, [ // cube_at, cube_var, cube_part
+        .Cubes => (36, [ // at, var, part (Cube in shaders.blood)
             GpuVertexAttribute { location: 0, format: SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offset: 0 },
             GpuVertexAttribute { location: 1, format: SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offset: 16 },
             GpuVertexAttribute { location: 2, format: SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, offset: 32 },

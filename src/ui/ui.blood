@@ -217,7 +217,7 @@ pub fn Ui.end(mut ui: Ui, crt: bool) { ui_batch_close(mut ui, crt, .None) }
 /// The same, but it shows only from the pixel row `top` down.
 pub fn Ui.end_below(mut ui: Ui, crt: bool, top: i32) { ui_batch_close(mut ui, crt, .Some(top)) }
 
-/// The first pixel row that a batch's `top` lets show, kept inside a picture that may have been resized since.
+/// The first pixel row that a batch's `top` lets show, kept inside the picture, which can be too small for the whole machine.
 pub fn ui_scissor_top(top: i32, target_h: i32) -> i32 { std.num.clamp(top, 0, target_h) }
 
 /// How many bytes to make room for, when there is room for `room` and `needed` are.
