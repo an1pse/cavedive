@@ -1,0 +1,490 @@
+namespace cave
+
+// Every shader in Metal's language, which SDL compiles at launch, and the seven pipelines that they are drawn with.
+// Their uniforms are packed by uniforms.blood. The structs that receive them hold only float4 and float4x4, because Metal gives
+// any other type gaps or sizes of its own. What a pair of shaders passes on is matched by name, so both declare it alike.
+
+priv const MSL_HEAD: str = """
+#include <metal_stdlib>
+using namespace metal;
+"""
+
+// The cave's light, for every shader that draws something standing in it. Light.tint_at (light.blood) does the same maths as
+// brightness(), warm_light() and cave_light(). The numbers are light.blood's constants as text.
+priv const LIGHT_MSL: str = """
+constant float WARM_STRENGTH = 3.5f;
+constant float3 GREEN_LIGHT = float3(0.65f, 2.1f, 0.95f);
+constant float3 AMBIENT = float3(0.018f, 0.02f, 0.03f);
+constant float FALLOFF = 0.87f;
+
+// Brightness of a light level: 0 at level 0, 1 at level 15.
+float brightness(float level) {
+    float darkest = pow(FALLOFF, 15.0f);
+    return max((pow(FALLOFF, 15.0f - level) - darkest) / (1.0f - darkest), 0.0f);
+}
+
+// From deep orange when dim to pale warm white when bright.
+float3 warm_light(float b) {
+    return float3(1.0f, 0.55f + 0.33f * b * b, 0.25f + 0.45f * b * b) * b * WARM_STRENGTH;
+}
+
+// What falls on a surface, from the levels of the light texture's two channels.
+float3 cave_light(float2 level, float flame) {
+    return warm_light(brightness(level.r) * flame) + GREEN_LIGHT * brightness(level.g) + AMBIENT;
+}
+"""
+
+priv const VOXEL_VERTEX_MSL: str = """
+struct Corner {
+    float3 vertex_pos [[attribute(0)]];
+    float3 voxel_normal [[attribute(1)]];
+    float2 atlas_uv [[attribute(2)]];
+};
+struct View { float4x4 view; float4x4 projection; };
+struct Inside { float4 position [[position]]; float3 frag_pos; float3 normal; float2 uv; };
+
+vertex Inside vertex_main(Corner corner [[stage_in]], constant View &camera [[buffer(0)]],
+        constant float4 &chunk_offset [[buffer(1)]]) { // xyz
+    Inside out;
+    out.frag_pos = corner.vertex_pos + chunk_offset.xyz;
+    out.position = camera.projection * camera.view * float4(out.frag_pos, 1.0f);
+    out.normal = corner.voxel_normal;
+    out.uv = corner.atlas_uv;
+    return out;
+}
+"""
+
+pub fn voxel_vertex_msl() -> str { "$MSL_HEAD$VOXEL_VERTEX_MSL" }
+
+priv const VOXEL_FRAGMENT_MSL: str = """
+struct Inside { float4 position [[position]]; float3 frag_pos; float3 normal; float2 uv; };
+// The machine's cells are solid and hold no light, so faces inside its box take the light of the cell they look out into.
+// light_sample_point (model.blood) does the same.
+struct LightBox { float4 lo; float4 hi; }; // lo.w: 1 when there is one
+
+// Where light is sampled for the point p on a face looking along n.
+float3 sample_point(float3 p, float3 n, constant LightBox &box) {
+    const float eps = 0.0001f;
+    float3 lo = box.lo.xyz, hi = box.hi.xyz;
+    if (box.lo.w == 0.0f || any(p < lo - eps) || any(p > hi + eps)) return p;
+    // the distance to the first face that n leaves the box through
+    float t = 1.0e30f;
+    int side = -1;
+    for (int a = 0; a < 3; ++a) {
+        if (n[a] == 0.0f) continue;
+        float d = ((n[a] > 0.0f ? hi[a] : lo[a]) - p[a]) / n[a];
+        if (d < t) { t = d; side = a; }
+    }
+    if (t == 1.0e30f) return p;
+    // The bottom and the back border rock, so a face that would leave there is lit from the front instead.
+    if (n[side] < 0.0f && side != 0) return float3(p.x, p.y, hi.z);
+    return p + n * t;
+}
+
+fragment float4 fragment_main(Inside in [[stage_in]],
+        constant float4 &flicker [[buffer(0)]], // x
+        constant LightBox &box [[buffer(1)]],
+        texture2d<float> atlas [[texture(0)]], sampler nearest [[sampler(0)]],
+        // levels 0-15 as 0-1: red is warm, green the machine
+        texture3d<float> light_tex [[texture(1)]], sampler linear [[sampler(1)]]) {
+    float4 texel = atlas.sample(nearest, in.uv);
+    // The gaps of a ladder. Nearest filtering never mixes their 0 with the alpha beside them.
+    if (texel.a == 0.0f) discard_fragment();
+    // Emissive texels have alpha 200 in the atlas, all others 255.
+    if (texel.a < 0.9f) return float4(texel.rgb, 1.0f);
+    // Sampled level with the centre of the cell the face looks into: the next block for a full
+    // face, the block's own cell for a face inside it, like a lamp's or a ladder's front. Along the face, filtering blends in the
+    // blocks beside it, and solid ones hold 0, which darkens corners softly.
+    float3 at = sample_point(in.frag_pos, in.normal, box);
+    float3 cell = mix(at, floor(at + in.normal * 0.01f + 0.5f), abs(in.normal));
+    float3 cells = float3(light_tex.get_width(), light_tex.get_height(), light_tex.get_depth());
+    float2 level = light_tex.sample(linear, (cell + 0.5f) / cells).rg * 15.0f;
+    float3 light = cave_light(level, flicker.x);
+    return float4(texel.rgb * light, 1.0f);
+}
+"""
+
+pub fn voxel_fragment_msl() -> str { "$MSL_HEAD$LIGHT_MSL$VOXEL_FRAGMENT_MSL" }
+
+// The held models: lit by a fixed factor for each way a face looks, and by the tint of the light at the eye.
+priv const HELD_VERTEX_MSL: str = """
+struct Corner {
+    float3 vertex_pos [[attribute(0)]];
+    float3 model_normal [[attribute(1)]];
+    float2 atlas_uv [[attribute(2)]];
+};
+struct Held {
+    float4x4 mvp;
+    // columns: they turn the normals of a turned part, so that its shading stays where the light is
+    float4 model_rotation[3];
+};
+struct Inside { float4 position [[position]]; float3 normal; float2 uv; };
+
+vertex Inside vertex_main(Corner corner [[stage_in]], constant Held &held [[buffer(0)]]) {
+    float3x3 model_rotation = float3x3(held.model_rotation[0].xyz, held.model_rotation[1].xyz, held.model_rotation[2].xyz);
+    Inside out;
+    out.position = held.mvp * float4(corner.vertex_pos, 1.0f);
+    out.normal = model_rotation * corner.model_normal;
+    out.uv = corner.atlas_uv;
+    return out;
+}
+"""
+
+pub fn held_vertex_msl() -> str { "$MSL_HEAD$HELD_VERTEX_MSL" }
+
+priv const HELD_FRAGMENT_MSL: str = """
+struct Inside { float4 position [[position]]; float3 normal; float2 uv; };
+
+constant float3 HOT = float3(255.0f, 120.0f, 40.0f) / 255.0f;
+// the colour it cools through
+constant float3 EMBER = float3(0.8f, 0.14f, 0.03f);
+constant float FACE_UP = 1.0f, FACE_DOWN = 0.45f, FACE_RIGHT = 0.8f, FACE_LEFT = 0.7f, FACE_END = 0.6f;
+
+fragment float4 fragment_main(Inside in [[stage_in]],
+        // w is the heat, 0-1: an overheated drill's emitter, and the beam; 0 changes nothing
+        constant float4 &tint [[buffer(0)]],
+        texture2d<float> atlas [[texture(0)]], sampler nearest [[sampler(0)]]) {
+    float heat = tint.w;
+    float4 texel = atlas.sample(nearest, in.uv);
+    if (texel.a == 0.0f) discard_fragment();
+    // Emissive texels have alpha 200 in the atlas, all others 255.
+    if (texel.a < 0.9f) return float4(mix(texel.rgb, mix(EMBER, HOT, heat), sqrt(heat)), 1.0f);
+    // The squares of the normal's parts weigh the factors of the axes: exact on a face that looks along one, smooth on a turned one.
+    float3 w = in.normal * in.normal;
+    float face = w.x * (in.normal.x > 0.0f ? FACE_RIGHT : FACE_LEFT) + w.y * (in.normal.y > 0.0f ? FACE_UP : FACE_DOWN) + w.z * FACE_END;
+    // Hot metal glows by itself, whatever the light, but keeps its texture and shading. It takes over early, or half
+    // heat would only look tanned.
+    float shade = (0.35f + dot(texel.rgb, float3(0.3f, 0.6f, 0.1f))) * (0.45f + 0.55f * face);
+    float3 glow = mix(EMBER, HOT, heat) * shade;
+    return float4(mix(texel.rgb * face * tint.rgb, glow, sqrt(heat)), 1.0f);
+}
+"""
+
+pub fn held_fragment_msl() -> str { "$MSL_HEAD$HELD_FRAGMENT_MSL" }
+
+// The specters: cubes without vertex data, one for each instance. Mode 0 is the shroud, whose instances are its cubes; mode 1
+// the orbs, three crossed boxes each; mode 2 their halos, a square facing the camera.
+priv const SPECTER_VERTEX_MSL: str = """
+struct Cube {
+    float4 at [[attribute(0)]]; // xyz, and the size
+    float4 var [[attribute(1)]]; // edge, h, k, along (ShroudCube in specter_shape.blood)
+    float part [[attribute(2)]]; // shroud_part
+};
+struct View { float4x4 view; float4x4 projection; };
+struct Specter {
+    float4 foot; // xyz, and the yaw
+    float4 mood; // anger, burn, lunge, dying; burn and dying 0-1
+    float4 clock; // time, flicker
+    float4 orb_centre; // xyz
+    float4 orbs[13]; // in the shroud's space, and the radius
+};
+struct Inside {
+    float4 position [[position]];
+    float3 color [[flat]];
+    float3 local; // within the cube, -0.5 to 0.5
+};
+
+constant int LEFT_ARM = 1, RIGHT_ARM = 2, HEM = 3, STRAND = 4;
+constant float3 VIOLET = float3(0.74f, 0.52f, 1.0f);
+// of the built shape, so that the hood stays under a ceiling 2 up
+constant float SIZE = 0.9f, SINK = 0.1f;
+// of burn (0-1) past a cube's threshold, over which it breaks loose
+constant float FRAY_EASE = 0.08f;
+// of the cave's light that the cloak gives back: near-black even by a lamp
+constant float SOAK = 0.3f;
+constant float2 corners[6] = {
+    float2(-0.5f, -0.5f), float2(0.5f, -0.5f), float2(0.5f, 0.5f), float2(-0.5f, -0.5f), float2(0.5f, 0.5f), float2(-0.5f, 0.5f)
+};
+
+// p of the shroud moved as its limb is (LEFT_ARM, RIGHT_ARM, HEM for the cloak, or 0), then into the world.
+float3 pose(float3 p, int limb, float along, constant Specter &s) {
+    float yaw = s.foot.w, anger = s.mood.x, lunge = s.mood.z, time = s.clock.x;
+    if (limb == LEFT_ARM || limb == RIGHT_ARM) {
+        float side = limb == LEFT_ARM ? -1.0f : 1.0f;
+        float a = (limb == RIGHT_ARM ? 1.25f : 1.0f) * anger + 0.35f * lunge + 0.06f * sin(time * 1.3f + float(limb) * 2.0f);
+        // turned about the shoulder
+        float2 d = float2(p.y - 1.62f, p.z);
+        p.y = 1.62f + d.x * cos(a) + d.y * sin(a);
+        p.z = -d.x * sin(a) + d.y * cos(a);
+        p.x += -side * 0.1f * anger * along + 0.03f * sin(time * 1.1f + float(limb));
+    } else if (limb == HEM) {
+        float w = max(0.0f, 1.1f - p.y);
+        p.z -= w * w * (0.12f * sin(time * 1.2f) + 0.5f * anger);
+        p.x += w * w * 0.1f * sin(time * 0.9f + 1.0f);
+    }
+    float up = p.y - 0.9f, lean = 0.38f * anger + 0.45f * lunge;
+    p.z += up * lean * 0.7f + 0.3f * lunge;
+    p.y -= max(0.0f, up) * lean * 0.18f;
+    p *= SIZE;
+    p.y += 0.05f * sin(time * 1.1f) + 0.03f * anger * sin(time * 6.0f) - SINK;
+    return s.foot.xyz + float3(sin(yaw), 0.0f, -cos(yaw)) * p.x + float3(0.0f, p.y, 0.0f) + float3(cos(yaw), 0.0f, sin(yaw)) * p.z;
+}
+
+vertex Inside vertex_main(Cube cube [[stage_in]], uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
+        constant View &camera [[buffer(0)]], constant Specter &s [[buffer(1)]],
+        constant float4 &mode_is [[buffer(2)]], // x
+        texture3d<float> light_tex [[texture(0)]], sampler linear [[sampler(0)]]) {
+    float anger = s.mood.x, burn = s.mood.y, dying = s.mood.w, time = s.clock.x, flicker = s.clock.y;
+    int mode = int(mode_is.x), corner_at = int(vertex_id), instance = int(instance_id);
+    Inside out;
+    // The corner of the cube: six faces of two triangles, wound to face outward.
+    int face = corner_at / 6, axis = face / 2;
+    float side = face % 2 == 0 ? 1.0f : -1.0f;
+    float2 corner = corners[corner_at % 6];
+    float3 local = float3(0.0f);
+    local[axis] = side * 0.5f;
+    local[(axis + 1) % 3] = side > 0.0f ? corner.x : corner.y;
+    local[(axis + 2) % 3] = side > 0.0f ? corner.y : corner.x;
+    float3 glow = VIOLET * (0.62f + 0.38f * anger);
+    if (mode == 2) {
+        float4 orb = s.orbs[instance];
+        float4 seen = camera.view * float4(pose(orb.xyz, 0, 0.0f, s), 1.0f);
+        out.local = float3(corner, 0.0f);
+        seen.xy += corner * orb.w * (6.0f + 3.0f * anger);
+        // in front of its own orb
+        seen.z += orb.w;
+        out.color = glow * (0.34f + 0.3f * anger);
+        out.position = camera.projection * seen;
+        return out;
+    }
+    float3 world;
+    if (mode == 1) {
+        float4 orb = s.orbs[instance / 3];
+        float3 size = float3(1.2f);
+        size[instance % 3] = 2.0f;
+        world = pose(orb.xyz, 0, 0.0f, s) + local * size * orb.w;
+        out.color = glow;
+    } else {
+        int part = int(cube.part + 0.5f);
+        float3 p = cube.at.xyz, size = float3(cube.at.w);
+        float edge = cube.var.x, h = cube.var.y, k = cube.var.z, along = cube.var.w;
+        int limb = part == LEFT_ARM || part == RIGHT_ARM ? part : HEM;
+        float3 base = float3(0.13f + 0.12f * k) * float3(1.0f, 0.93f, 1.2f);
+        // k is how far below its root it hangs
+        if (part == STRAND) {
+            if (abs(p.x) > 0.4f) limb = p.x < 0.0f ? LEFT_ARM : RIGHT_ARM;
+            float sway = along * along, seed = h * 20.0f;
+            p.x += sway * 0.12f * sin(time * 1.4f + seed * 2.0f + along * 3.0f);
+            if (limb != HEM) p.y += 0.35f * anger * k;
+            p.z += sway * (0.1f * cos(time * 1.1f + seed) - 0.25f * anger);
+            along = 1.0f;
+            size.y *= 1.2f;
+            base = float3(0.1f, 0.09f, 0.115f);
+        } else {
+            // Burning loosens more of them as it goes on, each easing in (and out again as it cools).
+            float frayed = clamp((burn - fract(h * 7.31f + k * 3.17f)) / FRAY_EASE, 0.0f, 1.0f);
+            bool loose = edge > 0.2f, drifts = loose && h < 0.34f;
+            float drifting = drifts ? 1.0f : frayed;
+            // shivers
+            if (loose && !drifts) {
+                float shake = (0.012f + 0.02f * anger) * (1.0f - frayed);
+                p.x += shake * sin(time * (5.0f + k * 5.0f) + h * 40.0f);
+                p.y += shake * sin(time * (4.0f + h * 5.0f) + k * 40.0f);
+            }
+            // breaks off, drifts away, and is back
+            if (drifting > 0.0f) {
+                float phase = fract(time * 0.2f * (1.0f + k) + h);
+                float away = phase * phase * mix(drifts ? 0.34f : 0.0f, 0.9f, frayed);
+                p.x += sign(p.x) * away * (0.3f + k) * 0.8f + drifting * 0.03f * sin(time * 3.0f + k * 20.0f);
+                p.y += away * (k - 0.15f) * 1.3f;
+                p.z += (k - 0.5f) * away;
+                size *= 1.0f - drifting * phase * 0.8f;
+            }
+        }
+        // bursts apart and shrinks to nothing
+        if (dying > 0.0f) {
+            float3 out_from = normalize(cube.at.xyz - float3(0.0f, 1.3f, 0.0f) + float3(h, k, fract(h * 13.0f)) - 0.5f);
+            p += out_from * (1.0f - (1.0f - dying) * (1.0f - dying)) * (0.5f + k);
+            size *= 1.0f - dying;
+        }
+        float3 centre = pose(p, limb, along, s);
+        world = pose(p + local * size, limb, along, s);
+        // The cave's light where the cube is, and its own orbs' violet.
+        float3 cells = float3(light_tex.get_width(), light_tex.get_height(), light_tex.get_depth());
+        float2 level = light_tex.sample(linear, (centre + 0.5f) / cells, metal::level(0.0f)).rg * 15.0f;
+        float3 light = cave_light(level, flicker);
+        float shade = axis == 1 ? (side > 0.0f ? 1.0f : 0.6f) : axis == 0 ? 0.82f : 0.7f;
+        float3 to_orbs = centre - pose(s.orb_centre.xyz, 0, 0.0f, s);
+        float shine = (0.8f + 1.2f * anger) * (1.0f - dying) * (0.35f + 0.65f * shade) * 0.16f / (1.0f + 7.0f * dot(to_orbs, to_orbs));
+        out.color = base * shade * light * SOAK + VIOLET * shine;
+    }
+    out.local = local;
+    out.position = camera.projection * camera.view * float4(world, 1.0f);
+    return out;
+}
+"""
+
+pub fn specter_vertex_msl() -> str { "$MSL_HEAD$LIGHT_MSL$SPECTER_VERTEX_MSL" }
+
+priv const SPECTER_FRAGMENT_MSL: str = """
+struct Inside { float4 position [[position]]; float3 color [[flat]]; float3 local; };
+
+fragment float4 fragment_main(Inside in [[stage_in]], constant float4 &mode_is [[buffer(0)]]) { // x
+    int mode = int(mode_is.x);
+    float3 rgb = in.color;
+    // whiter at the top
+    if (mode == 1) rgb = mix(in.color, float3(1.0f), 0.35f + 0.4f * dot(in.local + 0.5f, float3(0.1f, 0.5f, 0.1f)));
+    if (mode == 2) {
+        float fade = max(0.0f, 1.0f - length(in.local.xy) * 2.0f);
+        rgb = in.color * fade * fade;
+    }
+    return float4(rgb, 1.0f);
+}
+"""
+
+pub fn specter_fragment_msl() -> str { "$MSL_HEAD$SPECTER_FRAGMENT_MSL" }
+
+priv const UI_VERTEX_MSL: str = """
+struct Corner {
+    float2 pixel [[attribute(0)]]; // origin at the top left, y down
+    float2 atlas_uv [[attribute(1)]];
+    float4 vertex_color [[attribute(2)]];
+};
+struct Inside { float4 position [[position]]; float2 uv; float4 color; };
+
+vertex Inside vertex_main(Corner corner [[stage_in]], constant float4 &screen_size [[buffer(0)]]) { // xy
+    float2 p = corner.pixel / screen_size.xy * 2.0f - 1.0f;
+    Inside out;
+    out.position = float4(p.x, -p.y, 0.0f, 1.0f);
+    out.uv = corner.atlas_uv;
+    out.color = corner.vertex_color;
+    return out;
+}
+"""
+
+pub fn ui_vertex_msl() -> str { "$MSL_HEAD$UI_VERTEX_MSL" }
+
+priv const UI_FRAGMENT_MSL: str = """
+struct Inside { float4 position [[position]]; float2 uv; float4 color; };
+
+// brightness of every third pixel row on the CRT screen
+constant float SCANLINE = 0.6f;
+
+fragment float4 fragment_main(Inside in [[stage_in]],
+        constant float4 &crt [[buffer(0)]], // x: 1 on the CRT screen, 0 elsewhere; y: the picture's height
+        texture2d<float> atlas [[texture(0)]], sampler nearest [[sampler(0)]]) {
+    float4 texel = atlas.sample(nearest, in.uv);
+    float4 frag_color = in.color * texel;
+    // Emissive texels have alpha 200/255, and no glyph or rect does. They keep their own colour, and only the tint's alpha fades them.
+    // The test relies on the atlas being sampled with nearest filtering: linear would blend edge alphas into the range.
+    if (texel.a > 0.5f && texel.a < 0.9f) frag_color = float4(texel.rgb, in.color.a);
+    // The rows count from the bottom, but Metal's position from the top.
+    if (crt.x != 0.0f && int(crt.y - in.position.y) % 3 == 0) frag_color.rgb *= SCANLINE;
+    return frag_color;
+}
+"""
+
+pub fn ui_fragment_msl() -> str { "$MSL_HEAD$UI_FRAGMENT_MSL" }
+
+// One triangle that covers the screen, without vertex data.
+priv const POST_VERTEX_MSL: str = """
+vertex float4 vertex_main(uint vertex_id [[vertex_id]]) {
+    return float4(vertex_id == 1 ? 3.0f : -1.0f, vertex_id == 2 ? 3.0f : -1.0f, 0.0f, 1.0f);
+}
+"""
+
+pub fn post_vertex_msl() -> str { "$MSL_HEAD$POST_VERTEX_MSL" }
+
+priv const POST_FRAGMENT_MSL: str = """
+constant float3 LUMA = float3(0.2126f, 0.7152f, 0.0722f);
+constant float GREY = 0.75f;
+constant float DIM = 0.55f;
+constant float3 COLD = float3(0.85f, 0.95f, 1.15f);
+// Where the vignette starts and is black, as distance from the centre: 0 there, 1 in the corners.
+constant float2 VIGNETTE_WEAK = float2(0.55f, 1.0f);
+constant float2 VIGNETTE_FULL = float2(0.18f, 0.72f);
+
+fragment float4 fragment_main(float4 position [[position]],
+        // x, 0-1; every step below changes nothing at 0
+        constant float4 &darkness_is [[buffer(0)]],
+        texture2d<float> scene [[texture(0)]]) {
+    float darkness = darkness_is.x;
+    float3 rgb = scene.read(uint2(position.xy)).rgb;
+    rgb = mix(rgb, float3(dot(rgb, LUMA)), GREY * darkness);
+    rgb *= mix(1.0f, DIM, darkness);
+    rgb *= mix(float3(1.0f), COLD, darkness);
+    float distance = length(position.xy / float2(scene.get_width(), scene.get_height()) - 0.5f) * sqrt(2.0f);
+    float2 edges = mix(VIGNETTE_WEAK, VIGNETTE_FULL, darkness);
+    rgb *= 1.0f - darkness * smoothstep(edges.x, edges.y, distance);
+    return float4(rgb, 1.0f);
+}
+"""
+
+pub fn post_fragment_msl() -> str { "$MSL_HEAD$POST_FRAGMENT_MSL" }
+
+/// In the order in which a frame uses them: the first three draw into the offscreen picture, the others into the window's.
+@derive(Copy, Eq, Show)
+pub enum Pipeline { Voxel, Specter, Halo, Post, Held, BeamGlow, Flat }
+
+pub fn pipeline_spec(p: Pipeline) -> PipelineSpec {
+    let scene = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM
+    let window = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM
+    match p {
+        .Voxel => PipelineSpec {
+            vertex: voxel_vertex_msl()
+            fragment: voxel_fragment_msl()
+            vertex_uniforms: 2 // uniform_view; the chunk's offset
+            fragment_samplers: 2 // the atlas; the light
+            fragment_uniforms: 2 // the flicker; uniform_light_box
+            layout: .Model
+            depth: .TestAndWrite
+            cull: true
+            color_format: scene
+            has_depth: true
+        }
+        .Specter => specter_spec(.Off, .TestAndWrite, scene)
+        .Halo => specter_spec(.Added, .TestOnly, scene)
+        .Post => PipelineSpec {
+            vertex: post_vertex_msl()
+            fragment: post_fragment_msl()
+            fragment_samplers: 1 // the offscreen picture
+            fragment_uniforms: 1 // the darkness
+            layout: .Nothing
+            color_format: window
+        }
+        .Held => held_spec(.Off, window)
+        .BeamGlow => held_spec(.Added, window)
+        .Flat => PipelineSpec {
+            vertex: ui_vertex_msl()
+            fragment: ui_fragment_msl()
+            vertex_uniforms: 1 // the picture's size
+            fragment_samplers: 1 // the atlas
+            fragment_uniforms: 1 // crt, and the picture's height
+            layout: .Flat
+            blend: .Over
+            color_format: window
+        }
+    }
+}
+
+priv fn specter_spec(blend: Blend, depth: DepthUse, color_format: u32) -> PipelineSpec {
+    PipelineSpec {
+        vertex: specter_vertex_msl()
+        fragment: specter_fragment_msl()
+        vertex_samplers: 1 // the light
+        vertex_uniforms: 3 // uniform_view; uniform_specter; the mode
+        fragment_uniforms: 1 // the mode
+        layout: .Cubes
+        blend
+        depth
+        cull: true
+        color_format
+        has_depth: true
+    }
+}
+
+priv fn held_spec(blend: Blend, color_format: u32) -> PipelineSpec {
+    PipelineSpec {
+        vertex: held_vertex_msl()
+        fragment: held_fragment_msl()
+        vertex_uniforms: 1 // uniform_held
+        fragment_samplers: 1 // the atlas, or the blade's picture
+        fragment_uniforms: 1 // uniform_tint
+        layout: .Model
+        blend
+        depth: .TestAndWrite // the beam's glow too
+        cull: true
+        color_format
+        has_depth: true
+    }
+}

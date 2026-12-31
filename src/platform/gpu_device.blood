@@ -2,7 +2,8 @@ namespace cave
 
 // What the game draws with, made from SDL's GPU API: meshes, textures, samplers, pipelines and passes. What fails is said
 // on stderr here, with SDL's reason, so a caller only has to stop. SDL has no reason for a shader that doesn't compile: it
-// logs Metal's message itself.
+// logs Metal's message itself. A buffer that can't be allocated can't be reported at all: SDL's Metal driver logs it, but
+// still returns a handle.
 //
 // Each upload has its own transfer buffer and commands, submitted and released at once, and a changed mesh is a new one.
 // So nothing here is cycled: SDL never frees the copies that cycling makes, and a new game uploads everything in a row.
@@ -222,7 +223,10 @@ priv fn gpu_shader_create(d: GpuDevice, source: str, stage: u32, samplers: u32, 
         num_samplers: samplers
         num_uniform_buffers: uniforms
     })
-    if shader is .None { gpu_failed(if vertex { "create a vertex shader" } else { "create a fragment shader" }) }
+    if shader is .None {
+        // Not gpu_failed: SDL sets no error for this, so its last one would be about something else.
+        std.sys.Stdio.eprintln("GPU: couldn't create a ${if vertex { "vertex" } else { "fragment" }} shader: see SDL's message above")
+    }
     shader
 }
 

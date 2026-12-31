@@ -13,6 +13,19 @@ test "every shader source is pinned, byte for byte" {
     assert shader_text_hash(post_fragment_source()) == 0x280bbb1601f407e7
 }
 
+test "every Metal source is pinned, byte for byte" {
+    assert shader_text_hash(voxel_vertex_msl()) == 0xf8abba43b872dd0a
+    assert shader_text_hash(voxel_fragment_msl()) == 0x7cda0d8f4b3667ba
+    assert shader_text_hash(held_vertex_msl()) == 0x63a2acac72573517
+    assert shader_text_hash(held_fragment_msl()) == 0x1d3e27b243fec8b1
+    assert shader_text_hash(specter_vertex_msl()) == 0xa85a96b5063c458
+    assert shader_text_hash(specter_fragment_msl()) == 0x3c06c8d743f8a364
+    assert shader_text_hash(ui_vertex_msl()) == 0x9078579605814382
+    assert shader_text_hash(ui_fragment_msl()) == 0x3f1f50288aa70a80
+    assert shader_text_hash(post_vertex_msl()) == 0xa4e3a520773d89c0
+    assert shader_text_hash(post_fragment_msl()) == 0x6b9e113b39647c3b
+}
+
 test "the shaders' light numbers are light.blood's" {
     let light = voxel_fragment_source()
     assert light.contains("WARM_STRENGTH = ${WARM_STRENGTH}f;")
@@ -22,6 +35,48 @@ test "the shaders' light numbers are light.blood's" {
     let green = "${WARM_GREEN_DIM}f + ${WARM_GREEN_RISE}f * b * b"
     let blue = "${WARM_BLUE_DIM}f + ${WARM_BLUE_RISE}f * b * b"
     assert light.contains("vec3(1.0f, $green, $blue) * b * WARM_STRENGTH")
+}
+
+test "every Metal source has the entry point that its stage is asked for" {
+    for source in [voxel_vertex_msl(), held_vertex_msl(), specter_vertex_msl(), ui_vertex_msl(), post_vertex_msl()] {
+        assert source.contains(" vertex_main(")
+    }
+    for source in [voxel_fragment_msl(), held_fragment_msl(), specter_fragment_msl(), ui_fragment_msl(), post_fragment_msl()] {
+        assert source.contains(" fragment_main(")
+    }
+}
+
+test "the Metal shaders' light numbers are light.blood's" {
+    for light in [voxel_fragment_msl(), specter_vertex_msl()] {
+        assert light.contains("WARM_STRENGTH = ${WARM_STRENGTH}f;")
+        assert light.contains("GREEN_LIGHT = float3(${GREEN_LIGHT_R}f, ${GREEN_LIGHT_G}f, ${GREEN_LIGHT_B}f);")
+        assert light.contains("AMBIENT = float3(${AMBIENT_R}f, ${AMBIENT_G}f, ${AMBIENT_B}f);")
+        assert light.contains("FALLOFF = ${FALLOFF}f;")
+        let green = "${WARM_GREEN_DIM}f + ${WARM_GREEN_RISE}f * b * b"
+        let blue = "${WARM_BLUE_DIM}f + ${WARM_BLUE_RISE}f * b * b"
+        assert light.contains("float3(1.0f, $green, $blue) * b * WARM_STRENGTH")
+    }
+}
+
+priv fn assert_pipeline(p: Pipeline, layout: VertexLayout, blend: Blend, depth: DepthUse, cull: bool, scene: bool) {
+    let spec = pipeline_spec(p)
+    assert spec.layout == layout
+    assert spec.blend == blend
+    assert spec.depth == depth
+    assert spec.cull == cull
+    // The offscreen picture has OpenGL's RGBA8, the window the format that SDL gives it.
+    assert spec.color_format == (if scene { SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM } else { SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM })
+    assert spec.has_depth == (depth != .Off)
+}
+
+test "the pipelines draw as OpenGL is told to" {
+    assert_pipeline(.Voxel, .Model, .Off, .TestAndWrite, true, true)
+    assert_pipeline(.Specter, .Cubes, .Off, .TestAndWrite, true, true)
+    assert_pipeline(.Halo, .Cubes, .Added, .TestOnly, true, true)
+    assert_pipeline(.Post, .Nothing, .Off, .Off, false, false)
+    assert_pipeline(.Held, .Model, .Off, .TestAndWrite, true, false)
+    assert_pipeline(.BeamGlow, .Model, .Added, .TestAndWrite, true, false)
+    assert_pipeline(.Flat, .Flat, .Over, .Off, false, false)
 }
 
 priv fn shader_text_hash(s: str) -> u64 {
