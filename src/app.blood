@@ -33,6 +33,21 @@ pub fn App.hand_reset(mut a: App) {
     a.hand = HeldAnim { shown: held_sprite(a.sim.game) }
 }
 
+priv fn DigReport.beams(r: DigReport, g: Game) -> bool { beam_running(g.held == .Tool, r.button, r.in_reach, r.refused, r.fight) }
+
+// Draws what is in hand, and the blade once owned, in the light at the eye. False, said on stderr, on failure.
+priv fn App.hand_draw(a: App, f: GpuFrame, pose: HeldPose) -> bool needs { Gpu, std.sys.Stdio } {
+    let drill = pose.sprite < TOOL_TIERS
+    let heat = if drill { a.sim.combat.hot / OVERHEAT_TIME } else { 0.0 } // only a drill glows
+    let tint = a.sim.light.tint_at(block_containing(a.sim.camera.position), light_flicker(a.sim.game.game_time))
+    let beam = drill && (a.capture.beam || a.edit.report.beams(a.sim.game))
+    if !a.gfx.models.held_model_draw(f, a.post.depth, pose, tint, heat, beam) { return false }
+    if !a.sim.game.has_blade { return true }
+    let swing = if a.sim.combat.swing > 0.0 { 1.0 - a.sim.combat.swing / SWING_TIME } else { 0.0 }
+    // It walks with the right hand, but has no part in that hand's switches and sway.
+    a.gfx.blade.draw(a.gfx.models, f, a.post.depth, 0.0, a.hand.bob(), swing, tint)
+}
+
 // Moves the player, and returns how many metres over the ground.
 priv fn App.walk(mut a: App, dt: f32) -> f32 needs { Sdl } {
     let from = a.sim.player.position
@@ -107,14 +122,17 @@ priv fn App.carry_lamp(mut a: App) {
     light_set_player(mut a.sim.light, a.sim.world, block_containing(a.sim.camera.position), level)
 }
 
-// Draws the world as it is now, with the darkness effect. False, said on stderr, on failure.
-priv fn App.picture_draw(mut a: App, f: GpuFrame) -> bool needs { Gpu, std.sys.Stdio } {
+// Draws the world as it is now, with the darkness effect, and what is in hand, unless a menu hides it. False, said on stderr,
+// on failure.
+priv fn App.picture_draw(mut a: App, f: GpuFrame, pose: Option<HeldPose>) -> bool needs { Gpu, std.sys.Stdio } {
     if !a.post.fit(a.window.gpu, f.w, f.h) { return false }
     let .Some(pass) = a.post.begin(f.commands) else { return false }
     world_draw(f.commands, pass, a.gfx, a.light_texture, a.chunks, a.sim.world, a.sim.camera, a.sim.settings.fov,
         f.w.to_f32() / f.h.to_f32(), a.sim.game.game_time)
     Gpu.end_pass(pass)
-    a.post.end(f, std.f32.min(1.0 - a.sim.game.dark + a.session.flinch(), 1.0))
+    if !a.post.end(f, std.f32.min(1.0 - a.sim.game.dark + a.session.flinch(), 1.0)) { return false }
+    // Over the world, where the darkness effect doesn't touch it.
+    if pose is .Some(p) { a.hand_draw(f, p) } else { true }
 }
 
 // Without a picture, only the drawing is left out. The order matters. Edits and losing come before the light's upload, so that
@@ -132,8 +150,9 @@ priv fn App.frame(mut a: App, picture: Option<GpuFrame>, dt: f32) -> f32 needs {
     menu_step(mut a.sim.menu, dt)
     a.carry_lamp() // after a loss may have moved the player
     if !a.light_texture.sync(a.window.gpu, mut a.sim.light) { a.failed = true }
+    let pose: Option<HeldPose> = if a.sim.menu.open == .Closed { .Some(a.hand.step(a.sim.game, walked, dt)) } else { .None }
     if picture is .Some(f) {
-        if !a.picture_draw(f) { a.failed = true }
+        if !a.picture_draw(f, pose) { a.failed = true }
         if !Gpu.submit(f.commands) { // after a failure too: the window waits for its picture
             gpu_failed("submit a frame")
             a.failed = true

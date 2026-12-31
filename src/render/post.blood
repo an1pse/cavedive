@@ -7,8 +7,8 @@ pub struct Post {
     pipeline: GpuPipeline
     nearest: GpuSampler // SDL wants one, but the shader reads the pixels as they are
     color: GpuTexture
-    depth: GpuTexture
-    w: i32 // of both
+    depth: GpuTexture // the world's, then that of each hand: every pass that uses it starts by clearing it
+    w: i32 // of both, and of the frame's picture
     h: i32
 }
 

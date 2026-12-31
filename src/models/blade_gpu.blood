@@ -1,0 +1,34 @@
+namespace cave
+
+// The Severance Blade in the left hand: the owner's picture, extruded. Where it stands is blade_mvp in model.blood.
+
+@derive(Copy)
+pub struct Blade {
+    mesh: GpuMesh
+    picture: GpuTexture
+}
+
+/// Loads sev_blade.png. .None, said on stderr, if the game can't go on.
+pub fn Blade.init(d: GpuDevice) -> Option<Blade> needs { Sdl, Gpu, std.sys.Fs, std.sys.Stdio } {
+    let pixels = picture_load("sev_blade.png")?
+    let mesh = Mesh { items: [] }
+    let _ = sprite_extrude(mut mesh, pixels.rgba, pixels.width, pixels.height)
+    .Some(Blade {
+        mesh: gpu_mesh_create(d, mesh.items, VERTEX_FLOATS)?
+        picture: texture_create(d, pixels.rgba, pixels.width, pixels.height)?
+    })
+}
+
+/// In a pass of its own, so that what the right hand holds doesn't cut into it. depth has the picture's size; dx, dy and swing
+/// are blade_mvp's. False, said on stderr, on failure.
+pub fn Blade.draw(b: Blade, m: Models, f: GpuFrame, depth: GpuTexture, dx: f32, dy: f32, swing: f32, tint: V3) -> bool
+    needs { Gpu, std.sys.Stdio } {
+    // For the shading alone: the half turn of the pose, then y and z swapped, so that the face that looks at the player is the
+    // one lit in full.
+    let front_lit = Mat3 { col: [v3(-1.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), v3(0.0, -1.0, 0.0)] }
+    let .Some(pass) = m.held_pass_begin(f, depth, b.picture) else { return false }
+    let mvp = blade_mvp(f.w.to_f32() / f.h.to_f32(), dx, dy, swing)
+    held_part_draw(f.commands, pass, b.mesh, mvp, front_lit, uniform_tint(tint, 0.0))
+    Gpu.end_pass(pass)
+    true
+}

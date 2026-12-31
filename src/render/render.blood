@@ -55,21 +55,24 @@ pub fn frustum_sees(planes: [V4; 6], lo: V3, hi: V3) -> bool {
     true
 }
 
-/// What the world is drawn with.
+/// What draws the world and what is in it.
 pub struct Graphics {
     pub voxel: GpuPipeline
     pub atlas: GpuTexture
     pub nearest: GpuSampler
     pub models: Models
+    pub blade: Blade
 }
 
 /// .None, said on stderr, if the game can't go on.
 pub fn Graphics.init(d: GpuDevice) -> Option<Graphics> needs { Sdl, Gpu, std.sys.Fs, std.sys.Stdio } {
+    let atlas = atlas_load(d)?
+    let nearest = gpu_sampler_create(d, SDL_GPU_FILTER_NEAREST)?
     .Some(Graphics {
         voxel: gpu_pipeline_create(d, pipeline_spec(.Voxel))?
-        atlas: atlas_load(d)?
-        nearest: gpu_sampler_create(d, SDL_GPU_FILTER_NEAREST)?
-        models: Models.init(d)?
+        atlas, nearest
+        models: Models.init(d, atlas, nearest)?
+        blade: Blade.init(d)?
     })
 }
 
