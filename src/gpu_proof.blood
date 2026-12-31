@@ -488,7 +488,6 @@ priv const PROOF_FLICKER: f32 = 0.9
 /// The middle of the front of block i, of 4 in a row.
 priv fn proof_front(i: i32) -> V3 { v3((2 + i % 4).to_f32(), (5 - i / 4).to_f32(), 2.5) }
 
-/// The projection isn't Metal's yet: what is nearer than 0.2 is cut off, and nothing here is.
 priv fn proof_projection() -> Mat4 { mat4_perspective(radians(90.0), 1.0, 0.1, 100.0) }
 
 priv fn proof_view() -> Mat4 {

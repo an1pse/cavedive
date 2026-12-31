@@ -1,87 +1,60 @@
 namespace cave
 
-// The world is drawn offscreen between post_begin and post_end, then shown with the darkness effect.
+// The world is drawn offscreen, in the pass that Post.begin starts, then shown with the darkness effect by Post.end.
 
 @derive(Copy)
 pub struct Post {
-    pub framebuffer: u32
-    pub color: u32
-    pub depth: u32
-    pub shader: u32
-    pub vao: u32 // empty: the core profile draws nothing without one
-    pub darkness_uniform: i32
+    pipeline: GpuPipeline
+    nearest: GpuSampler // SDL wants one, but the shader reads the pixels as they are
+    color: GpuTexture
+    depth: GpuTexture
+    w: i32 // of both
+    h: i32
+}
+
+/// The offscreen colour and depth, at least 1x1. .None, said on stderr, if they can't be made.
+priv fn post_textures(d: GpuDevice, w: i32, h: i32) -> Option<(GpuTexture, GpuTexture)> needs { Gpu, std.sys.Stdio } {
+    let drawn_and_read = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER
+    let color = gpu_texture_create(d, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, drawn_and_read, w, h)?
+    let depth = gpu_texture_create(d, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, w, h)?
+    .Some((color, depth))
 }
 
 /// .None, said on stderr, if the game can't go on.
-pub fn post_init(px_w: i32, px_h: i32) -> Option<Post> needs { Gl, std.sys.Stdio } {
-    let shader = post_shader_create()?
-    let darkness_uniform = uniform_find(shader, "darkness")?
-    let vao = gl_gen_vertex_array()
-
-    let color = gl_gen_texture()
-    Gl.bind_texture(GL_TEXTURE_2D, color)
-    Gl.tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
-    Gl.tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
-    let depth = gl_gen_renderbuffer()
-    let framebuffer = gl_gen_framebuffer()
-    let post = Post { framebuffer, color, depth, shader, vao, darkness_uniform }
-    if !post.resize(px_w, px_h) { return .None }
-    .Some(post)
+pub fn post_init(d: GpuDevice, w: i32, h: i32) -> Option<Post> needs { Gpu, std.sys.Stdio } {
+    let pipeline = gpu_pipeline_create(d, pipeline_spec(.Post))?
+    let nearest = gpu_sampler_create(d, SDL_GPU_FILTER_NEAREST)?
+    let (color, depth) = post_textures(d, w, h)?
+    .Some(Post { pipeline, nearest, color, depth, w, h })
 }
 
-/// Gives the same texture and renderbuffer new storage; GL frees the old one. A size of zero is fine.
-/// False, said on stderr, if it can't be made: the game must stop.
-pub fn Post.resize(p: Post, px_w: i32, px_h: i32) -> bool needs { Gl, std.sys.Stdio } {
-    // A minimised window can have no pixels, but a framebuffer needs at least one.
-    let w = std.num.max(px_w, 1)
-    let h = std.num.max(px_h, 1)
-
-    while Gl.get_error() != GL_NO_ERROR {} // so that the check below sees only errors from here
-    Gl.active_texture(GL_TEXTURE0)
-    Gl.bind_texture(GL_TEXTURE_2D, p.color)
-    Gl.tex_image_2d(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, .None)
-    Gl.bind_renderbuffer(GL_RENDERBUFFER, p.depth)
-    Gl.renderbuffer_storage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h)
-
-    Gl.bind_framebuffer(GL_FRAMEBUFFER, p.framebuffer)
-    Gl.framebuffer_texture_2d(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, p.color, 0)
-    Gl.framebuffer_renderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, p.depth)
-    // Storage that can't be allocated leaves the old one attached, so the status alone isn't enough.
-    let status = Gl.check_framebuffer_status(GL_FRAMEBUFFER)
-    let error = Gl.get_error()
-    if status != GL_FRAMEBUFFER_COMPLETE || error != GL_NO_ERROR {
-        std.sys.Stdio.eprintln("POST FRAMEBUFFER ERROR: can't create it at ${w}x$h (status 0x${post_hex(status)}, error 0x${post_hex(error)})")
-        return false
-    }
-    Gl.bind_framebuffer(GL_FRAMEBUFFER, 0)
+/// Remakes the textures if the frame has another size than they have. False, said on stderr, if they can't be made: the game
+/// must stop.
+pub fn Post.fit(mut p: Post, d: GpuDevice, w: i32, h: i32) -> bool needs { Gpu, std.sys.Stdio } {
+    if p.w == w && p.h == h { return true }
+    let .Some((color, depth)) = post_textures(d, w, h) else { return false }
+    Gpu.release_texture(d, p.color) // SDL keeps them until the GPU is done with the last frame
+    Gpu.release_texture(d, p.depth)
+    p.color = color
+    p.depth = depth
+    p.w = w
+    p.h = h
     true
 }
 
-/// Four hex digits, as %04x of a GL code.
-priv fn post_hex(code: u32) -> str {
-    let digits = "0123456789abcdef"
-    let out = ""
-    for i in 0..4 {
-        let d = (code >> (12 - 4 * i.to_u32()) & 15).to_u64()
-        out.push(digits[d..d + 1])
-    }
-    out
+/// The world's pass, which starts black. .None, said on stderr, on failure.
+pub fn Post.begin(p: Post, commands: GpuCommands) -> Option<GpuPass> needs { Gpu, std.sys.Stdio } {
+    gpu_pass_begin(commands, p.color, .Clear, .Some(p.depth))
 }
 
-pub fn Post.begin(p: Post) needs { Gl } {
-    Gl.bind_framebuffer(GL_FRAMEBUFFER, p.framebuffer)
-}
-
-/// darkness 0 shows the world unchanged, 1 is the strongest.
-pub fn Post.end(p: Post, darkness: f32) needs { Gl } {
-    Gl.bind_framebuffer(GL_FRAMEBUFFER, 0)
-    Gl.use_program(p.shader)
-    Gl.uniform1f(p.darkness_uniform, darkness)
-    Gl.active_texture(GL_TEXTURE0)
-    Gl.bind_texture(GL_TEXTURE_2D, p.color)
-
-    Gl.disable(GL_DEPTH_TEST)
-    Gl.disable(GL_CULL_FACE)
-    Gl.bind_vertex_array(p.vao)
-    Gl.draw_arrays(GL_TRIANGLES, 0, 3)
+/// Shows the world in the frame's picture. darkness 0 leaves it unchanged, 1 is the strongest. False, said on stderr, on failure.
+pub fn Post.end(p: Post, f: GpuFrame, darkness: f32) -> bool needs { Gpu, std.sys.Stdio } {
+    let .Some(pass) = gpu_pass_begin(f.commands, f.target, .Replace, .None) else { return false }
+    let scene: [GpuTextureBinding; 1] = [GpuTextureBinding { texture: p.color.raw, sampler: p.nearest.raw }]
+    Gpu.bind_pipeline(pass, p.pipeline)
+    Gpu.bind_fragment_samplers(pass, 0, scene, 1)
+    Gpu.push_fragment_uniform(f.commands, 0, [darkness, 0.0, 0.0, 0.0], 16)
+    Gpu.draw(pass, 3, 1, 0, 0) // one triangle that covers the picture
+    Gpu.end_pass(pass)
+    true
 }

@@ -1,0 +1,56 @@
+namespace cave
+
+// The GPU copy of the light grids: red is warm light (placed lamps, the lantern, the lamp in hand), green the machine's.
+
+priv const LIGHT_LEVEL_TO_BYTE: u8 = 17 // 15 * 17 = 255
+
+@derive(Copy)
+pub struct LightTexture {
+    texture: GpuTexture
+    linear: GpuSampler
+}
+
+/// Holds nothing until upload_all. .None, said on stderr, if the game can't go on.
+pub fn LightTexture.init(d: GpuDevice) -> Option<LightTexture> needs { Gpu, std.sys.Stdio } {
+    let texture = gpu_volume_create(d, SDL_GPU_TEXTUREFORMAT_R8G8_UNORM, WORLD_BLOCKS, CHUNK_SIZE, WORLD_BLOCKS)?
+    .Some(LightTexture { texture, linear: gpu_sampler_create(d, SDL_GPU_FILTER_LINEAR)? })
+}
+
+/// For the shaders that light what they draw.
+pub fn LightTexture.binding(t: LightTexture) -> GpuTextureBinding {
+    GpuTextureBinding { texture: t.texture.raw, sampler: t.linear.raw }
+}
+
+// Copies an inclusive box of cells from the light grids into the texture. False, said on stderr, on failure.
+priv fn light_upload_box(t: LightTexture, d: GpuDevice, l: Light, lo: Cell, hi: Cell) -> bool needs { Gpu, std.sys.Stdio } {
+    let size = cell(hi.x - lo.x + 1, hi.y - lo.y + 1, hi.z - lo.z + 1)
+    if size.x <= 0 || size.y <= 0 || size.z <= 0 { return true }
+
+    let texels: Vec<u8> = Vec.filled(size.x.to_u64() * size.y.to_u64() * size.z.to_u64() * 2, 0)
+    let at: u64 = 0
+    for z in lo.z..=hi.z {
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                let fixed = l.get(LIGHT_FIXED, x, y, z)
+                let carried = l.get(LIGHT_PLAYER, x, y, z)
+                texels[at] = std.num.max(fixed, carried) * LIGHT_LEVEL_TO_BYTE
+                texels[at + 1] = l.get(LIGHT_GREEN, x, y, z) * LIGHT_LEVEL_TO_BYTE
+                at += 2
+            }
+        }
+    }
+
+    gpu_texture_upload(d, t.texture, lo, size, texels)
+}
+
+/// Uploads everything. False, said on stderr, on failure.
+pub fn LightTexture.upload_all(t: LightTexture, d: GpuDevice, mut l: Light) -> bool needs { Gpu, std.sys.Stdio } {
+    let _ = l.take_dirty() // the whole grid goes up now, so nothing stays pending
+    light_upload_box(t, d, l, cell(0, 0, 0), cell(WORLD_BLOCKS - 1, CHUNK_SIZE - 1, WORLD_BLOCKS - 1))
+}
+
+/// Uploads what changed since the last upload. False, said on stderr, on failure.
+pub fn LightTexture.sync(t: LightTexture, d: GpuDevice, mut l: Light) -> bool needs { Gpu, std.sys.Stdio } {
+    let dirty = l.take_dirty()
+    if dirty is .Some(box) { light_upload_box(t, d, l, box.lo, box.hi) } else { true }
+}

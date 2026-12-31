@@ -44,7 +44,7 @@ pub fn App.open_menu(mut a: App, kind: MenuKind) {
 }
 
 // Everything that the menus ask for, beyond buying and selling.
-priv fn App.menu_act(mut a: App, did: (MenuAction, Option<MenuSound>)) needs { Sdl, Gl, std.sys.Fs, std.sys.Stdio } {
+priv fn App.menu_act(mut a: App, did: (MenuAction, Option<MenuSound>)) needs { Sdl, Gpu, std.sys.Fs, std.sys.Stdio } {
     let (action, sound) = did
     if sound is .Some(heard) { a.rules.menu(a.audio.bank, heard) }
     match action {
@@ -110,7 +110,7 @@ pub fn App.pointer_update(mut a: App) needs { Sdl } {
     }
 }
 
-priv fn App.on_key_down(mut a: App, key: i32) needs { Sdl, Gl, std.sys.Fs, std.sys.Stdio } {
+priv fn App.on_key_down(mut a: App, key: i32) needs { Sdl, Gpu, std.sys.Fs, std.sys.Stdio } {
     if a.sim.menu.open != .Closed {
         a.menu_act(menu_key(mut a.sim.menu, mut a.sim.game, mut a.sim.settings, menu_key_of(key)))
     } else if key == SDL_SCANCODE_ESCAPE {
@@ -134,8 +134,7 @@ priv fn App.on_key_down(mut a: App, key: i32) needs { Sdl, Gl, std.sys.Fs, std.s
     }
 }
 
-/// False if the game can't go on.
-pub fn App.on_event(mut a: App, event: WindowEvent) -> bool needs { Sdl, Gl, std.sys.Fs, std.sys.Stdio } {
+pub fn App.on_event(mut a: App, event: WindowEvent) needs { Sdl, Gpu, std.sys.Fs, std.sys.Stdio } {
     let w = a.window.pixel_width
     let h = a.window.pixel_height
     match event {
@@ -146,7 +145,6 @@ pub fn App.on_event(mut a: App, event: WindowEvent) -> bool needs { Sdl, Gl, std
             if a.sim.menu.open == .Closed && !a.capture.active() { a.open_menu(.Pause) }
         }
         .FocusGained => a.audio.fade_to(1.0, 0.2)
-        .Resized { px_w, px_h } => return a.post.resize(px_w, px_h)
         .MouseButton { button } => a.on_mouse_button(button)
         .Clicked { at, again } => {
             a.menu_act(menu_click(mut a.sim.menu, mut a.sim.game, mut a.sim.settings, at, again, w, h))
@@ -161,5 +159,4 @@ pub fn App.on_event(mut a: App, event: WindowEvent) -> bool needs { Sdl, Gl, std
             a.sim.camera.mouse_dy += dy
         }
     }
-    true
 }

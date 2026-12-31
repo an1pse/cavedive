@@ -105,6 +105,14 @@ pub fn gpu_mesh_create(d: GpuDevice, data: [f32], floats_per_vertex: u64) -> Opt
     .Some(GpuMesh { buffer: .Some(buffer), vertices: (data.len() / floats_per_vertex).to_u32() })
 }
 
+/// Draws all of it with the pipeline and the uniforms that are set. An empty one draws nothing.
+pub fn GpuMesh.draw(m: GpuMesh, pass: GpuPass) needs { Gpu } {
+    let .Some(buffer) = m.buffer else { return }
+    let buffers: [GpuBufferBinding; 1] = [GpuBufferBinding { buffer: buffer.raw }]
+    Gpu.bind_vertex_buffers(pass, 0, buffers, 1)
+    Gpu.draw(pass, m.vertices, 1, 0, 0)
+}
+
 /// Also while the GPU still draws it: SDL waits with freeing it.
 pub fn GpuMesh.release(m: GpuMesh, d: GpuDevice) needs { Gpu } {
     if m.buffer is .Some(buffer) { Gpu.release_buffer(d, buffer) }

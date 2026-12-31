@@ -8,22 +8,34 @@ pub struct Blade {
     picture: u32
 }
 
+// Nearest filtering.
+priv fn blade_picture_create(rgba: [u8], w: i32, h: i32) -> u32 needs { Gl } {
+    let texture = gl_gen_texture()
+    Gl.bind_texture(GL_TEXTURE_2D, texture)
+    Gl.tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
+    Gl.tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
+    Gl.tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+    Gl.tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+    Gl.tex_image_2d(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, .Some(rgba))
+    texture
+}
+
 /// Loads sev_blade.png. .None, said on stderr, if the game can't go on.
 pub fn Blade.init() -> Option<Blade> needs { Sdl, Gl, std.sys.Fs, std.sys.Stdio } {
     let pixels = picture_load("sev_blade.png")?
-    let picture = texture_create(pixels.rgba, pixels.width, pixels.height)
+    let picture = blade_picture_create(pixels.rgba, pixels.width, pixels.height)
     let mesh = Mesh { items: [] }
     let _ = sprite_extrude(mut mesh, pixels.rgba, pixels.width, pixels.height)
     .Some(Blade { mesh: gpu_mesh_upload(move mesh), picture })
 }
 
 /// dx, dy and swing are blade_mvp's.
-pub fn Blade.draw(b: Blade, models: Models, dx: f32, dy: f32, swing: f32, tint: V3, px_w: i32, px_h: i32) needs { Gl } {
+pub fn Blade.draw(b: Blade, held: HeldGl, dx: f32, dy: f32, swing: f32, tint: V3, px_w: i32, px_h: i32) needs { Gl } {
     if px_w < 1 || px_h < 1 { return }
     // For the shading alone: the half turn of the pose, then y and z swapped, so that the face that looks at the player is the
     // one lit in full.
     let front_lit = Mat3 { col: [v3(-1.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), v3(0.0, -1.0, 0.0)] }
-    models.held_pass_begin(b.picture, tint)
-    models.held_part_draw(b.mesh, blade_mvp(px_w.to_f32() / px_h.to_f32(), dx, dy, swing), front_lit, 0.0)
+    held.held_pass_begin(b.picture, tint)
+    held.held_part_draw(b.mesh, blade_mvp(px_w.to_f32() / px_h.to_f32(), dx, dy, swing), front_lit, 0.0)
     held_pass_end()
 }

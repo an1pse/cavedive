@@ -1,29 +1,56 @@
 namespace cave
 
-// A capture's picture: a binary PPM of the viewport.
+// A capture's picture: a texture of the window's format, because the window's own can't be read, written as a binary PPM.
 
-/// pixels: w * h RGB triples, the bottom row first, as glReadPixels gives them.
-pub fn ppm_encode(w: i32, h: i32, pixels: Vec<u8>) -> Vec<u8> {
-    let out = std.bytes.Bytes.with_capacity(pixels.len() + 32)
-    out.push_str("P6\n$w $h\n255\n")
-    let row = w.to_u64() * 3
-    for i in 0..h.to_u64() {
-        let y = h.to_u64() - 1 - i
-        out.push_bytes(pixels.view_of()[y * row..(y + 1) * row])
-    }
-    std.bytes.Bytes.into_vec(move out)
+/// What a capture draws into. .None, said on stderr, if it can't be made.
+pub fn screenshot_texture(d: GpuDevice, w: i32, h: i32) -> Option<GpuTexture> needs { Gpu, std.sys.Stdio } {
+    gpu_texture_create(d, SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, w, h)
 }
 
-/// False, said on stderr, if the file can't be written.
-pub fn screenshot_write(path: str) -> bool needs { Gl, std.sys.Fs, std.sys.Stdio } {
-    let viewport: [i32; 4] = [0, 0, 0, 0]
-    Gl.get_integerv(GL_VIEWPORT, mut viewport)
-    let w = viewport[2]
-    let h = viewport[3]
-    let pixels: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 3, 0)
-    Gl.pixel_storei(GL_PACK_ALIGNMENT, 1)
-    Gl.read_pixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, mut pixels)
+/// pixels: blue, green, red and alpha of w * h pixels, the top row first, as Metal gives them.
+pub fn ppm_encode(w: i32, h: i32, pixels: Vec<u8>) -> Vec<u8> {
+    let out = std.bytes.of_str("P6\n$w $h\n255\n")
+    out.reserve(pixels.len() / 4 * 3)
+    for i in 0..pixels.len() / 4 {
+        out.push(pixels[4 * i + 2])
+        out.push(pixels[4 * i + 1])
+        out.push(pixels[4 * i])
+    }
+    out
+}
 
+/// The bytes of a texture, once everything submitted before is drawn. .None if SDL fails, and Gpu.get_error says why.
+priv fn screenshot_pixels(d: GpuDevice, picture: GpuTexture, w: i32, h: i32) -> Option<Vec<u8>> needs { Sdl, Gpu } {
+    let bytes = w.to_u64() * h.to_u64() * 4
+    let transfer = Gpu.create_transfer(d, GpuTransferInfo { usage: SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, size: bytes.to_u32() })?
+    defer Gpu.release_transfer(d, transfer)
+    let commands = Gpu.acquire_commands(d)?
+    let copy = Gpu.begin_copy(commands)
+    if copy is .Some(pass) {
+        let whole = GpuTextureRegion { texture: picture.raw, w: w.to_u32(), h: h.to_u32() }
+        Gpu.download_texture(pass, whole, GpuTextureTransfer { transfer_buffer: transfer.raw })
+        Gpu.end_copy(pass)
+    }
+    let fence = Gpu.submit_with_fence(commands)? // without a pass too: SDL wants every command buffer back
+    defer Gpu.release_fence(d, fence)
+    let fences: [GpuFence; 1] = [fence]
+    if copy is .None || !Gpu.wait_for_fences(d, true, fences, 1) { return .None }
+
+    let from = Gpu.map_transfer(d, transfer, false)
+    if from == 0 { return .None }
+    let pixels: Vec<u8> = Vec.filled(bytes, 0)
+    let _ = Sdl.memcpy(mut pixels, from, bytes)
+    Gpu.unmap_transfer(d, transfer)
+    .Some(pixels)
+}
+
+/// The picture is one of screenshot_texture. False, said on stderr, if the file can't be written.
+pub fn screenshot_write(d: GpuDevice, picture: GpuTexture, w: i32, h: i32, path: str) -> bool
+    needs { Sdl, Gpu, std.sys.Fs, std.sys.Stdio } {
+    let .Some(pixels) = screenshot_pixels(d, picture, w, h) else {
+        gpu_failed("read the capture back")
+        return false
+    }
     try {
         std.sys.Fs.write(path, ppm_encode(w, h, pixels))?
         true

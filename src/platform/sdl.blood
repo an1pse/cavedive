@@ -56,6 +56,7 @@ pub extern service Sdl {
     fn get_keyboard_state(numkeys: u64) -> u64 = "SDL_GetKeyboardState"; // pass 0; the address of SCANCODE_COUNT bools
     fn get_mouse_state(@ptr mut x: [f32], @ptr mut y: [f32]) -> u32 = "SDL_GetMouseState";
     fn get_ticks_ns() -> u64 = "SDL_GetTicksNS";
+    fn delay_ns(ns: u64) -> () = "SDL_DelayNS"; // at least that long
 
     fn get_base_path() -> Option<std.ffi.CStr> = "SDL_GetBasePath";
     fn get_pref_path(org: std.ffi.CStr, app: std.ffi.CStr) -> Option<std.ffi.CStr> = "SDL_GetPrefPath"; // free it
@@ -82,7 +83,10 @@ pub const SDL_GL_CONTEXT_PROFILE_MASK: i32 = 20
 pub const SDL_GL_CONTEXT_PROFILE_CORE: i32 = 1
 pub const SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG: i32 = 2
 pub const SDL_WINDOW_OPENGL: u64 = 0x2
+pub const SDL_WINDOW_OCCLUDED: u64 = 0x4
+pub const SDL_WINDOW_HIDDEN: u64 = 0x8
 pub const SDL_WINDOW_RESIZABLE: u64 = 0x20
+pub const SDL_WINDOW_MINIMIZED: u64 = 0x40
 pub const SDL_WINDOW_INPUT_FOCUS: u64 = 0x200
 pub const SDL_WINDOW_HIGH_PIXEL_DENSITY: u64 = 0x2000
 pub const SDL_NS_PER_MS: u64 = 1_000_000

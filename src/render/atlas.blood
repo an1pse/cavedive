@@ -2,7 +2,6 @@ namespace cave
 
 // Pictures, and the textures made of them.
 
-
 /// A PNG from the app bundle's Resources folder (elsewhere, from beside the program). .None, said on stderr, on failure.
 pub fn picture_load(name: str) -> Option<Picture> needs { Sdl, std.sys.Fs, std.sys.Stdio } {
     let base = sdl_base_path() ?? ""
@@ -22,20 +21,15 @@ pub fn picture_load(name: str) -> Option<Picture> needs { Sdl, std.sys.Fs, std.s
     .Some(picture)
 }
 
-/// Nearest filtering.
-pub fn texture_create(rgba: [u8], w: i32, h: i32) -> u32 needs { Gl } {
-    let texture = gl_gen_texture()
-    Gl.bind_texture(GL_TEXTURE_2D, texture)
-    Gl.tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
-    Gl.tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
-    Gl.tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
-    Gl.tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
-    Gl.tex_image_2d(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, .Some(rgba))
-    texture
+/// Red, green, blue and alpha of each pixel, the top row first. .None, said on stderr, on failure.
+pub fn texture_create(d: GpuDevice, rgba: [u8], w: i32, h: i32) -> Option<GpuTexture> needs { Gpu, std.sys.Stdio } {
+    let texture = gpu_texture_create(d, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER, w, h)?
+    if !gpu_texture_upload(d, texture, cell(0, 0, 0), cell(w, h, 1), rgba) { return .None }
+    .Some(texture)
 }
 
 /// The game can't draw without the atlas: .None, said on stderr, means it must stop.
-pub fn atlas_load() -> Option<u32> needs { Sdl, Gl, std.sys.Fs, std.sys.Stdio } {
+pub fn atlas_load(d: GpuDevice) -> Option<GpuTexture> needs { Sdl, Gpu, std.sys.Fs, std.sys.Stdio } {
     let picture = picture_load("atlas.png")?
     let w = picture.width
     let h = picture.height
@@ -43,5 +37,5 @@ pub fn atlas_load() -> Option<u32> needs { Sdl, Gl, std.sys.Fs, std.sys.Stdio } 
         std.sys.Stdio.eprintln("The texture atlas atlas.png is ${w}x$h, expected ${ATLAS_W}x$ATLAS_H")
         return .None
     }
-    .Some(texture_create(picture.rgba, w, h))
+    texture_create(d, picture.rgba, w, h)
 }

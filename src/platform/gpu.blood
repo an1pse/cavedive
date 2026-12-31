@@ -326,6 +326,7 @@ pub extern service Gpu {
     fn create_device(formats: u32, debug: bool, driver: Option<std.ffi.CStr>) -> Option<GpuDevice> = "SDL_CreateGPUDevice";
     fn destroy_device(device: GpuDevice) -> () = "SDL_DestroyGPUDevice";
     fn claim_window(device: GpuDevice, window: SdlWindow) -> bool = "SDL_ClaimWindowForGPUDevice"; // with vsync
+    fn window_format(device: GpuDevice, window: SdlWindow) -> u32 = "SDL_GetGPUSwapchainTextureFormat"; // of a claimed one
     fn release_window(device: GpuDevice, window: SdlWindow) -> () = "SDL_ReleaseWindowFromGPUDevice"; // waits for the GPU
 
     fn create_shader(device: GpuDevice, info: GpuShaderInfo) -> Option<GpuShader> = "SDL_CreateGPUShader";
@@ -416,7 +417,8 @@ pub const SDL_GPU_STOREOP_DONT_CARE: u32 = 1
 /// For `defer keep(array)`: the array lives until the block ends.
 pub fn keep<T>(_v: T) {}
 
-/// Waits until the window can take a picture, and gives it with its size. .None: draw nothing, but submit the commands.
+/// Waits until the window can take a picture, and gives it with its size, which can be 0. .None: SDL failed, and get_error says
+/// why. The commands must be submitted either way. A window that nobody can see gives a picture too: ask window_shows first.
 pub fn gpu_window_picture(commands: GpuCommands, window: SdlWindow) -> Option<(GpuTexture, u32, u32)> needs { Gpu } {
     let texture: [u64; 1] = [0]
     let w: [u32; 1] = [0]

@@ -37,18 +37,22 @@ pub fn aims_at_machine(s: Sim) -> bool {
     if hit is .Some(h) { block_is_machine(s.world.at(h.block)) } else { false }
 }
 
-pub fn App.rebuild_around(mut a: App, c: Cell) needs { Gl } {
-    for chunk in affected_chunks(c.x, c.z) { a.chunks.rebuild(a.sim.world, a.sim.beacons, chunk) }
+priv fn App.rebuild_chunk(mut a: App, chunk: u64) needs { Gpu, std.sys.Stdio } {
+    if !a.chunks.rebuild(a.window.gpu, a.sim.world, a.sim.beacons, chunk) { a.failed = true }
 }
 
-priv fn App.rebuild_ladder(mut a: App, l: Ladder) needs { Gl } {
-    for chunk in ladder_affected_chunks(l) { a.chunks.rebuild(a.sim.world, a.sim.beacons, chunk) }
+pub fn App.rebuild_around(mut a: App, c: Cell) needs { Gpu, std.sys.Stdio } {
+    for chunk in affected_chunks(c.x, c.z) { a.rebuild_chunk(chunk) }
+}
+
+priv fn App.rebuild_ladder(mut a: App, l: Ladder) needs { Gpu, std.sys.Stdio } {
+    for chunk in ladder_affected_chunks(l) { a.rebuild_chunk(chunk) }
 }
 
 /// Holding the left button digs the block under the crosshair, or with the drill in hand fights the specter there, which
 /// comes before the block behind it. With a ladder or a beacon in hand, the crosshair says instead whether a click would
 /// place it, and leaves the digging to be seen in the world.
-pub fn App.edit_update(mut a: App, dt: f32) needs { Sdl, Gl } {
+pub fn App.edit_update(mut a: App, dt: f32) needs { Sdl, Gpu, std.sys.Stdio } {
     let (buttons, _, _) = sdl_mouse_state()
     let pressed = buttons & SDL_BUTTON_LMASK != 0
     if a.sim.menu.open != .Closed {
@@ -93,7 +97,7 @@ pub fn App.edit_update(mut a: App, dt: f32) needs { Sdl, Gl } {
 }
 
 // Planned afresh at the click: ladder_place trusts the plan to fit the world as it is.
-priv fn App.place_ladder_in_hand(mut a: App) needs { Gl } {
+priv fn App.place_ladder_in_hand(mut a: App) needs { Gpu, std.sys.Stdio } {
     let .Some(plan) = ladder_plan_for(a.sim, a.sim.camera.position, a.sim.camera.front, a.sim.player.position) else { return }
     if !ladder_place(mut a.sim, plan) { return }
     a.rules.placed(a.audio.bank, plan.ladder.start, plan.ladder.kind, 0)
@@ -103,7 +107,7 @@ priv fn App.place_ladder_in_hand(mut a: App) needs { Gl } {
 /// Right click places what is in hand, a lamp against the face under the crosshair, a ladder or a beacon, and does nothing
 /// with the tool. Once owned, the blade strikes instead at a specter, and swings at nothing with the tool in hand.
 /// With the debug switch, middle click places stone.
-pub fn App.on_mouse_button(mut a: App, button: u8) needs { Gl } {
+pub fn App.on_mouse_button(mut a: App, button: u8) needs { Gpu, std.sys.Stdio } {
     if a.sim.menu.open != .Closed { return }
     let right = button == SDL_BUTTON_RIGHT
     if right && a.sim.game.has_blade {

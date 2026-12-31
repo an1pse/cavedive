@@ -82,14 +82,14 @@ priv fn App.set_bad_save_aside(mut a: App, path: str) needs { Sdl } {
 }
 
 // Puts the player at the spawn point, facing the machine, with a floor to stand on.
-priv fn App.respawn(mut a: App) needs { Gl } {
+priv fn App.respawn(mut a: App) needs { Gpu, std.sys.Stdio } {
     if spawn_floor_mend(mut a.sim) is .Some(floor) { a.rebuild_around(floor) }
     a.sim.camera.init()
     player_spawn(mut a.sim.player, mut a.sim.camera, spawn_point())
 }
 
 // The machine takes its fee, the carried mineral stays in a cache at the feet, and the player starts again.
-priv fn App.lose(mut a: App) needs { Gl } {
+priv fn App.lose(mut a: App) needs { Gpu, std.sys.Stdio } {
     a.rules.lost(a.audio.bank)
     let fell = block_containing(a.sim.player.position)
     for changed in loss_settle(mut a.sim, fell) { a.rebuild_around(changed) }
@@ -101,7 +101,7 @@ priv fn App.lose(mut a: App) needs { Gl } {
 
 /// In claimed territory at the eye the dark meter refills. Elsewhere the lantern burns fuel, and without any light of
 /// the player's own the meter drains.
-pub fn App.survival_update(mut a: App, dt: f32) needs { Gl } {
+pub fn App.survival_update(mut a: App, dt: f32) needs { Gpu, std.sys.Stdio } {
     let eye = block_containing(a.sim.camera.position)
     let claimed = territory_claimed(a.sim.light, a.sim.world, eye.x, eye.y, eye.z)
     a.sim.game.survive(claimed, a.session.hurt > 0.0, dt)
@@ -129,7 +129,7 @@ priv fn App.begin_session(mut a: App) needs { Sdl } {
     a.rules.reset(a.sim.world, session_seed())
 }
 
-priv fn App.new_game(mut a: App) needs { Gl } {
+priv fn App.new_game(mut a: App) needs { Gpu, std.sys.Stdio } {
     a.sim.world.generate(WORLD_SEED)
     a.sim.caches.clear()
     a.sim.ladders.clear()
@@ -158,7 +158,7 @@ priv fn App.load_game(mut a: App) -> bool needs { Sdl, std.sys.Fs } {
 }
 
 /// Finds the save's path, then loads the save or starts a new game.
-pub fn App.session_start(mut a: App) needs { Sdl, Gl, std.sys.Fs } {
+pub fn App.session_start(mut a: App) needs { Sdl, Gpu, std.sys.Fs, std.sys.Stdio } {
     a.find_save_path()
     if a.session.settings_path is .Some(path) { a.sim.settings = settings_read(path) }
     a.session.saved_settings = a.sim.settings
@@ -167,7 +167,7 @@ pub fn App.session_start(mut a: App) needs { Sdl, Gl, std.sys.Fs } {
 }
 
 /// Deletes the save and starts a new game. upload_world must follow.
-pub fn App.session_restart(mut a: App) needs { Sdl, Gl } {
+pub fn App.session_restart(mut a: App) needs { Sdl, Gpu, std.sys.Stdio } {
     a.audio.fade_out_now(mut a.rules.mixer, a.sim.settings.volume) // the world's rebuild stalls the frame loop
     if a.session.save_path is .Some(path) {
         if !sdl_remove_path(path) { sdl_log("Couldn't delete the old save: ${sdl_error()}") } // no save to delete is fine
@@ -177,11 +177,12 @@ pub fn App.session_restart(mut a: App) needs { Sdl, Gl } {
 }
 
 /// Sends the whole world to the GPU, after it was replaced.
-pub fn App.upload_world(mut a: App) needs { Sdl, Gl, std.sys.Stdio } {
+pub fn App.upload_world(mut a: App) needs { Sdl, Gpu, std.sys.Stdio } {
     app_say("Meshing Chunks...")
-    a.light_texture.upload_all(mut a.sim.light)
-    let vertices = a.chunks.rebuild_all(a.sim.world, a.sim.beacons)
-    app_say("Chunks Built! $vertices vertices. Firing up world.")
+    let lit = a.light_texture.upload_all(a.window.gpu, mut a.sim.light)
+    let vertices = a.chunks.rebuild_all(a.window.gpu, a.sim.world, a.sim.beacons)
+    if vertices is .Some(n) { app_say("Chunks Built! $n vertices. Firing up world.") }
+    if !lit || vertices is .None { a.failed = true }
     // Mouse motion from the seconds this took must not turn the new view.
     Sdl.pump_events()
     Sdl.flush_event(SDL_EVENT_MOUSE_MOTION)

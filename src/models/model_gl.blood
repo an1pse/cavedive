@@ -6,7 +6,45 @@ namespace cave
 priv const BEAM_CORE: f32 = 0.012 // half widths, in blocks
 priv const BEAM_GLOW: f32 = 0.03
 
-/// A model on the GPU.
+/// The world's own models.
+pub struct Models {
+    machine: GpuMesh
+    room_light: GpuMesh
+}
+
+/// A model on the GPU: built once around its own origin.
+priv fn models_whole(d: GpuDevice, id: ModelId) -> Option<GpuMesh> needs { Gpu, std.sys.Stdio } {
+    let mesh = Mesh { items: [] }
+    let _ = model_emit(mut mesh, id, 0, V3 {})
+    gpu_mesh_create(d, mesh.items, VERTEX_FLOATS)
+}
+
+/// .None, said on stderr, if the game can't go on.
+pub fn Models.init(d: GpuDevice) -> Option<Models> needs { Gpu, std.sys.Stdio } {
+    .Some(Models { machine: models_whole(d, .Machine)?, room_light: models_whole(d, .RoomLight)? })
+}
+
+// The machine's cells are solid, so light never reaches them: with the light box on, the shader samples light as
+// light_sample_point does, from the cell that a face inside the box looks out into.
+pub fn Models.machine_draw(m: Models, commands: GpuCommands, pass: GpuPass, w: World) needs { Gpu } {
+    let at = w.machine_origin.to_v3()
+    // The outer bounds of the 27 solid cells.
+    let box = uniform_light_box(true, v3(at.x - 0.5, at.y - 0.5, at.z - 0.5), v3(at.x + 2.5, at.y + 2.5, at.z + 2.5))
+    Gpu.push_fragment_uniform(commands, 1, box, 32)
+    voxel_mesh_draw(commands, pass, m.machine, at)
+    Gpu.push_fragment_uniform(commands, 1, uniform_light_box(false, V3 {}, V3 {}), 32)
+}
+
+// A fixture in each light's cell, unless something fills it.
+pub fn Models.room_lights_draw(m: Models, commands: GpuCommands, pass: GpuPass, w: World) needs { Gpu } {
+    for i in 0..ROOM_LIGHTS {
+        let c = w.room_lights[i]
+        if w.at(c) == AIR { voxel_mesh_draw(commands, pass, m.room_light, c.to_v3()) }
+    }
+}
+
+// --- What is in hand still draws with OpenGL, and nothing calls it.
+
 @derive(Copy)
 pub struct GlMesh {
     pub vao: u32 = 0
@@ -14,10 +52,8 @@ pub struct GlMesh {
     pub vertices: i32 = 0
 }
 
-pub struct Models {
+pub struct HeldGl {
     atlas: u32
-    machine: GlMesh
-    room_light: GlMesh
     held_body: Vec<GlMesh> // by the place in ALL_MODELS; empty for the world's models
     held_emitter: Vec<GlMesh> // empty for all but the drills
     beam: GlMesh // a box of half width 1 around the way from the origin to (0, 0, -1)
@@ -50,24 +86,14 @@ pub fn gpu_mesh_upload(move mesh: Mesh) -> GlMesh needs { Gl } {
     GlMesh { vao, vbo, vertices: (mesh.items.len() / VERTEX_FLOATS).to_i32() }
 }
 
-priv fn models_whole(id: ModelId) -> GlMesh needs { Gl } {
-    let mesh = Mesh { items: [] }
-    let _ = model_emit(mut mesh, id, 0, V3 {})
-    gpu_mesh_upload(move mesh)
-}
-
 priv fn models_part(id: ModelId, emitter: bool) -> GlMesh needs { Gl } {
     let mesh = Mesh { items: [] }
     if model_emit_part(mut mesh, id, emitter) == 0 { return GlMesh {} }
     gpu_mesh_upload(move mesh)
 }
 
-/// Builds the GPU buffers of the machine, the room light, the held models and the beam; after the atlas.
-/// .None, said on stderr, if the game can't go on.
-pub fn Models.init(atlas: u32) -> Option<Models> needs { Gl, std.sys.Stdio } {
-    let machine = models_whole(.Machine)
-    let room_light = models_whole(.RoomLight)
-
+/// Builds the GPU buffers of the held models and the beam; after the atlas. .None, said on stderr, if the game can't go on.
+pub fn HeldGl.init(atlas: u32) -> Option<HeldGl> needs { Gl, std.sys.Stdio } {
     let held_body: Vec<GlMesh> = []
     let held_emitter: Vec<GlMesh> = []
     for i in 0..ALL_MODELS.len() {
@@ -84,8 +110,8 @@ pub fn Models.init(atlas: u32) -> Option<Models> needs { Gl, std.sys.Stdio } {
     let beam = gpu_mesh_upload(move mesh)
 
     let held_shader = held_shader_create()?
-    .Some(Models {
-        atlas, machine, room_light, held_body, held_emitter, beam, held_shader
+    .Some(HeldGl {
+        atlas, held_body, held_emitter, beam, held_shader
         mvp_uniform: uniform_find(held_shader, "mvp")?
         rotation_uniform: uniform_find(held_shader, "model_rotation")?
         tint_uniform: uniform_find(held_shader, "tint")?
@@ -93,35 +119,8 @@ pub fn Models.init(atlas: u32) -> Option<Models> needs { Gl, std.sys.Stdio } {
     })
 }
 
-// The machine's cells are solid, so light never reaches them: with the light box on, the shader samples light as
-// light_sample_point does, from the cell that a face inside the box looks out into.
-pub fn Models.machine_draw(m: Models, s: VoxelShader, w: World) needs { Gl } {
-    let at = w.machine_origin.to_v3()
-    // The outer bounds of the 27 solid cells.
-    let box = uniform_light_box(true, v3(at.x - 0.5, at.y - 0.5, at.z - 0.5), v3(at.x + 2.5, at.y + 2.5, at.z + 2.5))
-    let offset: [f32; 3] = [at.x, at.y, at.z]
-    Gl.uniform3fv(s.chunk_offset, 1, offset)
-    Gl.uniform1i(s.light_box_on, 1)
-    Gl.uniform3fv(s.light_box_min, 1, box[0..3])
-    Gl.uniform3fv(s.light_box_max, 1, box[4..7])
-    Gl.bind_vertex_array(m.machine.vao)
-    Gl.draw_arrays(GL_TRIANGLES, 0, m.machine.vertices)
-    Gl.uniform1i(s.light_box_on, 0)
-}
-
-// A fixture in each light's cell, unless something fills it.
-pub fn Models.room_lights_draw(m: Models, s: VoxelShader, w: World) needs { Gl } {
-    Gl.bind_vertex_array(m.room_light.vao)
-    for i in 0..ROOM_LIGHTS {
-        let c = w.room_lights[i]
-        if w.at(c) != AIR { continue }
-        Gl.uniform3f(s.chunk_offset, c.x.to_f32(), c.y.to_f32(), c.z.to_f32())
-        Gl.draw_arrays(GL_TRIANGLES, 0, m.room_light.vertices)
-    }
-}
-
 /// Clears the depth buffer, so that no wall cuts into what follows.
-pub fn Models.held_pass_begin(m: Models, texture: u32, tint: V3) needs { Gl } {
+pub fn HeldGl.held_pass_begin(m: HeldGl, texture: u32, tint: V3) needs { Gl } {
     Gl.clear(GL_DEPTH_BUFFER_BIT)
     Gl.enable(GL_DEPTH_TEST)
     Gl.enable(GL_CULL_FACE)
@@ -133,7 +132,7 @@ pub fn Models.held_pass_begin(m: Models, texture: u32, tint: V3) needs { Gl } {
     Gl.uniform3fv(m.tint_uniform, 1, uniform_tint(tint, 0.0)[0..3]) // each part sets its own heat
 }
 
-pub fn Models.held_part_draw(m: Models, part: GlMesh, mvp: Mat4, normals: Mat3, heat: f32) needs { Gl } {
+pub fn HeldGl.held_part_draw(m: HeldGl, part: GlMesh, mvp: Mat4, normals: Mat3, heat: f32) needs { Gl } {
     let h = uniform_held(mvp, normals)
     let rotation: [f32; 9] = [h[16], h[17], h[18], h[20], h[21], h[22], h[24], h[25], h[26]] // GL takes them without the gaps
     Gl.uniform_matrix4fv(m.mvp_uniform, 1, false, h[0..16])
@@ -149,7 +148,7 @@ pub fn held_pass_end() needs { Gl } {
 }
 
 // Its light is only painted: a core, and a glow added over it. Both at full heat, which takes nothing from the light around.
-priv fn models_beam_draw(m: Models, id: ModelId, aspect: f32, p: HeldPose) needs { Gl } {
+priv fn models_beam_draw(m: HeldGl, id: ModelId, aspect: f32, p: HeldPose) needs { Gl } {
     m.held_part_draw(m.beam, held_beam_mvp(id, aspect, p.dx, p.dy, BEAM_CORE), Mat3.identity(), 1.0)
     Gl.enable(GL_BLEND)
     Gl.blend_func(GL_ONE, GL_ONE)
@@ -159,7 +158,7 @@ priv fn models_beam_draw(m: Models, id: ModelId, aspect: f32, p: HeldPose) needs
 
 /// What is in hand, after the darkness pass; the HUD goes in front. heat, 0 to 1, makes a drill's emitter glow. beam_on draws
 /// the beam from it to the crosshair.
-pub fn Models.held_model_draw(m: Models, p: HeldPose, tint: V3, heat: f32, beam_on: bool, px_w: i32, px_h: i32) needs { Gl } {
+pub fn HeldGl.held_model_draw(m: HeldGl, p: HeldPose, tint: V3, heat: f32, beam_on: bool, px_w: i32, px_h: i32) needs { Gl } {
     if px_w < 1 || px_h < 1 { return }
     if p.sprite < 0 || p.sprite >= (ALL_MODELS.len() - 5).to_i32() { return }
     let index = 5 + p.sprite.to_u64()
