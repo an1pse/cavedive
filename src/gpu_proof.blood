@@ -1,0 +1,193 @@
+namespace cave
+
+// A program of its own that proves the route from Blood to Metal: a triangle whose colour is a uniform, in a window and in
+// a texture that is read back.
+//   blood build cave.gpu_proof -o build/gpu_proof
+//   build/gpu_proof [out.ppm]    shows the window for 2 seconds, prints the texture's centre pixel, and saves the texture
+
+priv const PROOF_SHOWN: u64 = 2 * SDL_NS_PER_SECOND
+priv const PROOF_SIZE: u32 = 64
+priv const PROOF_BYTES: u32 = PROOF_SIZE * PROOF_SIZE * 4
+
+priv const PROOF_MSL: str = """
+#include <metal_stdlib>
+using namespace metal;
+
+struct Corner { float2 position [[attribute(0)]]; };
+
+vertex float4 vertex_main(Corner corner [[stage_in]]) {
+    return float4(corner.position, 0.0, 1.0);
+}
+
+fragment float4 fragment_main(constant float4 &color [[buffer(0)]]) {
+    return color;
+}
+"""
+
+priv fn proof_shader(d: GpuDevice, stage: u32, entry: std.ffi.CStr, uniforms: u32) -> Option<GpuShader> needs { Gpu } {
+    let code = std.bytes.of_str(PROOF_MSL)
+    defer keep(code)
+    Gpu.create_shader(d, GpuShaderInfo {
+        code_size: code.len()
+        code: Gpu.code_address(code, 0, 0)
+        entrypoint: entry.as_ptr()
+        format: SDL_GPU_SHADERFORMAT_MSL
+        stage
+        num_uniform_buffers: uniforms
+    })
+}
+
+priv fn proof_pipeline(d: GpuDevice) -> Option<GpuPipeline> needs { Gpu } {
+    let .Some(vertex) = proof_shader(d, SDL_GPU_SHADERSTAGE_VERTEX, c"vertex_main", 0) else { return .None }
+    defer Gpu.release_shader(d, vertex)
+    let .Some(fragment) = proof_shader(d, SDL_GPU_SHADERSTAGE_FRAGMENT, c"fragment_main", 1) else { return .None }
+    defer Gpu.release_shader(d, fragment)
+
+    let buffers: Vec<GpuVertexBuffer> = [GpuVertexBuffer { pitch: 8 }]
+    defer keep(buffers)
+    let attributes: Vec<GpuVertexAttribute> = [GpuVertexAttribute { format: SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2 }]
+    defer keep(attributes)
+    let formats: Vec<GpuColorTargetFormat> = [GpuColorTargetFormat { format: SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM }]
+    defer keep(formats)
+    Gpu.create_pipeline(d, GpuPipelineInfo {
+        vertex_shader: vertex.raw
+        fragment_shader: fragment.raw
+        vertex_input_state: GpuVertexInput {
+            vertex_buffer_descriptions: Gpu.vertex_buffers_address(buffers, 0, 0)
+            num_vertex_buffers: 1
+            vertex_attributes: Gpu.vertex_attributes_address(attributes, 0, 0)
+            num_vertex_attributes: 1
+        }
+        rasterizer_state: GpuRasterizer { cull_mode: SDL_GPU_CULLMODE_BACK, enable_depth_clip: true }
+        target_info: GpuPipelineTargets {
+            color_target_descriptions: Gpu.color_formats_address(formats, 0, 0)
+            num_color_targets: 1
+        }
+    })
+}
+
+/// The triangle's corners in a vertex buffer, point up.
+priv fn proof_mesh(d: GpuDevice) -> Option<GpuBuffer> needs { Gpu } {
+    let corners: [f32; 6] = [0.0, 0.8, -0.8, -0.8, 0.8, -0.8]
+    let bytes: u32 = 24
+    let .Some(transfer) = Gpu.create_transfer(d, GpuTransferInfo { usage: SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size: bytes }) else { return .None }
+    defer Gpu.release_transfer(d, transfer)
+    let to = Gpu.map_transfer(d, transfer, false)
+    if to == 0 { return .None }
+    let _ = Gpu.copy_floats_in(to, corners, bytes.to_u64())
+    Gpu.unmap_transfer(d, transfer)
+
+    let .Some(buffer) = Gpu.create_buffer(d, GpuBufferInfo { usage: SDL_GPU_BUFFERUSAGE_VERTEX, size: bytes }) else { return .None }
+    let .Some(commands) = Gpu.acquire_commands(d) else { return .None }
+    let .Some(copy) = Gpu.begin_copy(commands) else { return .None }
+    Gpu.upload_buffer(copy, GpuTransferLocation { transfer_buffer: transfer.raw }, GpuBufferRegion { buffer: buffer.raw, size: bytes }, false)
+    Gpu.end_copy(copy)
+    if Gpu.submit(commands) { .Some(buffer) } else { .None }
+}
+
+priv fn proof_draw(commands: GpuCommands, target: GpuTexture, pipeline: GpuPipeline, mesh: GpuBuffer) -> bool needs { Gpu } {
+    let colors: [GpuColorTarget; 1] = [GpuColorTarget { texture: target.raw, clear_color: [0.1, 0.1, 0.2, 1.0], load_op: SDL_GPU_LOADOP_CLEAR }]
+    let .Some(pass) = Gpu.begin_pass(commands, colors, 1, .None) else { return false }
+    let buffers: [GpuBufferBinding; 1] = [GpuBufferBinding { buffer: mesh.raw }]
+    let color: [f32; 4] = [1.0, 0.5, 0.0, 1.0]
+    Gpu.bind_pipeline(pass, pipeline)
+    Gpu.bind_vertex_buffers(pass, 0, buffers, 1)
+    Gpu.push_fragment_uniform(commands, 0, color, 16)
+    Gpu.draw(pass, 3, 1, 0, 0)
+    Gpu.end_pass(pass)
+    true
+}
+
+priv fn proof_show(d: GpuDevice, window: SdlWindow, pipeline: GpuPipeline, mesh: GpuBuffer) -> bool needs { Sdl, Gpu } {
+    let end = Sdl.get_ticks_ns() + PROOF_SHOWN
+    while Sdl.get_ticks_ns() < end {
+        while sdl_poll() is .Some(event) {
+            if event == SdlEvent.Quit { return true }
+        }
+        let .Some(commands) = Gpu.acquire_commands(d) else { return false }
+        let picture = gpu_window_picture(commands, window)
+        let drawn = if picture is .Some((texture, _, _)) { proof_draw(commands, texture, pipeline, mesh) } else { false }
+        if !Gpu.submit(commands) || !drawn { return false }
+    }
+    true
+}
+
+/// The texture after drawing into it: blue, green, red and alpha of each pixel, rows from the top.
+priv fn proof_read_back(d: GpuDevice, pipeline: GpuPipeline, mesh: GpuBuffer) -> Option<Vec<u8>> needs { Sdl, Gpu } {
+    let .Some(texture) = Gpu.create_texture(d, GpuTextureInfo {
+        format: SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM
+        usage: SDL_GPU_TEXTUREUSAGE_COLOR_TARGET
+        width: PROOF_SIZE
+        height: PROOF_SIZE
+    }) else { return .None }
+    defer Gpu.release_texture(d, texture)
+    let .Some(transfer) = Gpu.create_transfer(d, GpuTransferInfo { usage: SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, size: PROOF_BYTES }) else { return .None }
+    defer Gpu.release_transfer(d, transfer)
+
+    let .Some(commands) = Gpu.acquire_commands(d) else { return .None }
+    if !proof_draw(commands, texture, pipeline, mesh) { return .None }
+    let .Some(copy) = Gpu.begin_copy(commands) else { return .None }
+    Gpu.download_texture(copy, GpuTextureRegion { texture: texture.raw, w: PROOF_SIZE, h: PROOF_SIZE }, GpuTextureTransfer { transfer_buffer: transfer.raw })
+    Gpu.end_copy(copy)
+    let .Some(fence) = Gpu.submit_with_fence(commands) else { return .None }
+    defer Gpu.release_fence(d, fence)
+    let fences: [GpuFence; 1] = [fence]
+    if !Gpu.wait_for_fences(d, true, fences, 1) { return .None }
+
+    let from = Gpu.map_transfer(d, transfer, false)
+    if from == 0 { return .None }
+    let pixels: Vec<u8> = Vec.filled(PROOF_BYTES.to_u64(), 0)
+    let _ = Sdl.memcpy(mut pixels, from, PROOF_BYTES.to_u64())
+    Gpu.unmap_transfer(d, transfer)
+    .Some(pixels)
+}
+
+priv fn proof_save(path: str, pixels: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = std.bytes.of_str("P6\n$PROOF_SIZE $PROOF_SIZE\n255\n")
+    let i: u64 = 0
+    while i < pixels.len() {
+        out.push(pixels[i + 2])
+        out.push(pixels[i + 1])
+        out.push(pixels[i])
+        i += 4
+    }
+    std.sys.Fs.write(path, out)?
+}
+
+priv fn proof_failed(what: str) -> u8 needs { Sdl, std.sys.Stdio } {
+    std.sys.Stdio.eprintln("$what: ${sdl_error()}")
+    1
+}
+
+pub fn proof_run() -> u8 needs { Sdl, Gpu, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if !Sdl.init(SDL_INIT_VIDEO) { return proof_failed("SDL") }
+    defer Sdl.quit()
+    let .Some(window) = sdl_create_window("gpu proof", 640, 480, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY) else {
+        return proof_failed("window")
+    }
+    defer Sdl.destroy_window(window)
+    // true: SDL and Metal check every call.
+    let .Some(d) = Gpu.create_device(SDL_GPU_SHADERFORMAT_MSL, true, .None) else { return proof_failed("device") }
+    defer Gpu.destroy_device(d)
+    if !Gpu.claim_window(d, window) { return proof_failed("claim") }
+    defer Gpu.release_window(d, window)
+
+    let .Some(pipeline) = proof_pipeline(d) else { return proof_failed("pipeline") }
+    defer Gpu.release_pipeline(d, pipeline)
+    let .Some(mesh) = proof_mesh(d) else { return proof_failed("mesh") }
+    defer Gpu.release_buffer(d, mesh)
+
+    if !proof_show(d, window, pipeline, mesh) { return proof_failed("window's picture") }
+    let .Some(pixels) = proof_read_back(d, pipeline, mesh) else { return proof_failed("read back") }
+    let centre = ((PROOF_SIZE / 2 * PROOF_SIZE + PROOF_SIZE / 2) * 4).to_u64()
+    std.sys.Stdio.write_out("centre: blue ${pixels[centre]}, green ${pixels[centre + 1]}, red ${pixels[centre + 2]}\n")?
+    let args = std.os.args()
+    if args.len() > 0 { proof_save(args[0], pixels)? }
+    0
+}
+
+namespace cave.gpu_proof
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { cave.Sdl, cave.Gpu, std.sys.Host } { cave.proof_run()? }
+}
