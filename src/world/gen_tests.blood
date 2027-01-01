@@ -26,13 +26,6 @@ priv fn gen_test_edge(x: i32, y: i32, z: i32) -> bool {
     x == 0 || z == 0 || y == 0 || x == WORLD_BLOCKS - 1 || z == WORLD_BLOCKS - 1 || y == CHUNK_SIZE - 1
 }
 
-priv fn gen_test_touches_air(w: World, x: i32, y: i32, z: i32) -> bool {
-    w.get(x + 1, y, z) == AIR || w.get(x - 1, y, z) == AIR || w.get(x, y + 1, z) == AIR || w.get(x, y - 1, z) == AIR
-        || w.get(x, y, z + 1) == AIR || w.get(x, y, z - 1) == AIR
-}
-
-priv fn gen_test_outside(v: i32, lo: i32, hi: i32) -> i32 { if v < lo { lo - v } else if v > hi { v - hi } else { 0 } }
-
 priv fn expect_tiers(w: World) {
     for i in 0i32..200 {
         assert w.tier_at(17 * i % 500 + 5, 60, 31 * i % 500 + 5) == 0
@@ -206,23 +199,26 @@ test "the blocks: sealed edges, rock by its tier, agate richer lower, one machin
 // The first upgrade costs 40 units, so enough agate that the starting drill can dig, visible from open air, has to be close by.
 test "enough starting agate is exposed near the room" {
     let w = gen_test_world(WORLD_SEED)
-    let near32: u64 = 0
-    let near64: u64 = 0
-    for z in 186i32..=326 {
-        for y in 1..CHUNK_SIZE - 1 {
-            for x in 186i32..=326 {
-                if w.get(x, y, z) != AGATE_SOFT || !gen_test_touches_air(w, x, y, z) { continue }
-                let dx = gen_test_outside(x, 250, 262)
-                let dy = gen_test_outside(y, 45, 49)
-                let dz = gen_test_outside(z, 250, 262)
-                let d2 = dx * dx + dy * dy + dz * dz
-                if d2 <= 32 * 32 { near32 += 1 }
-                if d2 <= 64 * 64 { near64 += 1 }
-            }
-        }
-    }
+    let (near32, near64) = w.starter_agate()
     assert near32 >= 20
     assert near64 >= 60
+}
+
+test "a cave with too little starter agate is passed over" {
+    let w = World.new()
+    w.generate(3668340011) // has 18 within 32 blocks
+    assert w.starter_agate().0 < 20
+    w.generate_playable(3668340011)
+    assert w.seed != 3668340011
+    assert w.seed.wrapping_sub(3668340011) <= 20 || w.seed == WORLD_SEED
+    let (near32, near64) = w.starter_agate()
+    assert near32 >= 20 && near64 >= 60
+}
+
+test "a good seed is kept" {
+    let w = World.new()
+    w.generate_playable(2654435769) // 46 and 120
+    assert w.seed == 2654435769
 }
 
 test "the machine room, the spawn in safe light, and ways out in all four directions" {

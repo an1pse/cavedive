@@ -1,7 +1,7 @@
 namespace cave
 
-// Makes the world from a seed. It must always make the same one from WORLD_SEED, or the edits in old saves land in different
-// rock: gen_tests.blood pins its hash.
+// Makes the world from a seed, a new one for every game. It must always make the same one from a seed, or the edits in saves
+// land in different rock: gen_tests.blood pins the hash of WORLD_SEED's.
 
 // Hardness tiers, by height plus noise. TIER_NOISE <= 6 keeps y >= 49 soft and y <= 14 hard.
 priv const TIER_SCALE: f32 = 0.05
@@ -26,6 +26,13 @@ priv const MACHINE_ORIGIN: Cell = Cell { x: 255, y: 45, z: 250 }
 priv const MACHINE_LIGHT: Cell = Cell { x: 256, y: 46, z: 253 }
 priv const MACHINE_SIZE: i32 = 3
 priv const ROOM_LIGHT_AT: [i32; 3] = [252, 256, 260] // x and z of the ceiling lights, three by three
+
+// What a new game's cave must have near the room, in exposed agate that the starting drill can dig.
+priv const STARTER_NEAR: i32 = 32 // blocks from the room
+priv const STARTER_FAR: i32 = 64
+priv const STARTER_LEAST_NEAR: i32 = 20
+priv const STARTER_LEAST_FAR: i32 = 60
+priv const STARTER_TRIES: u32 = 20 // seeds, before WORLD_SEED, which has enough
 
 priv const TUNNEL_STEPS: u64 = 150
 priv const TUNNEL_STRAIGHT: u64 = 4 // first steps, straight out through the wall
@@ -227,6 +234,43 @@ pub fn World.generate(mut w: World, seed: u32) {
     carve_tunnel(mut w, v3(256.0, 46.0, 262.0), TAU_QUARTER, mut rng)
     carve_tunnel(mut w, v3(250.0, 46.0, 256.0), TAU_HALF, mut rng)
     carve_tunnel(mut w, v3(260.0, 46.0, 250.0), -TAU_QUARTER, mut rng) // beside the machine
+}
+
+priv fn touches_air(w: World, x: i32, y: i32, z: i32) -> bool {
+    w.get(x + 1, y, z) == AIR || w.get(x - 1, y, z) == AIR || w.get(x, y + 1, z) == AIR || w.get(x, y - 1, z) == AIR
+        || w.get(x, y, z + 1) == AIR || w.get(x, y, z - 1) == AIR
+}
+
+priv fn beyond(v: i32, lo: i32, hi: i32) -> i32 { if v < lo { lo - v } else if v > hi { v - hi } else { 0 } }
+
+/// The agate in soft rock that touches air, within 32 and within 64 blocks of the machine room.
+pub fn World.starter_agate(w: World) -> (i32, i32) {
+    let near = 0i32
+    let far = 0i32
+    for z in ROOM_MIN.z - STARTER_FAR..=ROOM_MAX.z + STARTER_FAR {
+        for y in 1..CHUNK_SIZE - 1 {
+            for x in ROOM_MIN.x - STARTER_FAR..=ROOM_MAX.x + STARTER_FAR {
+                if w.get(x, y, z) != AGATE_SOFT || !touches_air(w, x, y, z) { continue }
+                let dx = beyond(x, ROOM_MIN.x, ROOM_MAX.x)
+                let dy = beyond(y, ROOM_MIN.y, ROOM_MAX.y)
+                let dz = beyond(z, ROOM_MIN.z, ROOM_MAX.z)
+                let d2 = dx * dx + dy * dy + dz * dz
+                if d2 <= STARTER_NEAR * STARTER_NEAR { near += 1 }
+                if d2 <= STARTER_FAR * STARTER_FAR { far += 1 }
+            }
+        }
+    }
+    (near, far)
+}
+
+/// The world of the first seed from this one on with enough agate to start with. Half a second a try.
+pub fn World.generate_playable(mut w: World, seed: u32) {
+    for i in 0u32..STARTER_TRIES {
+        w.generate(seed.wrapping_add(i))
+        let (near, far) = w.starter_agate()
+        if near >= STARTER_LEAST_NEAR && far >= STARTER_LEAST_FAR { return }
+    }
+    w.generate(WORLD_SEED)
 }
 
 /// Feet position in the machine room, with the eye just inside claimed light and the machine within reach.

@@ -129,8 +129,9 @@ priv fn App.begin_session(mut a: App) needs { Sdl } {
     a.rules.reset(a.sim.world, session_seed())
 }
 
-priv fn App.new_game(mut a: App) needs { Gpu, std.sys.Stdio } {
-    a.sim.world.generate(WORLD_SEED)
+priv fn App.new_game(mut a: App) needs { Sdl, Gpu, std.sys.Stdio } {
+    // A run that doesn't save is for looking at a known cave.
+    if a.capture.may_save() { a.sim.world.generate_playable(session_seed()) } else { a.sim.world.generate(WORLD_SEED) }
     a.sim.caches.clear()
     a.sim.ladders.clear()
     a.sim.beacons.clear()

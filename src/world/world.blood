@@ -7,7 +7,7 @@ pub const WORLD_SIZE: i32 = 8 // chunks along x, and along z
 pub const GRID_AREA: u64 = 64 // chunks
 pub const WORLD_BLOCKS: i32 = 512
 pub const WORLD_VOLUME: u64 = 16_777_216
-pub const WORLD_SEED: u32 = 1337
+pub const WORLD_SEED: u32 = 1337 // the cave of captures, tests and the first saves; a new game takes its own
 pub const REACH: f32 = 6.0 // how far the player can dig, place and aim
 
 // Block types. Saves and atlas tiles use the numbers, so new ones go at the end.
