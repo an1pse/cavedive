@@ -1,0 +1,125 @@
+namespace cave
+
+// The models that are drawn on their own, and the held pass: what is in hand, drawn over the finished frame. The placement
+// maths is held_mvp in model.blood. Nothing here depends on the window but its size.
+
+priv const BEAM_CORE: f32 = 0.012 // half widths, in blocks
+priv const BEAM_GLOW: f32 = 0.03
+
+pub struct Models {
+    machine: GpuMesh
+    room_light: GpuMesh
+    held_body: Vec<GpuMesh> // by the place in ALL_MODELS; empty for the world's models
+    held_emitter: Vec<GpuMesh> // empty for all but the drills
+    beam: GpuMesh // a box of half width 1 around the way from the origin to (0, 0, -1)
+    held: GpuPipeline
+    beam_glow: GpuPipeline
+    atlas: GpuTexture
+    nearest: GpuSampler
+}
+
+/// A model on the GPU: built once around its own origin.
+priv fn models_whole(d: GpuDevice, id: ModelId) -> Option<GpuMesh> needs { Gpu, std.sys.Stdio } {
+    let mesh = Mesh { items: [] }
+    let _ = model_emit(mut mesh, id, 0, V3 {})
+    gpu_mesh_create(d, mesh.items, VERTEX_FLOATS)
+}
+
+priv fn models_part(d: GpuDevice, id: ModelId, emitter: bool) -> Option<GpuMesh> needs { Gpu, std.sys.Stdio } {
+    let mesh = Mesh { items: [] }
+    let _ = model_emit_part(mut mesh, id, emitter)
+    gpu_mesh_create(d, mesh.items, VERTEX_FLOATS)
+}
+
+/// .None, said on stderr, if the game can't go on.
+pub fn Models.init(d: GpuDevice, atlas: GpuTexture, nearest: GpuSampler) -> Option<Models> needs { Gpu, std.sys.Stdio } {
+    let held_body: Vec<GpuMesh> = []
+    let held_emitter: Vec<GpuMesh> = []
+    for i in 0..ALL_MODELS.len() {
+        let id = ALL_MODELS[i]
+        let in_hand = i >= 5 // the held ones are last, the drills first among them
+        held_body.push(if in_hand { models_part(d, id, false)? } else { GpuMesh {} })
+        held_emitter.push(if in_hand { models_part(d, id, true)? } else { GpuMesh {} })
+    }
+
+    let beam = Mesh { items: [] }
+    for face in 0..6 {
+        box_face(mut beam, face, v3(-1.0, -1.0, -1.0), v3(1.0, 1.0, 0.0), ATLAS_WHITE_UV, ATLAS_WHITE_UV)
+    }
+
+    .Some(Models {
+        machine: models_whole(d, .Machine)?
+        room_light: models_whole(d, .RoomLight)?
+        held_body, held_emitter
+        beam: gpu_mesh_create(d, beam.items, VERTEX_FLOATS)?
+        held: gpu_pipeline_create(d, pipeline_spec(.Held))?
+        beam_glow: gpu_pipeline_create(d, pipeline_spec(.BeamGlow))?
+        atlas, nearest
+    })
+}
+
+// The machine's cells are solid, so light never reaches them: with the light box on, the shader samples light as
+// light_sample_point does, from the cell that a face inside the box looks out into.
+pub fn Models.machine_draw(m: Models, commands: GpuCommands, pass: GpuPass, w: World) needs { Gpu } {
+    let at = w.machine_origin.to_v3()
+    // The outer bounds of the 27 solid cells.
+    let box = uniform_light_box(true, v3(at.x - 0.5, at.y - 0.5, at.z - 0.5), v3(at.x + 2.5, at.y + 2.5, at.z + 2.5))
+    Gpu.push_fragment_uniform(commands, 1, box, 32)
+    voxel_mesh_draw(commands, pass, m.machine, at)
+    Gpu.push_fragment_uniform(commands, 1, uniform_light_box(false, V3 {}, V3 {}), 32)
+}
+
+// A fixture in each light's cell, unless something fills it.
+pub fn Models.room_lights_draw(m: Models, commands: GpuCommands, pass: GpuPass, w: World) needs { Gpu } {
+    for i in 0..ROOM_LIGHTS {
+        let c = w.room_lights[i]
+        if w.at(c) == AIR { voxel_mesh_draw(commands, pass, m.room_light, c.to_v3()) }
+    }
+}
+
+/// A pass over the finished picture. Its depth starts cleared, so that no wall cuts into what follows. texture: the atlas, or
+/// the blade's picture. .None, said on stderr, on failure.
+pub fn Models.held_pass_begin(m: Models, f: GpuFrame, depth: GpuTexture, texture: GpuTexture) -> Option<GpuPass>
+    needs { Gpu, std.sys.Stdio } {
+    let pass = gpu_pass_begin(f.commands, f.target, .Keep, .Some(depth))?
+    let textures: [GpuTextureBinding; 1] = [GpuTextureBinding { texture: texture.raw, sampler: m.nearest.raw }]
+    Gpu.bind_pipeline(pass, m.held)
+    Gpu.bind_fragment_samplers(pass, 0, textures, 1)
+    .Some(pass)
+}
+
+/// With one of the held pipelines. light is uniform_tint's: the heat is each part's own.
+pub fn held_part_draw(commands: GpuCommands, pass: GpuPass, part: GpuMesh, mvp: Mat4, normals: Mat3, light: [f32; 4])
+    needs { Gpu } {
+    Gpu.push_vertex_uniform(commands, 0, uniform_held(mvp, normals), 112)
+    Gpu.push_fragment_uniform(commands, 0, light, 16)
+    part.draw(pass)
+}
+
+// Its light is only painted: a core, and a glow added over it. Both at full heat, which takes nothing from the light around.
+priv fn Models.beam_draw(m: Models, commands: GpuCommands, pass: GpuPass, id: ModelId, aspect: f32, p: HeldPose, tint: V3)
+    needs { Gpu } {
+    let light = uniform_tint(tint, 1.0)
+    held_part_draw(commands, pass, m.beam, held_beam_mvp(id, aspect, p.dx, p.dy, BEAM_CORE), Mat3.identity(), light)
+    Gpu.bind_pipeline(pass, m.beam_glow)
+    held_part_draw(commands, pass, m.beam, held_beam_mvp(id, aspect, p.dx, p.dy, BEAM_GLOW), Mat3.identity(), light)
+}
+
+/// What is in hand, after the darkness pass; the HUD goes in front. depth has the picture's size. heat, 0 to 1, makes a drill's
+/// emitter glow. beam_on draws the beam from it to the crosshair. False, said on stderr, on failure.
+pub fn Models.held_model_draw(m: Models, f: GpuFrame, depth: GpuTexture, p: HeldPose, tint: V3, heat: f32, beam_on: bool) -> bool
+    needs { Gpu, std.sys.Stdio } {
+    if p.sprite < 0 || p.sprite >= (ALL_MODELS.len() - 5).to_i32() { return true }
+    let index = 5 + p.sprite.to_u64()
+    let id = ALL_MODELS[index]
+    let aspect = f.w.to_f32() / f.h.to_f32()
+
+    let mvp = held_mvp(id, aspect, p.dx, p.dy)
+
+    let .Some(pass) = m.held_pass_begin(f, depth, m.atlas) else { return false }
+    held_part_draw(f.commands, pass, m.held_body[index], mvp, Mat3.identity(), uniform_tint(tint, 0.0))
+    held_part_draw(f.commands, pass, m.held_emitter[index], mvp, Mat3.identity(), uniform_tint(tint, heat))
+    if beam_on { m.beam_draw(f.commands, pass, id, aspect, p, tint) }
+    Gpu.end_pass(pass)
+    true
+}

@@ -11,19 +11,32 @@ priv fn matrixtest_mix(h: u64, m: Mat4) -> u64 {
 
 priv const MATRIXTEST_ASPECTS: [f32; 8] = [0.5, 1.0, 1.3333334, 1.6, 1.7777778, 1.7786459, 2.3333333, 3.5]
 
-// The hashes were taken from cglm's matrices, over the same arguments.
+// What the screen shows of a point: all but its depth.
+priv fn matrixtest_mix_shown(h: u64, m: Mat4) -> u64 {
+    let out = m
+    for i in 0..4 { out.col[i].z = 0.0 }
+    matrixtest_mix(h, out)
+}
+
+// The hash without the depth was taken from cglm's matrices, over the same arguments. Its depth ran from -1 to 1.
 test "projections and the blade's matrices are pinned, to the bit" {
     let persp: u64 = 1469598103934665603
     let blade: u64 = 1469598103934665603
+    let blade_shown: u64 = 1469598103934665603
     for i in 0..8 {
         let a = MATRIXTEST_ASPECTS[i]
-        for k in 0..21 { blade = matrixtest_mix(blade, blade_mvp(a, -0.4, k.to_f32() * 0.11, k.to_f32() / 20.0)) }
+        for k in 0..21 {
+            let m = blade_mvp(a, -0.4, k.to_f32() * 0.11, k.to_f32() / 20.0)
+            blade = matrixtest_mix(blade, m)
+            blade_shown = matrixtest_mix_shown(blade_shown, m)
+        }
         for f in 0..11 {
             persp = matrixtest_mix(persp, mat4_perspective(radians((40 + f * 5).to_f32()), a, 0.1, 500.0))
         }
     }
-    assert persp == 0xc7acb3e8ba44597c
-    assert blade == 0x20686cb83bf6869f
+    assert persp == 0xbc276034983e5adc
+    assert blade == 0x7f6a8ca87b8f7caf
+    assert blade_shown == 0x5ba83970146c97bf
 }
 
 test "a matrix times its inverse is the identity" {
@@ -47,4 +60,18 @@ test "the view's planes hold what is ahead and not what is behind" {
         if planes[p].z * 10.0 + planes[p].w < 0.0 { outside += 1 }
     }
     assert outside > 0
+}
+
+test "the projection's depth runs from 0 to 1" {
+    let p = mat4_perspective(1.0, 1.6, 0.1, 100.0)
+    let near = p.mul_v4(v4(0.0, 0.0, -0.1, 1.0))
+    let far = p.mul_v4(v4(0.0, 0.0, -100.0, 1.0))
+    assert std.f32.abs(near.z / near.w) < 1.0e-5
+    assert std.f32.abs(far.z / far.w - 1.0) < 1.0e-5
+}
+
+test "the view begins at the near plane" {
+    let planes = frustum_planes(mat4_perspective(1.0, 1.0, 0.1, 100.0))
+    assert !frustum_sees(planes, v3(-0.01, -0.01, -0.09), v3(0.01, 0.01, -0.05))
+    assert frustum_sees(planes, v3(-0.01, -0.01, -0.2), v3(0.01, 0.01, -0.11))
 }

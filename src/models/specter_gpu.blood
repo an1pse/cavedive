@@ -1,0 +1,84 @@
+namespace cave
+
+// Draws the specters: each one's shroud, orbs and halos as instanced cubes and squares. All motion is the vertex shader's.
+
+priv const BOX_VERTICES: u32 = 36
+priv const SQUARE_VERTICES: u32 = 6
+priv const ORB_BOXES: u64 = 3 // crossed, so that an orb looks round
+// The furthest about the foot that the vertex shader can put anything: a cube bursting downward late in a death, which the
+// hem's sway then throws back. Work them out again when its motion changes.
+priv const REACH_SIDE: f32 = 4.2
+priv const REACH_DOWN: f32 = 1.3
+priv const REACH_UP: f32 = 3.9
+priv const CUBE_RECORD: u64 = 9 // floats: (at, size), (edge, h, k, along), part
+
+@derive(Copy)
+pub struct SpecterGpu {
+    body: GpuPipeline
+    halo: GpuPipeline
+    cubes: GpuMesh // the shroud's, one record for each instance
+}
+
+/// Builds the shroud's buffer. .None, said on stderr, if the game can't go on.
+pub fn SpecterGpu.init(d: GpuDevice) -> Option<SpecterGpu> needs { Gpu, std.sys.Stdio } {
+    let cubes = shroud_build()
+    let records: Vec<f32> = Vec.with_capacity(cubes.len() * CUBE_RECORD)
+    for c in cubes {
+        records.push(c.at.x)
+        records.push(c.at.y)
+        records.push(c.at.z)
+        records.push(c.size)
+        records.push(c.edge)
+        records.push(c.h)
+        records.push(c.k)
+        records.push(c.along)
+        records.push(c.part.to_f32())
+    }
+    .Some(SpecterGpu {
+        body: gpu_pipeline_create(d, pipeline_spec(.Specter))?
+        halo: gpu_pipeline_create(d, pipeline_spec(.Halo))?
+        cubes: gpu_mesh_create(d, records, CUBE_RECORD)?
+    })
+}
+
+priv fn specter_in_view(s: Specter, planes: [V4; 6]) -> bool {
+    let p = s.position
+    frustum_sees(planes, v3(p.x - REACH_SIDE, p.y - REACH_DOWN, p.z - REACH_SIDE),
+        v3(p.x + REACH_SIDE, p.y + REACH_UP, p.z + REACH_SIDE))
+}
+
+// mode is the shaders' own: 0 the shroud, 1 the orbs, 2 the halos.
+priv fn specter_part_draw(commands: GpuCommands, pass: GpuPass, uniforms: [f32; 68], mode: f32, vertices: u32, instances: u32)
+    needs { Gpu } {
+    Gpu.push_vertex_uniform(commands, 1, uniforms, 272)
+    Gpu.push_vertex_uniform(commands, 2, [mode, 0.0, 0.0, 0.0], 16)
+    Gpu.push_fragment_uniform(commands, 0, [mode, 0.0, 0.0, 0.0], 16)
+    Gpu.draw(pass, vertices, instances, 0, 0)
+}
+
+/// At the end of world_draw, inside its pass. Needs uniform_view in the vertex stage's slot 0, as world_draw leaves it.
+pub fn SpecterGpu.draw(g: SpecterGpu, commands: GpuCommands, pass: GpuPass, light: LightTexture, specters: Specters, planes: [V4; 6],
+    game_time: f32) needs { Gpu } {
+    if specters.list.is_empty() { return }
+    let .Some(cubes) = g.cubes.buffer else { return }
+    // Bound for every draw: the orbs and the halos ignore the records, and there are more records than orbs, so no draw
+    // reads past the last one.
+    let buffers: [GpuBufferBinding; 1] = [GpuBufferBinding { buffer: cubes.raw }]
+    let textures: [GpuTextureBinding; 1] = [light.binding()]
+    Gpu.bind_pipeline(pass, g.body)
+    Gpu.bind_vertex_buffers(pass, 0, buffers, 1)
+    Gpu.bind_vertex_samplers(pass, 0, textures, 1)
+    for s in specters.list {
+        if !specter_in_view(s, planes) { continue }
+        let uniforms = uniform_specter(s, game_time)
+        specter_part_draw(commands, pass, uniforms, 0.0, BOX_VERTICES, g.cubes.vertices)
+        specter_part_draw(commands, pass, uniforms, 1.0, BOX_VERTICES, (SHROUD_ORBS * ORB_BOXES).to_u32())
+    }
+
+    // The halos, over every body: added, and hidden by depth but writing none.
+    Gpu.bind_pipeline(pass, g.halo)
+    for s in specters.list {
+        if !specter_in_view(s, planes) { continue }
+        specter_part_draw(commands, pass, uniform_specter(s, game_time), 2.0, SQUARE_VERTICES, SHROUD_ORBS.to_u32())
+    }
+}

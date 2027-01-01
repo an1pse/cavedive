@@ -5,7 +5,7 @@ namespace cave
 priv const SHOT_FRAMES: i32 = 30 // how many frames a capture draws before it is written
 
 /// Debug aids:
-///   CAVEDIVE_SHOT=out.ppm              save the back buffer after 30 frames and exit
+///   CAVEDIVE_SHOT=out.ppm              save the picture after 30 frames and exit
 ///   CAVEDIVE_CAMERA="x,y,z,yaw,pitch"  override the spawn camera
 ///   CAVEDIVE_DARK=<0..1>               with CAVEDIVE_SHOT: tool in hand, no lantern, and the dark meter at this value
 ///   CAVEDIVE_LADDERS=<0..99>           with CAVEDIVE_SHOT: how many ladders are in stock
@@ -41,6 +41,9 @@ pub struct Capture {
     pub hides_ui: bool = false
     pub beam: bool = false
     pub frame: i32 = 0
+    pub picture: Option<GpuTexture> = .None // what every frame is drawn into, as the window's own picture can't be read
+    pub w: i32 = 0 // of picture
+    pub h: i32 = 0
 }
 
 /// A variable's value makes no sense.
@@ -264,9 +267,33 @@ pub fn App.capture_setup(mut a: App) needs { std.sys.Env } fails { CaptureRefuse
     player_place_eye(mut a.sim.player, mut a.sim.camera, v3(n[0], n[1], n[2]))
 }
 
-/// Whether this frame is the one to write. Call it after drawing and before the swap.
+/// Makes the picture, as big as the window is now. False, said on stderr, on failure.
+pub fn Capture.open(mut c: Capture, w: Window) -> bool needs { Gpu, std.sys.Stdio } {
+    c.w = std.num.max(w.pixel_width, 1)
+    c.h = std.num.max(w.pixel_height, 1)
+    c.picture = screenshot_texture(w.gpu, c.w, c.h)
+    c.picture is .Some(_)
+}
+
+/// In place of Window.frame_begin: a capture never asks for the window's picture, and never waits.
+pub fn Capture.frame_begin(c: Capture, d: GpuDevice) -> Option<GpuFrame> needs { Gpu, std.sys.Stdio } {
+    let target = c.picture?
+    let .Some(commands) = Gpu.acquire_commands(d) else {
+        gpu_failed("get commands for a capture")
+        return .None
+    }
+    .Some(GpuFrame { commands, target, w: c.w, h: c.h })
+}
+
+/// Whether this frame is the one to write. Call it after the frame is submitted.
 pub fn Capture.due(mut c: Capture) -> bool {
     if !c.active() { return false }
     c.frame += 1
     c.frame >= SHOT_FRAMES
+}
+
+/// False, said on stderr, if it can't be written.
+pub fn Capture.write(c: Capture, d: GpuDevice) -> bool needs { Sdl, Gpu, std.sys.Fs, std.sys.Stdio } {
+    let .Some(picture) = c.picture else { return false }
+    screenshot_write(d, picture, c.w, c.h, c.shot.clone() ?? "")
 }

@@ -16,20 +16,13 @@ pub struct App {
     pub window: Window
     pub gfx: Graphics
     pub chunks: Chunks
-    pub light_texture: LightTexture = LightTexture {}
+    pub light_texture: LightTexture
     pub post: Post
     pub ui: Ui
+    pub failed: bool = false // the GPU can't go on, which was said: the loop ends as if the player quit
     pub debug: bool = false // CAVEDIVE_DEBUG=1
     pub jump_ready: bool = true
     pub climbed: f32 = 0.0 // blocks the last walk moved the player up or down a ladder
-}
-
-/// What draws the world and what is in it.
-pub struct Graphics {
-    pub shader: VoxelShader
-    pub models: Models
-    pub specters: SpecterGl
-    pub blade: Blade
 }
 
 pub fn app_say(line: str) needs { std.sys.Stdio } {
@@ -43,19 +36,17 @@ pub fn App.hand_reset(mut a: App) {
 
 priv fn DigReport.beams(r: DigReport, g: Game) -> bool { beam_running(g.held == .Tool, r.button, r.in_reach, r.refused, r.fight) }
 
-// Draws what is in hand, and the blade once owned, in the light at the eye.
-priv fn App.hand_draw(mut a: App, walked: f32, dt: f32) needs { Gl } {
-    let pose = a.hand.step(a.sim.game, walked, dt)
+// Draws what is in hand, and the blade once owned, in the light at the eye. False, said on stderr, on failure.
+priv fn App.hand_draw(a: App, f: GpuFrame, pose: HeldPose) -> bool needs { Gpu, std.sys.Stdio } {
     let drill = pose.sprite < TOOL_TIERS
     let heat = if drill { a.sim.combat.hot / OVERHEAT_TIME } else { 0.0 } // only a drill glows
     let tint = a.sim.light.tint_at(block_containing(a.sim.camera.position), light_flicker(a.sim.game.game_time))
     let beam = drill && (a.capture.beam || a.edit.report.beams(a.sim.game))
-    let w = a.window.pixel_width
-    let h = a.window.pixel_height
-    a.gfx.models.held_model_draw(pose, tint, heat, beam, w, h)
+    if !a.gfx.models.held_model_draw(f, a.post.depth, pose, tint, heat, beam) { return false }
+    if !a.sim.game.has_blade { return true }
     let swing = if a.sim.combat.swing > 0.0 { 1.0 - a.sim.combat.swing / SWING_TIME } else { 0.0 }
     // It walks with the right hand, but has no part in that hand's switches and sway.
-    if a.sim.game.has_blade { a.gfx.blade.draw(a.gfx.models, 0.0, a.hand.bob(), swing, tint, w, h) }
+    a.gfx.blade.draw(a.gfx.models, f, a.post.depth, 0.0, a.hand.bob(), swing, tint)
 }
 
 // Moves the player, and returns how many metres over the ground.
@@ -132,24 +123,37 @@ priv fn App.carry_lamp(mut a: App) {
     light_set_player(mut a.sim.light, a.sim.world, block_containing(a.sim.camera.position), level)
 }
 
-// Everything over the world. The darkness effect doesn't touch it.
-priv fn App.overlay_draw(mut a: App, walked: f32, dt: f32) needs { Gl } {
-    let w = a.window.pixel_width
-    let h = a.window.pixel_height
-    if a.sim.menu.open == .Closed {
-        a.hand_draw(walked, dt)
-        if !a.capture.hides_ui {
-            let progress = a.edit.progress(a.sim.combat)
-            hud_draw(mut a.ui, a.sim.game, a.sim.world, a.sim.beacons, a.sim.camera, a.edit.crosshair, progress, w, h)
-        }
-        if a.sim.menu.shutting > 0.0 { screen_shut_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, w, h) }
-    } else if !a.capture.hides_ui {
-        screen_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, w, h)
+// The HUD or the open menu, for a picture of this size.
+priv fn App.overlay_record(mut a: App, w: i32, h: i32) {
+    a.ui.frame_begin(w, h)
+    if a.sim.menu.open != .Closed {
+        if !a.capture.hides_ui { screen_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, w, h) }
+        return
     }
+    if !a.capture.hides_ui {
+        let progress = a.edit.progress(a.sim.combat)
+        hud_draw(mut a.ui, a.sim.game, a.sim.world, a.sim.beacons, a.sim.camera, a.edit.crosshair, progress, w, h)
+    }
+    if a.sim.menu.shutting > 0.0 { screen_shut_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, w, h) }
 }
 
-// The order matters. Edits and losing come before the light's upload, so that their light shows in the same frame.
-priv fn App.frame(mut a: App, dt: f32) -> f32 needs { Sdl, Gl } {
+// Draws the world as it is now, with the darkness effect, what is in hand, unless a menu hides it, and the 2D that
+// overlay_record left. False, said on stderr, on failure.
+priv fn App.picture_draw(mut a: App, f: GpuFrame, pose: Option<HeldPose>) -> bool needs { Gpu, std.sys.Stdio } {
+    if !a.post.fit(a.window.gpu, f.w, f.h) { return false }
+    let .Some(pass) = a.post.begin(f.commands) else { return false }
+    world_draw(f.commands, pass, a.gfx, a.light_texture, a.chunks, a.sim.world, a.sim.specters, a.sim.camera,
+        a.sim.settings.fov, f.w.to_f32() / f.h.to_f32(), a.sim.game.game_time)
+    Gpu.end_pass(pass)
+    if !a.post.end(f, std.f32.min(1.0 - a.sim.game.dark + a.session.flinch(), 1.0)) { return false }
+    // Over the world, where the darkness effect doesn't touch them.
+    if pose is .Some(p) && !a.hand_draw(f, p) { return false }
+    a.ui.draw(f)
+}
+
+// Without a picture, only the drawing is left out. The order matters. Edits and losing come before the light's upload, so that
+// their light shows in the same frame, and every upload comes before the drawing: none may start inside a pass.
+priv fn App.frame(mut a: App, picture: Option<GpuFrame>, dt: f32) -> f32 needs { Sdl, Gpu, std.sys.Stdio } {
     if a.sim.menu.open != .Closed { a.sim.camera.drop_motion() }
     a.sim.camera.turn()
     let walked = a.walk(dt)
@@ -161,64 +165,64 @@ priv fn App.frame(mut a: App, dt: f32) -> f32 needs { Sdl, Gl } {
     }
     menu_step(mut a.sim.menu, dt)
     a.carry_lamp() // after a loss may have moved the player
-    a.light_texture.sync(mut a.sim.light)
-
-    a.post.begin()
-    world_draw(a.gfx.shader, a.light_texture, a.chunks, a.gfx.models, a.gfx.specters, a.sim.world, a.sim.specters, a.sim.camera,
-        a.sim.settings.fov, a.window.aspect(), a.sim.game.game_time)
-    a.post.end(std.f32.min(1.0 - a.sim.game.dark + a.session.flinch(), 1.0))
-    a.overlay_draw(walked, dt)
+    if !a.light_texture.sync(a.window.gpu, mut a.sim.light) { a.failed = true }
+    let pose: Option<HeldPose> = if a.sim.menu.open == .Closed { .Some(a.hand.step(a.sim.game, walked, dt)) } else { .None }
+    if picture is .Some(f) {
+        a.overlay_record(f.w, f.h)
+        if !a.ui.upload(a.window.gpu) || !a.picture_draw(f, pose) { a.failed = true }
+        if !Gpu.submit(f.commands) { // after a failure too: the window waits for its picture
+            gpu_failed("submit a frame")
+            a.failed = true
+        }
+    }
     walked
 }
 
-// Runs until the player quits or the capture is written. False if something failed.
-priv fn App.loop_run(mut a: App) -> bool needs { Sdl, Gl, std.sys.Fs, std.sys.Stdio } {
+// Runs until the player quits, the capture is written or something fails. False if something did.
+priv fn App.loop_run(mut a: App) -> bool needs { Sdl, Gpu, std.sys.Fs, std.sys.Stdio } {
     let timer = FrameTimer.start(Sdl.get_ticks_ns())
-    while !a.window.should_close() {
-        for event in a.window.poll() {
-            if !a.on_event(event) { return false }
-        }
+    while !a.window.should_close() && !a.failed {
+        // All the waiting comes before the input is read, so that what the player does shows as early as it can.
+        let picture = if a.capture.active() { a.capture.frame_begin(a.window.gpu) } else { a.window.frame_begin() }
+        if a.capture.active() && picture is .None { a.failed = true } // a window's comes back
+        for event in a.window.poll() { a.on_event(event) }
         a.pointer_update()
         a.window.timer_update(mut timer)
         // Captures must not depend on frame timing.
         let dt = if a.capture.active() { 1.0 / 60.0 } else { std.f32.min(timer.delta_time, MAX_FRAME_TIME) }
-        let walked = a.frame(dt)
-        if a.capture.due() { return screenshot_write(a.capture.shot.clone() ?? "") }
-        a.window.swap()
+        let walked = a.frame(picture, dt)
+        if a.capture.due() { return !a.failed && a.capture.write(a.window.gpu) }
         a.sound_step(walked, dt)
         let listener = MixListener { position: a.sim.camera.position, right: a.sim.camera.right }
         a.audio.update(mut a.rules.mixer, listener, a.sim.settings.volume, dt)
     }
-    a.save_game() // however the player quit
+    a.save_game() // however the player quit, and after a failure too
     a.save_settings()
-    true
+    !a.failed
 }
 
 // Everything that has to be there before a session can start. .None, with the reason logged, if something isn't.
-priv fn app_open() -> Option<App> needs { Sdl, Gl, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+priv fn app_open() -> Option<App> needs { Sdl, Gpu, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let capture = Capture.from_env()
     let window = window_open()?
-    let shader = voxel_shader_create()?
-    shader.atlas = atlas_load()?
-    let models = Models.init(shader.atlas)?
-    let specters = SpecterGl.init()?
-    let blade = Blade.init()?
-    let ui = ui_init(shader.atlas)?
-    let post = post_init(window.pixel_width, window.pixel_height)?
+    let gfx = Graphics.init(window.gpu)?
+    let light_texture = LightTexture.init(window.gpu)?
+    let post = post_init(window.gpu, window.pixel_width, window.pixel_height)?
+    let ui = ui_init(window.gpu, gfx.atlas, gfx.nearest)?
+    if capture.active() && !capture.open(window) { return .None }
     let audio = if capture.active() { Audio.silent() } else { Audio.start()? } // captures stay silent and deterministic
     .Some(App {
         sim: Sim.new()
-        capture, window, audio, post, ui
+        capture, window, audio, gfx, light_texture, post, ui
         hand: HeldAnim { shown: 0 }
         rules: SoundRules.new()
-        gfx: Graphics { shader, models, specters, blade }
         chunks: Chunks.new()
         debug: debug_enabled()
     })
 }
 
 /// The whole program. Returns the exit code.
-pub fn app_run() -> u8 needs { Sdl, Gl, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn app_run() -> u8 needs { Sdl, Gpu, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let .Some(a) = app_open() else { return 1 }
     app_say("Building Chunks...")
     a.sim.light.init()
@@ -230,6 +234,7 @@ pub fn app_run() -> u8 needs { Sdl, Gl, std.sys.Env, std.sys.Fs, std.sys.Stdio }
     }
     a.hand_reset()
     a.upload_world()
+    if a.failed { return 1 }
     let ok = a.loop_run()
     a.audio.stop()
     a.window.close()

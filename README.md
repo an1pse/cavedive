@@ -1,6 +1,6 @@
 # cavedive
 
-A first-person mining game in a dark voxel cave, written in [Blood](https://github.com/anomalyco/blood) and OpenGL. Dig up agate, sell it to the machine, and spend the credits on better gear or on a stake in the machine itself, until you own it. You see only by the light you bring, so don't get caught in the dark without any.
+A first-person mining game in a dark voxel cave, written in [Blood](https://github.com/anomalyco/blood) and drawn with Metal through SDL3. Dig up agate, sell it to the machine, and spend the credits on better gear or on a stake in the machine itself, until you own it. You see only by the light you bring, so don't get caught in the dark without any.
 
 <div align="center">
     <img src="assets/gamescreenshot.png" alt="Gameplay of cavedive" />

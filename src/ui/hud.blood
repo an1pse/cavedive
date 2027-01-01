@@ -319,10 +319,9 @@ priv fn hud_dark_draw(mut ui: Ui, g: Game, px_w: i32, px_h: i32, s: i32) {
 
 /// progress: of the dig or the fight, 0 to 1; it shows only with Crosshair.Digging.
 pub fn hud_draw(mut ui: Ui, g: Game, w: World, beacons: Vec<PlacedBeacon>, cam: Camera, crosshair: Crosshair, progress: f32,
-    px_w: i32, px_h: i32) needs { Gl } {
+    px_w: i32, px_h: i32) {
     let s = std.num.max(px_h / HUD_SCREEN_FONT_PIXELS, HUD_MIN_SCALE)
 
-    ui.begin(px_w, px_h)
     hud_gear_draw(mut ui, g, px_h, s)
     hud_compass_draw(mut ui, w, beacons, cam, px_w, s)
     hud_crosshair_draw(mut ui, crosshair, progress, px_w, px_h, s)

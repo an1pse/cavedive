@@ -1,0 +1,342 @@
+namespace cave
+
+// What the game draws with, made from SDL's GPU API: meshes, textures, samplers, pipelines and passes. What fails is said
+// on stderr here, with SDL's reason, so a caller only has to stop. SDL has no reason for a shader that doesn't compile: it
+// logs Metal's message itself. A buffer that can't be allocated can't be reported at all: SDL's Metal driver logs it, but
+// still returns a handle.
+//
+// Each upload has its own transfer buffer and commands, submitted and released at once, and a changed mesh is a new one.
+// So nothing here is cycled: SDL never frees the copies that cycling makes, and a new game uploads everything in a row. Two
+// uploads during play keep theirs and cycle them: the 2D vertices (ui.blood), sent once a frame, and a chunk that an edit
+// changed (render.blood), whose buffer would take longer to make than to fill.
+
+/// Vertices on the GPU.
+@derive(Copy)
+pub struct GpuMesh {
+    pub buffer: Option<GpuBuffer> = .None // .None: empty, and there is nothing to draw
+    pub vertices: u32 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum Blend { Off, Added, Over }
+
+@derive(Copy, Eq, Show)
+pub enum DepthUse { Off, TestAndWrite, TestOnly }
+
+/// What a vertex is made of. Cubes are one item per instance, and the shader makes the corners itself.
+@derive(Copy, Eq, Show)
+pub enum VertexLayout { Nothing, Model, Cubes, Flat }
+
+/// What a pass finds in its picture: black, what was there, or anything, for a pass that draws every pixel.
+@derive(Copy, Eq, Show)
+pub enum PassStart { Clear, Keep, Replace }
+
+/// Both shaders are Metal sources, with the entry points vertex_main and fragment_main.
+pub struct PipelineSpec {
+    pub vertex: str
+    pub fragment: str
+    pub vertex_samplers: u32 = 0
+    pub vertex_uniforms: u32 = 0
+    pub fragment_samplers: u32 = 0
+    pub fragment_uniforms: u32 = 0
+    pub layout: VertexLayout
+    pub blend: Blend = .Off
+    pub depth: DepthUse = .Off
+    pub cull: bool = false // the back faces
+    pub color_format: u32 // of the pass's picture
+    pub has_depth: bool = false // whether the pass has a depth texture, tested or not
+}
+
+priv fn gpu_failed(what: str) needs { Gpu, std.sys.Stdio } {
+    std.sys.Stdio.eprintln("GPU: couldn't $what: ${sdl_string(Gpu.get_error())}")
+}
+
+/// .None, said on stderr, on failure.
+priv fn gpu_transfer_create(d: GpuDevice, bytes: u32) -> Option<GpuTransfer> needs { Gpu, std.sys.Stdio } {
+    let transfer = Gpu.create_transfer(d, GpuTransferInfo { usage: SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size: bytes })
+    if transfer is .None { gpu_failed("create a transfer buffer of $bytes bytes") }
+    transfer
+}
+
+/// The same, to keep. macOS makes memory only as it is first written, which takes 3 ms for a chunk: that is done here for the
+/// first copy. A frame that sends a second chunk makes SDL add another copy, and pays for that one itself, once.
+pub fn gpu_transfer_create_kept(d: GpuDevice, bytes: u32) -> Option<GpuTransfer> needs { Gpu, std.sys.Stdio } {
+    let transfer = gpu_transfer_create(d, bytes)?
+    let to = Gpu.map_transfer(d, transfer, false)
+    if to != 0 { // or the next upload says that it can't be mapped
+        let _ = Gpu.clear(to, 0, bytes.to_u64())
+        Gpu.unmap_transfer(d, transfer)
+    }
+    .Some(transfer)
+}
+
+/// .None, said on stderr, on failure.
+priv fn gpu_vertices_create(d: GpuDevice, bytes: u32) -> Option<GpuBuffer> needs { Gpu, std.sys.Stdio } {
+    let buffer = Gpu.create_buffer(d, GpuBufferInfo { usage: SDL_GPU_BUFFERUSAGE_VERTEX, size: bytes })
+    if buffer is .None { gpu_failed("create a vertex buffer of $bytes bytes") }
+    buffer
+}
+
+/// Sends bytes to the GPU, outside any pass: fill writes them to the address it gets, copy records where they go.
+priv fn gpu_upload(d: GpuDevice, bytes: u32, fill: u64 -> (), copy: (GpuCopyPass, GpuTransfer) -> ()) -> bool
+    needs { Gpu, std.sys.Stdio } {
+    let .Some(transfer) = gpu_transfer_create(d, bytes) else { return false }
+    defer Gpu.release_transfer(d, transfer) // SDL keeps it until the GPU has read it
+    gpu_upload_through(d, transfer, false, bytes, fill, copy)
+}
+
+/// The same, through a transfer buffer of the caller's. cycle: the GPU may still be reading what it last held.
+priv fn gpu_upload_through(d: GpuDevice, transfer: GpuTransfer, cycle: bool, bytes: u32, fill: u64 -> (),
+    copy: (GpuCopyPass, GpuTransfer) -> ()) -> bool needs { Gpu, std.sys.Stdio } {
+    let to = Gpu.map_transfer(d, transfer, cycle)
+    if to == 0 {
+        gpu_failed("map a transfer buffer of $bytes bytes")
+        return false
+    }
+    fill(to)
+    Gpu.unmap_transfer(d, transfer)
+
+    let .Some(commands) = Gpu.acquire_commands(d) else {
+        gpu_failed("get commands for an upload")
+        return false
+    }
+    let pass = Gpu.begin_copy(commands)
+    if pass is .Some(p) {
+        copy(p, transfer)
+        Gpu.end_copy(p)
+    } else {
+        gpu_failed("begin an upload")
+    }
+    // Without a pass too: SDL wants every command buffer back.
+    if !Gpu.submit(commands) {
+        gpu_failed("submit an upload")
+        return false
+    }
+    pass is .Some(_)
+}
+
+/// No data gives an empty mesh. .None, said on stderr, on failure.
+pub fn gpu_mesh_create(d: GpuDevice, data: [f32], floats_per_vertex: u64) -> Option<GpuMesh> needs { Gpu, std.sys.Stdio } {
+    if data.len() == 0 { return .Some(GpuMesh {}) }
+    let transfer = gpu_transfer_create(d, (data.len() * 4).to_u32())?
+    defer Gpu.release_transfer(d, transfer) // SDL keeps it until the GPU has read it
+    gpu_mesh_create_through(d, transfer, data, floats_per_vertex)
+}
+
+/// The same, through a transfer buffer of the caller's that is big enough. It is cycled.
+pub fn gpu_mesh_create_through(d: GpuDevice, transfer: GpuTransfer, data: [f32], floats_per_vertex: u64) -> Option<GpuMesh>
+    needs { Gpu, std.sys.Stdio } {
+    if data.len() == 0 { return .Some(GpuMesh {}) }
+    let bytes = (data.len() * 4).to_u32()
+    let buffer = gpu_vertices_create(d, bytes)?
+    let sent = gpu_upload_through(d, transfer, true, bytes,
+        { to => let _ = Gpu.copy_floats_in(to, data, bytes.to_u64()) },
+        { pass, transfer =>
+            let from = GpuTransferLocation { transfer_buffer: transfer.raw }
+            Gpu.upload_buffer(pass, from, GpuBufferRegion { buffer: buffer.raw, size: bytes }, false)
+        })
+    if !sent {
+        Gpu.release_buffer(d, buffer)
+        return .None
+    }
+    .Some(GpuMesh { buffer: .Some(buffer), vertices: (data.len() / floats_per_vertex).to_u32() })
+}
+
+/// Draws all of it with the pipeline and the uniforms that are set. An empty one draws nothing.
+pub fn GpuMesh.draw(m: GpuMesh, pass: GpuPass) needs { Gpu } {
+    let .Some(buffer) = m.buffer else { return }
+    let buffers: [GpuBufferBinding; 1] = [GpuBufferBinding { buffer: buffer.raw }]
+    Gpu.bind_vertex_buffers(pass, 0, buffers, 1)
+    Gpu.draw(pass, m.vertices, 1, 0, 0)
+}
+
+/// Also while the GPU still draws it: SDL waits with freeing it.
+pub fn GpuMesh.release(m: GpuMesh, d: GpuDevice) needs { Gpu } {
+    if m.buffer is .Some(buffer) { Gpu.release_buffer(d, buffer) }
+}
+
+/// A texture's side in pixels: a window can have none, but a texture can't.
+pub fn gpu_extent(px: i32) -> u32 { std.num.max(px, 1).to_u32() }
+
+priv fn gpu_texture_made(d: GpuDevice, info: GpuTextureInfo) -> Option<GpuTexture> needs { Gpu, std.sys.Stdio } {
+    let texture = Gpu.create_texture(d, info)
+    if texture is .None {
+        gpu_failed("create a texture of ${info.width}x${info.height}x${info.layer_count_or_depth} in format ${info.format}")
+    }
+    texture
+}
+
+/// A flat texture, at least 1x1. usage is what SDL_GPU_TEXTUREUSAGE_* allow it to be.
+pub fn gpu_texture_create(d: GpuDevice, format: u32, usage: u32, w: i32, h: i32) -> Option<GpuTexture> needs { Gpu, std.sys.Stdio } {
+    gpu_texture_made(d, GpuTextureInfo { format, usage, width: gpu_extent(w), height: gpu_extent(h) })
+}
+
+/// A 3D texture for shaders to sample.
+pub fn gpu_volume_create(d: GpuDevice, format: u32, w: i32, h: i32, depth: i32) -> Option<GpuTexture> needs { Gpu, std.sys.Stdio } {
+    gpu_texture_made(d, GpuTextureInfo {
+        kind: SDL_GPU_TEXTURETYPE_3D
+        format
+        usage: SDL_GPU_TEXTUREUSAGE_SAMPLER
+        width: gpu_extent(w)
+        height: gpu_extent(h)
+        layer_count_or_depth: gpu_extent(depth)
+    })
+}
+
+/// Rewrites the box of size texels from lo on; a flat texture is one texel deep. bytes are packed without gaps: x runs
+/// fastest, then y, then z. The rest of the texture stays. No bytes: nothing to do.
+pub fn gpu_texture_upload(d: GpuDevice, t: GpuTexture, lo: Cell, size: Cell, bytes: [u8]) -> bool needs { Gpu, std.sys.Stdio } {
+    if bytes.len() == 0 { return true }
+    let box = GpuTextureRegion {
+        texture: t.raw
+        x: lo.x.to_u32()
+        y: lo.y.to_u32()
+        z: lo.z.to_u32()
+        w: size.x.to_u32()
+        h: size.y.to_u32()
+        d: size.z.to_u32()
+    }
+    gpu_upload(d, bytes.len().to_u32(),
+        { to => let _ = Gpu.copy_bytes_in(to, bytes, bytes.len()) },
+        { pass, transfer => Gpu.upload_texture(pass, GpuTextureTransfer { transfer_buffer: transfer.raw }, box, false) })
+}
+
+/// Clamped to the edge. filter: SDL_GPU_FILTER_NEAREST for pictures, SDL_GPU_FILTER_LINEAR for light.
+pub fn gpu_sampler_create(d: GpuDevice, filter: u32) -> Option<GpuSampler> needs { Gpu, std.sys.Stdio } {
+    let sampler = Gpu.create_sampler(d, GpuSamplerInfo {
+        min_filter: filter
+        mag_filter: filter
+        address_mode_u: SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE
+        address_mode_v: SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE
+        address_mode_w: SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE
+    })
+    if sampler is .None { gpu_failed("create a sampler") }
+    sampler
+}
+
+/// The bytes from one item to the next, and what an item holds, by the shader's attribute numbers.
+pub fn gpu_layout(l: VertexLayout) -> (u32, Vec<GpuVertexAttribute>) {
+    match l {
+        .Nothing => (0, [])
+        .Model => (32, [ // position, normal, place in the texture
+            GpuVertexAttribute { location: 0, format: SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offset: 0 },
+            GpuVertexAttribute { location: 1, format: SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offset: 12 },
+            GpuVertexAttribute { location: 2, format: SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offset: 24 },
+        ])
+        .Cubes => (36, [ // at, var, part (Cube in shaders.blood)
+            GpuVertexAttribute { location: 0, format: SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offset: 0 },
+            GpuVertexAttribute { location: 1, format: SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offset: 16 },
+            GpuVertexAttribute { location: 2, format: SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, offset: 32 },
+        ])
+        .Flat => (32, [ // pixel, place in the texture, colour
+            GpuVertexAttribute { location: 0, format: SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offset: 0 },
+            GpuVertexAttribute { location: 1, format: SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offset: 8 },
+            GpuVertexAttribute { location: 2, format: SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offset: 16 },
+        ])
+    }
+}
+
+priv fn gpu_blend(b: Blend) -> GpuBlendState {
+    let (from, to) = match b {
+        .Off => { return GpuBlendState {} }
+        .Added => (SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE)
+        .Over => (SDL_GPU_BLENDFACTOR_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA)
+    }
+    GpuBlendState {
+        src_color_blendfactor: from
+        dst_color_blendfactor: to
+        color_blend_op: SDL_GPU_BLENDOP_ADD
+        src_alpha_blendfactor: from
+        dst_alpha_blendfactor: to
+        alpha_blend_op: SDL_GPU_BLENDOP_ADD
+        enable_blend: true
+    }
+}
+
+priv fn gpu_shader_create(d: GpuDevice, source: str, stage: u32, samplers: u32, uniforms: u32) -> Option<GpuShader>
+    needs { Gpu, std.sys.Stdio } {
+    let vertex = stage == SDL_GPU_SHADERSTAGE_VERTEX
+    let entry = if vertex { c"vertex_main" } else { c"fragment_main" }
+    let code = std.bytes.of_str(source)
+    defer keep(code)
+    let shader = Gpu.create_shader(d, GpuShaderInfo {
+        code_size: code.len()
+        code: Gpu.code_address(code, 0, 0)
+        entrypoint: entry.as_ptr()
+        format: SDL_GPU_SHADERFORMAT_MSL
+        stage
+        num_samplers: samplers
+        num_uniform_buffers: uniforms
+    })
+    if shader is .None {
+        // Not gpu_failed: SDL sets no error for this, so its last one would be about something else.
+        std.sys.Stdio.eprintln("GPU: couldn't create a ${if vertex { "vertex" } else { "fragment" }} shader: see SDL's message above")
+    }
+    shader
+}
+
+/// Triangles, front faces counter-clockwise, cut off at the near and the far plane. A nearer pixel wins, not an equal one.
+pub fn gpu_pipeline_create(d: GpuDevice, spec: PipelineSpec) -> Option<GpuPipeline> needs { Gpu, std.sys.Stdio } {
+    let vertex = gpu_shader_create(d, spec.vertex, SDL_GPU_SHADERSTAGE_VERTEX, spec.vertex_samplers, spec.vertex_uniforms)?
+    defer Gpu.release_shader(d, vertex)
+    let fragment = gpu_shader_create(d, spec.fragment, SDL_GPU_SHADERSTAGE_FRAGMENT, spec.fragment_samplers, spec.fragment_uniforms)?
+    defer Gpu.release_shader(d, fragment)
+
+    let (pitch, attributes) = gpu_layout(spec.layout)
+    defer keep(attributes)
+    let input_rate = if spec.layout == .Cubes { SDL_GPU_VERTEXINPUTRATE_INSTANCE } else { 0 }
+    let buffers: Vec<GpuVertexBuffer> = [GpuVertexBuffer { pitch, input_rate }]
+    defer keep(buffers)
+    let formats: Vec<GpuColorTargetFormat> = [GpuColorTargetFormat { format: spec.color_format, blend_state: gpu_blend(spec.blend) }]
+    defer keep(formats)
+    let pipeline = Gpu.create_pipeline(d, GpuPipelineInfo {
+        vertex_shader: vertex.raw
+        fragment_shader: fragment.raw
+        vertex_input_state: GpuVertexInput {
+            vertex_buffer_descriptions: Gpu.vertex_buffers_address(buffers, 0, 0)
+            num_vertex_buffers: if spec.layout == .Nothing { 0 } else { 1 }
+            vertex_attributes: Gpu.vertex_attributes_address(attributes, 0, 0)
+            num_vertex_attributes: attributes.len().to_u32()
+        }
+        rasterizer_state: GpuRasterizer { cull_mode: if spec.cull { SDL_GPU_CULLMODE_BACK } else { 0 }, enable_depth_clip: true }
+        depth_stencil_state: GpuDepthStencil {
+            compare_op: SDL_GPU_COMPAREOP_LESS
+            enable_depth_test: spec.depth != .Off
+            enable_depth_write: spec.depth == .TestAndWrite
+        }
+        target_info: GpuPipelineTargets {
+            color_target_descriptions: Gpu.color_formats_address(formats, 0, 0)
+            num_color_targets: 1
+            depth_stencil_format: if spec.has_depth { SDL_GPU_TEXTUREFORMAT_D32_FLOAT } else { 0 }
+            has_depth_stencil_target: spec.has_depth
+        }
+    })
+    if pipeline is .None { gpu_failed("create a pipeline") }
+    pipeline
+}
+
+/// A pass over the whole of color. A depth texture, of the same size, starts at the far plane, and nothing keeps it.
+pub fn gpu_pass_begin(c: GpuCommands, color: GpuTexture, start: PassStart, depth: Option<GpuTexture>) -> Option<GpuPass>
+    needs { Gpu, std.sys.Stdio } {
+    let load_op = match start {
+        .Clear => SDL_GPU_LOADOP_CLEAR
+        .Keep => SDL_GPU_LOADOP_LOAD
+        .Replace => SDL_GPU_LOADOP_DONT_CARE
+    }
+    let colors: [GpuColorTarget; 1] = [GpuColorTarget { texture: color.raw, clear_color: [0.0, 0.0, 0.0, 1.0], load_op }]
+    let pass = if depth is .Some(t) {
+        let depths: [GpuDepthTarget; 1] = [GpuDepthTarget {
+            texture: t.raw
+            clear_depth: 1.0
+            load_op: SDL_GPU_LOADOP_CLEAR
+            store_op: SDL_GPU_STOREOP_DONT_CARE
+            stencil_load_op: SDL_GPU_LOADOP_DONT_CARE
+            stencil_store_op: SDL_GPU_STOREOP_DONT_CARE
+        }]
+        Gpu.begin_pass(c, colors, 1, .Some(depths))
+    } else {
+        Gpu.begin_pass(c, colors, 1, .None)
+    }
+    if pass is .None { gpu_failed("begin a render pass") }
+    pass
+}

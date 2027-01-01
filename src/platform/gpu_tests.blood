@@ -1,0 +1,92 @@
+namespace cave
+
+// The sizes and offsets are those that SDL's headers give a C compiler on arm64.
+
+test "SDL's GPU structs have C's sizes" {
+    assert std.mem.size_of<GpuShaderInfo>() == 56
+    assert std.mem.size_of<GpuPipelineInfo>() == 168
+    assert std.mem.size_of<GpuVertexInput>() == 32
+    assert std.mem.size_of<GpuRasterizer>() == 28
+    assert std.mem.size_of<GpuDepthStencil>() == 44
+    assert std.mem.size_of<GpuPipelineTargets>() == 24
+    assert std.mem.size_of<GpuColorTargetFormat>() == 36
+    assert std.mem.size_of<GpuColorTarget>() == 64
+    assert std.mem.size_of<GpuDepthTarget>() == 32
+    assert std.mem.size_of<GpuTextureInfo>() == 36
+    assert std.mem.size_of<GpuSamplerInfo>() == 52
+    assert std.mem.size_of<GpuTextureRegion>() == 40
+    assert std.mem.size_of<GpuTextureTransfer>() == 24
+    // The small ones, some of which are items of arrays.
+    assert std.mem.size_of<GpuVertexBuffer>() == 16
+    assert std.mem.size_of<GpuVertexAttribute>() == 16
+    assert std.mem.size_of<GpuBufferInfo>() == 12
+    assert std.mem.size_of<GpuTransferInfo>() == 12
+    assert std.mem.size_of<GpuBufferRegion>() == 16
+    assert std.mem.size_of<GpuTransferLocation>() == 16
+    assert std.mem.size_of<GpuBufferBinding>() == 16
+    assert std.mem.size_of<GpuTextureBinding>() == 16
+    assert std.mem.size_of<GpuRect>() == 16
+}
+
+// The structs as C gets them. The bytes between two fields can be anything.
+priv extern service GpuLayoutProbe {
+    fn pipeline(@ptr mut out: [u8], info: GpuPipelineInfo, n: u64) -> u64 = "SDL_memcpy";
+    fn color_target(@ptr mut out: [u8], target: GpuColorTarget, n: u64) -> u64 = "SDL_memcpy";
+}
+
+test "a pipeline's fields are where C looks for them" {
+    let info = GpuPipelineInfo {
+        vertex_input_state: GpuVertexInput { vertex_buffer_descriptions: 1 }
+        primitive_type: 2
+        rasterizer_state: GpuRasterizer { fill_mode: 3, enable_depth_clip: true }
+        multisample_state: GpuMultisample { sample_count: 4 }
+        depth_stencil_state: GpuDepthStencil { compare_op: 5, enable_depth_test: true, enable_depth_write: true }
+        target_info: GpuPipelineTargets { color_target_descriptions: 6 }
+    }
+    let bytes: Vec<u8> = Vec.filled(168, 0)
+    provide { GpuLayoutProbe } {
+        let _ = GpuLayoutProbe.pipeline(mut bytes, info, 168)
+    }
+    let want: [(u64, u8); 9] = [(16, 1), (48, 2), (52, 3), (52 + 25, 1), (80, 4), (92, 5), (92 + 38, 1), (92 + 39, 1), (136, 6)]
+    for (at, value) in want { assert bytes[at] == value }
+}
+
+test "a colour target's fields are where C looks for them" {
+    let target = GpuColorTarget { clear_color: [1.0, 0.0, 0.0, 0.0], load_op: 2, cycle: true }
+    let bytes: Vec<u8> = Vec.filled(64, 0)
+    provide { GpuLayoutProbe } {
+        let _ = GpuLayoutProbe.color_target(mut bytes, target, 64)
+    }
+    assert bytes[16 + 2] == 0x80 // 1.0 is 0x3F800000
+    assert bytes[16 + 3] == 0x3F
+    assert bytes[32] == 2
+    assert bytes[56] == 1
+}
+
+test "a texture's side is at least one pixel" {
+    let want: [(i32, u32); 4] = [(-1, 1), (0, 1), (1, 1), (1366, 1366)]
+    for (px, side) in want { assert gpu_extent(px) == side }
+}
+
+priv fn assert_layout(l: VertexLayout, stride: u32, attributes: [(u32, u32)]) {
+    let (pitch, got) = gpu_layout(l)
+    assert pitch == stride
+    assert got.len() == attributes.len()
+    for i in 0..attributes.len() {
+        let (format, offset) = attributes[i]
+        assert got[i].location == i.to_u32()
+        assert got[i].format == format
+        assert got[i].offset == offset
+    }
+}
+
+test "the vertex layouts: strides, formats and offsets" {
+    let model: [(u32, u32); 3] = [(SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0), (SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 12), (SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 24)]
+    let flat: [(u32, u32); 3] = [(SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 0), (SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 8), (SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 16)]
+    let cubes: [(u32, u32); 3] = [(SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 0), (SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 16), (SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, 32)]
+    let nothing: [(u32, u32); 0] = []
+    assert_layout(.Model, 32, model)
+    assert_layout(.Flat, 32, flat)
+    assert_layout(.Cubes, 36, cubes)
+    assert_layout(.Nothing, 0, nothing)
+}

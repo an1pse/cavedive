@@ -145,15 +145,16 @@ pub fn Mat4.inverse(m: Mat4) -> Mat4 {
     ] }
 }
 
-/// A right-handed projection to a clip space of -1 to 1. fovy is vertical, in radians.
+/// A right-handed projection to Metal's clip space: -1 to 1, but the depth from 0 at `near` to 1 at `far`. fovy is vertical,
+/// in radians.
 pub fn mat4_perspective(fovy: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
     let f = 1.0 / tan(fovy * 0.5)
     let span = 1.0 / (near - far)
     Mat4 { col: [
         v4(f / aspect, 0.0, 0.0, 0.0)
         v4(0.0, f, 0.0, 0.0)
-        v4(0.0, 0.0, (near + far) * span, -1.0)
-        v4(0.0, 0.0, 2.0 * near * far * span, 0.0)
+        v4(0.0, 0.0, far * span, -1.0)
+        v4(0.0, 0.0, near * far * span, 0.0)
     ] }
 }
 
@@ -188,7 +189,7 @@ pub fn frustum_planes(m: Mat4) -> [V4; 6] {
         mat_plane(mat_fused(rx, -1.0, rw))
         mat_plane(mat_fused(ry, 1.0, rw))
         mat_plane(mat_fused(ry, -1.0, rw))
-        mat_plane(mat_fused(rz, 1.0, rw))
+        mat_plane(rz) // the depth begins at 0
         mat_plane(mat_fused(rz, -1.0, rw))
     ]
 }

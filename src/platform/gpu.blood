@@ -1,0 +1,428 @@
+namespace cave
+
+// The part of SDL's GPU API (SDL_gpu.h) that the game uses, on its Metal driver. The structs are SDL's, field by field,
+// with a pointer as a u64: a handle's `raw`, or what one of the `*_address` calls returns. A field that is left out is 0,
+// SDL's default, but for the counts that must be 1. Not every default suits the game: see enable_depth_clip.
+
+@derive(Copy)
+@repr(transparent)
+pub struct GpuDevice { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+pub struct GpuCommands { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+pub struct GpuPass { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+pub struct GpuCopyPass { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+pub struct GpuTexture { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+pub struct GpuBuffer { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+pub struct GpuTransfer { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+pub struct GpuSampler { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+pub struct GpuShader { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+pub struct GpuPipeline { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+pub struct GpuFence { priv raw: u64 }
+
+@repr(C)
+@derive(Copy)
+pub struct GpuShaderInfo {
+    pub code_size: u64 = 0
+    pub code: u64 = 0
+    pub entrypoint: u64 = 0
+    pub format: u32 = 0
+    pub stage: u32 = 0
+    pub num_samplers: u32 = 0
+    pub num_storage_textures: u32 = 0
+    pub num_storage_buffers: u32 = 0
+    pub num_uniform_buffers: u32 = 0
+    pub props: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuVertexBuffer {
+    pub slot: u32 = 0 // [[buffer(14 + slot)]] in the shader
+    pub pitch: u32 = 0
+    pub input_rate: u32 = 0
+    pub instance_step_rate: u32 = 0 // SDL wants 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuVertexAttribute {
+    pub location: u32 = 0
+    pub buffer_slot: u32 = 0
+    pub format: u32 = 0
+    pub offset: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuVertexInput {
+    pub vertex_buffer_descriptions: u64 = 0
+    pub num_vertex_buffers: u32 = 0
+    pub vertex_attributes: u64 = 0
+    pub num_vertex_attributes: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuRasterizer {
+    pub fill_mode: u32 = 0
+    pub cull_mode: u32 = 0
+    pub front_face: u32 = 0 // 0: counter-clockwise
+    pub depth_bias_constant_factor: f32 = 0.0
+    pub depth_bias_clamp: f32 = 0.0
+    pub depth_bias_slope_factor: f32 = 0.0
+    pub enable_depth_bias: bool = false
+    pub enable_depth_clip: bool = false // false draws what is beyond the far plane or before the near one
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuMultisample {
+    pub sample_count: u32 = 0 // 0: one sample
+    pub sample_mask: u32 = 0
+    pub enable_mask: bool = false
+    pub enable_alpha_to_coverage: bool = false
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuStencilOps {
+    pub fail_op: u32 = 0
+    pub pass_op: u32 = 0
+    pub depth_fail_op: u32 = 0
+    pub compare_op: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuDepthStencil {
+    pub compare_op: u32 = 0
+    pub back_stencil_state: GpuStencilOps = GpuStencilOps {}
+    pub front_stencil_state: GpuStencilOps = GpuStencilOps {}
+    pub compare_mask: u8 = 0
+    pub write_mask: u8 = 0
+    pub enable_depth_test: bool = false
+    pub enable_depth_write: bool = false
+    pub enable_stencil_test: bool = false
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuBlendState {
+    pub src_color_blendfactor: u32 = 0
+    pub dst_color_blendfactor: u32 = 0
+    pub color_blend_op: u32 = 0
+    pub src_alpha_blendfactor: u32 = 0
+    pub dst_alpha_blendfactor: u32 = 0
+    pub alpha_blend_op: u32 = 0
+    pub color_write_mask: u8 = 0
+    pub enable_blend: bool = false
+    pub enable_color_write_mask: bool = false // false: all channels are written
+    pub padding1: u8 = 0 // SDL's own, and it makes the struct 4 bytes longer
+    pub padding2: u8 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuColorTargetFormat {
+    pub format: u32 = 0
+    pub blend_state: GpuBlendState = GpuBlendState {}
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuPipelineTargets {
+    pub color_target_descriptions: u64 = 0
+    pub num_color_targets: u32 = 0
+    pub depth_stencil_format: u32 = 0
+    pub has_depth_stencil_target: bool = false
+}
+
+@repr(C)
+pub struct GpuPipelineInfo {
+    pub vertex_shader: u64 = 0
+    pub fragment_shader: u64 = 0
+    pub vertex_input_state: GpuVertexInput = GpuVertexInput {}
+    pub primitive_type: u32 = 0 // 0: triangles
+    pub rasterizer_state: GpuRasterizer = GpuRasterizer {}
+    pub multisample_state: GpuMultisample = GpuMultisample {}
+    pub depth_stencil_state: GpuDepthStencil = GpuDepthStencil {}
+    pub target_info: GpuPipelineTargets = GpuPipelineTargets {}
+    pub props: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuTextureInfo {
+    pub kind: u32 = 0 // SDL's `type`. 0: 2D
+    pub format: u32 = 0
+    pub usage: u32 = 0
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub layer_count_or_depth: u32 = 1
+    pub num_levels: u32 = 1
+    pub sample_count: u32 = 0 // 0: one sample
+    pub props: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuSamplerInfo {
+    pub min_filter: u32 = 0
+    pub mag_filter: u32 = 0
+    pub mipmap_mode: u32 = 0
+    pub address_mode_u: u32 = 0 // 0: repeat
+    pub address_mode_v: u32 = 0
+    pub address_mode_w: u32 = 0
+    pub mip_lod_bias: f32 = 0.0
+    pub max_anisotropy: f32 = 0.0
+    pub compare_op: u32 = 0
+    pub min_lod: f32 = 0.0
+    pub max_lod: f32 = 0.0
+    pub enable_anisotropy: bool = false
+    pub enable_compare: bool = false
+    pub props: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuBufferInfo {
+    pub usage: u32 = 0
+    pub size: u32 = 0
+    pub props: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuTransferInfo {
+    pub usage: u32 = 0
+    pub size: u32 = 0
+    pub props: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuColorTarget {
+    pub texture: u64 = 0
+    pub mip_level: u32 = 0
+    pub layer_or_depth_plane: u32 = 0
+    pub clear_color: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub load_op: u32 = 0
+    pub store_op: u32 = 0
+    pub resolve_texture: u64 = 0
+    pub resolve_mip_level: u32 = 0
+    pub resolve_layer: u32 = 0
+    pub cycle: bool = false
+    pub cycle_resolve_texture: bool = false
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuDepthTarget {
+    pub texture: u64 = 0
+    pub clear_depth: f32 = 0.0
+    pub load_op: u32 = 0
+    pub store_op: u32 = 0
+    pub stencil_load_op: u32 = 0
+    pub stencil_store_op: u32 = 0
+    pub cycle: bool = false
+    pub clear_stencil: u8 = 0
+    pub mip_level: u8 = 0
+    pub layer: u8 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuTextureTransfer {
+    pub transfer_buffer: u64 = 0
+    pub offset: u32 = 0
+    pub pixels_per_row: u32 = 0 // SDL's Metal driver ignores this for an upload: pack the rows tightly
+    pub rows_per_layer: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuTransferLocation {
+    pub transfer_buffer: u64 = 0
+    pub offset: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuTextureRegion {
+    pub texture: u64 = 0
+    pub mip_level: u32 = 0
+    pub layer: u32 = 0
+    pub x: u32 = 0
+    pub y: u32 = 0
+    pub z: u32 = 0
+    pub w: u32 = 0
+    pub h: u32 = 0
+    pub d: u32 = 1
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuBufferRegion {
+    pub buffer: u64 = 0
+    pub offset: u32 = 0
+    pub size: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuBufferBinding {
+    pub buffer: u64 = 0
+    pub offset: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GpuTextureBinding {
+    pub texture: u64 = 0
+    pub sampler: u64 = 0
+}
+
+/// SDL_Rect, from the top left.
+@repr(C)
+@derive(Copy)
+pub struct GpuRect {
+    pub x: i32 = 0
+    pub y: i32 = 0
+    pub w: i32 = 0
+    pub h: i32 = 0
+}
+
+pub extern service Gpu {
+    fn get_error() -> std.ffi.CStr = "SDL_GetError";
+    fn create_device(formats: u32, debug: bool, driver: Option<std.ffi.CStr>) -> Option<GpuDevice> = "SDL_CreateGPUDevice";
+    fn destroy_device(device: GpuDevice) -> () = "SDL_DestroyGPUDevice";
+    fn claim_window(device: GpuDevice, window: SdlWindow) -> bool = "SDL_ClaimWindowForGPUDevice"; // with vsync
+    fn window_format(device: GpuDevice, window: SdlWindow) -> u32 = "SDL_GetGPUSwapchainTextureFormat"; // of a claimed one
+    fn release_window(device: GpuDevice, window: SdlWindow) -> () = "SDL_ReleaseWindowFromGPUDevice"; // waits for the GPU
+
+    fn create_shader(device: GpuDevice, info: GpuShaderInfo) -> Option<GpuShader> = "SDL_CreateGPUShader";
+    fn create_pipeline(device: GpuDevice, info: GpuPipelineInfo) -> Option<GpuPipeline> = "SDL_CreateGPUGraphicsPipeline";
+    fn create_texture(device: GpuDevice, info: GpuTextureInfo) -> Option<GpuTexture> = "SDL_CreateGPUTexture";
+    fn create_sampler(device: GpuDevice, info: GpuSamplerInfo) -> Option<GpuSampler> = "SDL_CreateGPUSampler";
+    fn create_buffer(device: GpuDevice, info: GpuBufferInfo) -> Option<GpuBuffer> = "SDL_CreateGPUBuffer";
+    fn create_transfer(device: GpuDevice, info: GpuTransferInfo) -> Option<GpuTransfer> = "SDL_CreateGPUTransferBuffer";
+    fn release_shader(device: GpuDevice, shader: GpuShader) -> () = "SDL_ReleaseGPUShader";
+    fn release_texture(device: GpuDevice, texture: GpuTexture) -> () = "SDL_ReleaseGPUTexture";
+    fn release_buffer(device: GpuDevice, buffer: GpuBuffer) -> () = "SDL_ReleaseGPUBuffer";
+    fn release_transfer(device: GpuDevice, transfer: GpuTransfer) -> () = "SDL_ReleaseGPUTransferBuffer";
+
+    fn acquire_commands(device: GpuDevice) -> Option<GpuCommands> = "SDL_AcquireGPUCommandBuffer";
+    fn wait_and_acquire_swapchain_texture(commands: GpuCommands, window: SdlWindow, @ptr mut texture: [u64], @ptr mut w: [u32], @ptr mut h: [u32]) -> bool = "SDL_WaitAndAcquireGPUSwapchainTexture";
+    fn submit(commands: GpuCommands) -> bool = "SDL_SubmitGPUCommandBuffer";
+    fn submit_with_fence(commands: GpuCommands) -> Option<GpuFence> = "SDL_SubmitGPUCommandBufferAndAcquireFence";
+    fn wait_for_fences(device: GpuDevice, all: bool, @ptr fences: [GpuFence], count: u32) -> bool = "SDL_WaitForGPUFences";
+    fn release_fence(device: GpuDevice, fence: GpuFence) -> () = "SDL_ReleaseGPUFence";
+
+    fn begin_pass(commands: GpuCommands, @ptr colors: [GpuColorTarget], count: u32, @ptr depth: Option<[GpuDepthTarget]>) -> Option<GpuPass> = "SDL_BeginGPURenderPass"; // depth: one or none
+    fn end_pass(pass: GpuPass) -> () = "SDL_EndGPURenderPass";
+    fn bind_pipeline(pass: GpuPass, pipeline: GpuPipeline) -> () = "SDL_BindGPUGraphicsPipeline";
+    fn set_scissor(pass: GpuPass, rect: GpuRect) -> () = "SDL_SetGPUScissor";
+    fn bind_vertex_buffers(pass: GpuPass, first: u32, @ptr buffers: [GpuBufferBinding], count: u32) -> () = "SDL_BindGPUVertexBuffers";
+    fn bind_vertex_samplers(pass: GpuPass, first: u32, @ptr textures: [GpuTextureBinding], count: u32) -> () = "SDL_BindGPUVertexSamplers";
+    fn bind_fragment_samplers(pass: GpuPass, first: u32, @ptr textures: [GpuTextureBinding], count: u32) -> () = "SDL_BindGPUFragmentSamplers";
+    fn push_vertex_uniform(commands: GpuCommands, slot: u32, @ptr data: [f32], bytes: u32) -> () = "SDL_PushGPUVertexUniformData";
+    fn push_fragment_uniform(commands: GpuCommands, slot: u32, @ptr data: [f32], bytes: u32) -> () = "SDL_PushGPUFragmentUniformData";
+    fn draw(pass: GpuPass, vertices: u32, instances: u32, first_vertex: u32, first_instance: u32) -> () = "SDL_DrawGPUPrimitives";
+
+    fn map_transfer(device: GpuDevice, transfer: GpuTransfer, cycle: bool) -> u64 = "SDL_MapGPUTransferBuffer"; // 0: it failed
+    fn unmap_transfer(device: GpuDevice, transfer: GpuTransfer) -> () = "SDL_UnmapGPUTransferBuffer";
+    fn begin_copy(commands: GpuCommands) -> Option<GpuCopyPass> = "SDL_BeginGPUCopyPass";
+    fn end_copy(pass: GpuCopyPass) -> () = "SDL_EndGPUCopyPass";
+    fn upload_buffer(pass: GpuCopyPass, from: GpuTransferLocation, to: GpuBufferRegion, cycle: bool) -> () = "SDL_UploadToGPUBuffer";
+    fn upload_texture(pass: GpuCopyPass, from: GpuTextureTransfer, to: GpuTextureRegion, cycle: bool) -> () = "SDL_UploadToGPUTexture";
+    fn download_texture(pass: GpuCopyPass, from: GpuTextureRegion, to: GpuTextureTransfer) -> () = "SDL_DownloadFromGPUTexture"; // done when the fence is
+
+    // Into mapped memory. Sdl.memcpy reads it.
+    fn clear(to: u64, byte: i32, bytes: u64) -> u64 = "SDL_memset";
+    fn copy_floats_in(to: u64, @ptr data: [f32], bytes: u64) -> u64 = "SDL_memcpy";
+    fn copy_bytes_in(to: u64, @ptr data: [u8], bytes: u64) -> u64 = "SDL_memcpy";
+
+    // Where an array is, for a struct that points to it: memcpy returns its first argument, and copies nothing with 0, 0.
+    // Blood frees an array after its last use, and an address isn't one: `defer keep(..)` it until SDL has read it.
+    fn code_address(@ptr code: [u8], from: u64, bytes: u64) -> u64 = "SDL_memcpy";
+    fn vertex_buffers_address(@ptr buffers: [GpuVertexBuffer], from: u64, bytes: u64) -> u64 = "SDL_memcpy";
+    fn vertex_attributes_address(@ptr attributes: [GpuVertexAttribute], from: u64, bytes: u64) -> u64 = "SDL_memcpy";
+    fn color_formats_address(@ptr formats: [GpuColorTargetFormat], from: u64, bytes: u64) -> u64 = "SDL_memcpy";
+}
+
+pub const SDL_GPU_SHADERFORMAT_MSL: u32 = 0x10
+pub const SDL_GPU_SHADERSTAGE_VERTEX: u32 = 0
+pub const SDL_GPU_SHADERSTAGE_FRAGMENT: u32 = 1
+pub const SDL_GPU_VERTEXELEMENTFORMAT_FLOAT: u32 = 9
+pub const SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2: u32 = 10
+pub const SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3: u32 = 11
+pub const SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4: u32 = 12
+pub const SDL_GPU_VERTEXINPUTRATE_INSTANCE: u32 = 1
+pub const SDL_GPU_CULLMODE_BACK: u32 = 2
+pub const SDL_GPU_COMPAREOP_LESS: u32 = 2
+pub const SDL_GPU_BLENDOP_ADD: u32 = 1
+pub const SDL_GPU_BLENDFACTOR_ONE: u32 = 2
+pub const SDL_GPU_BLENDFACTOR_SRC_ALPHA: u32 = 7
+pub const SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA: u32 = 8
+pub const SDL_GPU_TEXTURETYPE_3D: u32 = 2
+pub const SDL_GPU_TEXTUREFORMAT_R8G8_UNORM: u32 = 3
+pub const SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM: u32 = 4
+pub const SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM: u32 = 12
+pub const SDL_GPU_TEXTUREFORMAT_D32_FLOAT: u32 = 60
+pub const SDL_GPU_TEXTUREUSAGE_SAMPLER: u32 = 0x1
+pub const SDL_GPU_TEXTUREUSAGE_COLOR_TARGET: u32 = 0x2
+pub const SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET: u32 = 0x4
+pub const SDL_GPU_BUFFERUSAGE_VERTEX: u32 = 0x1
+pub const SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD: u32 = 0
+pub const SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD: u32 = 1
+pub const SDL_GPU_FILTER_NEAREST: u32 = 0
+pub const SDL_GPU_FILTER_LINEAR: u32 = 1
+pub const SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE: u32 = 2
+pub const SDL_GPU_LOADOP_LOAD: u32 = 0
+pub const SDL_GPU_LOADOP_CLEAR: u32 = 1
+pub const SDL_GPU_LOADOP_DONT_CARE: u32 = 2
+pub const SDL_GPU_STOREOP_DONT_CARE: u32 = 1
+
+/// For `defer keep(array)`: the array lives until the block ends.
+pub fn keep<T>(_v: T) {}
+
+/// Waits until the window can take a picture, and gives it with its size, which can be 0. .None: SDL failed, and get_error says
+/// why. The commands must be submitted either way. A window that nobody can see gives a picture too: ask window_shows first.
+pub fn gpu_window_picture(commands: GpuCommands, window: SdlWindow) -> Option<(GpuTexture, u32, u32)> needs { Gpu } {
+    let texture: [u64; 1] = [0]
+    let w: [u32; 1] = [0]
+    let h: [u32; 1] = [0]
+    if !Gpu.wait_and_acquire_swapchain_texture(commands, window, mut texture, mut w, mut h) || texture[0] == 0 {
+        return .None
+    }
+    .Some((GpuTexture { raw: texture[0] }, w[0], h[0]))
+}

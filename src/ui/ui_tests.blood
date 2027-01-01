@@ -1,0 +1,58 @@
+namespace cave
+
+priv fn ui_unmade() -> Ui {
+    Ui {
+        pipeline: GpuPipeline { raw: 0 }
+        atlas: GpuTextureBinding { texture: 0, sampler: 0 }
+        room: UiRoom { vertices: GpuBuffer { raw: 0 }, transfer: GpuTransfer { raw: 0 }, bytes: 0 }
+        batches: []
+        floats: []
+    }
+}
+
+priv fn ui_test_rect(mut ui: Ui) { ui.rect(1.0, 2.0, 3.0, 4.0, v4(1.0, 1.0, 1.0, 1.0)) }
+
+test "each end closes a batch, with its own flag and cut" {
+    let ui = ui_unmade()
+    ui.frame_begin(100, 80)
+    ui_test_rect(mut ui)
+    ui_test_rect(mut ui)
+    ui.end(false)
+    ui_test_rect(mut ui)
+    ui.end_below(true, 40)
+    assert ui.batches.len() == 2
+    assert ui.batches[0] == UiBatch { first: 0, vertices: 12, crt: false, top: .None }
+    assert ui.batches[1] == UiBatch { first: 12, vertices: 6, crt: true, top: .Some(40) }
+}
+
+test "an end with nothing new adds no batch, and a new frame starts empty" {
+    let ui = ui_unmade()
+    ui.frame_begin(100, 80)
+    ui.end(false)
+    assert ui.batches.is_empty()
+    ui_test_rect(mut ui)
+    ui.end(false)
+    ui.end(true)
+    ui.end_below(true, 40)
+    assert ui.batches.len() == 1
+
+    ui.frame_begin(50, 60)
+    assert ui.batches.is_empty() && ui.floats.is_empty()
+    assert ui.screen_w == 50 && ui.screen_h == 60
+    ui_test_rect(mut ui)
+    ui.end(true)
+    assert ui.batches[0] == UiBatch { first: 0, vertices: 6, crt: true, top: .None }
+}
+
+test "the scissor keeps what is below its row, inside the picture" {
+    assert ui_scissor_top(-5, 100) == 0
+    assert ui_scissor_top(40, 100) == 40
+    assert ui_scissor_top(140, 100) == 100
+}
+
+test "the room for the vertices doubles until they fit" {
+    assert ui_room_for(256, 0) == 256
+    assert ui_room_for(256, 256) == 256
+    assert ui_room_for(256, 257) == 512
+    assert ui_room_for(256, 1500) == 2048
+}

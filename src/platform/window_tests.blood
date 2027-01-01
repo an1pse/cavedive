@@ -84,9 +84,22 @@ test "what the mouse means depends on whether the pointer is shown" {
     assert window_input(held, false, 2.0, false, mut burst) == Option<WindowEvent>.None
 }
 
-test "a capture's PPM: the header, then the rows from the top" {
-    let pixels: Vec<u8> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] // bottom row first
-    let rows: Vec<u8> = [7, 8, 9, 10, 11, 12, 1, 2, 3, 4, 5, 6]
-    assert std.slice.eq(ppm_encode(2, 2, pixels).view_of()[11..], rows)
-    assert std.slice.eq(ppm_encode(2, 2, pixels).view_of()[0..11], b"P6\n2 2\n255\n")
+test "a window that nobody can see isn't drawn" {
+    assert window_shows(0x2020)
+    assert !window_shows(0x2020 | 0x4)
+    assert !window_shows(0x2020 | 0x8)
+    assert !window_shows(0x2020 | 0x40)
+}
+
+test "a capture's PPM: the header, then red, green, blue" {
+    let pixels: Vec<u8> = [3, 2, 1, 255, 6, 5, 4, 255] // blue, green, red, alpha
+    let rgb: Vec<u8> = [1, 2, 3, 4, 5, 6]
+    assert std.slice.eq(ppm_encode(2, 1, pixels).view_of()[11..], rgb)
+    assert std.slice.eq(ppm_encode(2, 1, pixels).view_of()[0..11], b"P6\n2 1\n255\n")
+}
+
+test "a capture's PPM keeps the order of the rows, the top one first" {
+    let pixels: Vec<u8> = [3, 2, 1, 255, 6, 5, 4, 255]
+    let rgb: Vec<u8> = [1, 2, 3, 4, 5, 6]
+    assert std.slice.eq(ppm_encode(1, 2, pixels).view_of()[11..], rgb)
 }

@@ -1,10 +1,11 @@
 namespace cave
 
-// The window, its GL context and its events.
+// The window, the GPU device that draws into it, and its events.
 
 pub const WINDOW_WIDTH: i32 = 1366
 pub const WINDOW_HEIGHT: i32 = 768
 
+priv const UNSEEN_WAIT: u64 = 16 * SDL_NS_PER_MS // a frame's time when no picture sets the pace
 priv const WHEEL_BURST_GAP: u64 = 150 * SDL_NS_PER_MS // wheel events closer together than this are one burst
 
 /// What the frame loop answers to, in the order it arrived. Places are in pixels.
@@ -13,7 +14,6 @@ pub enum WindowEvent {
     KeyDown { scancode: i32 } // not the repeats of a held key
     FocusLost
     FocusGained
-    Resized { px_w: i32, px_h: i32 } // the viewport is already set
     MouseButton { button: u8 } // only with the pointer captured
     Clicked { at: V2, again: bool } // the left button with the pointer shown. again: the rest of a double-click
     Wheel { y: f32 } // once per burst of scrolling, with its first step (with Shift held, maybe a sideways one); never 0
@@ -29,40 +29,46 @@ pub struct WheelBurst {
 
 pub struct Window {
     pub handle: SdlWindow
-    pub context: SdlGlContext
+    pub gpu: GpuDevice
     pub pixel_width: i32 = 0
     pub pixel_height: i32 = 0
     pub closing: bool = false
     pub wheel: WheelBurst = WheelBurst {}
+    pub picture_failed: bool = false // the last time it was asked for, and that was said
 }
 
-priv fn window_say(line: str) needs { std.sys.Stdio } {
-    std.sys.Stdio.write_out("$line\n") ?? ()
+/// What a frame is drawn into, and the commands that draw it. They must be submitted, whatever else happens.
+@derive(Copy)
+pub struct GpuFrame {
+    pub commands: GpuCommands
+    pub target: GpuTexture
+    pub w: i32 // at least 1, and during a resize not always the window's
+    pub h: i32
 }
 
 /// .None, with the reason logged, if the game can't run.
-pub fn window_open() -> Option<Window> needs { Sdl, Gl, std.sys.Stdio } {
+pub fn window_open() -> Option<Window> needs { Sdl, Gpu, std.sys.Stdio } {
     if !Sdl.init(SDL_INIT_VIDEO) {
         sdl_log("Couldn't initialize SDL: ${sdl_error()}\n")
         return .None
     }
 
-    let _ = Sdl.gl_set_attribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4)
-    let _ = Sdl.gl_set_attribute(SDL_GL_CONTEXT_MINOR_VERSION, 1)
-    let _ = Sdl.gl_set_attribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE)
-    let _ = Sdl.gl_set_attribute(SDL_GL_DEPTH_SIZE, 24) // the held models are drawn into the window's own framebuffer
-    if std.os.target() is .MacOs {
-        let _ = Sdl.gl_set_attribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG)
-    }
-
-    let made = sdl_create_window("cavedive", WINDOW_WIDTH, WINDOW_HEIGHT,
-        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY)
+    let made = sdl_create_window("cavedive", WINDOW_WIDTH, WINDOW_HEIGHT, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY)
     let .Some(handle) = made else {
-        sdl_log("Couldn't create context: ${sdl_error()}\n")
+        sdl_log("Couldn't create the window: ${sdl_error()}\n")
         return .None
     }
-    let .Some(context) = Sdl.gl_create_context(handle) else {
-        sdl_log("Couldn't create context: ${sdl_error()}\n")
+    let .Some(gpu) = Gpu.create_device(SDL_GPU_SHADERFORMAT_MSL, false, .None) else {
+        gpu_failed("create a device")
+        return .None
+    }
+    if !Gpu.claim_window(gpu, handle) {
+        gpu_failed("draw in the window")
+        return .None
+    }
+    let format = Gpu.window_format(gpu, handle)
+    if format != SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM { // which the pipelines are made for
+        std.sys.Stdio.eprintln("GPU: the window's format is $format, expected $SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM")
         return .None
     }
 
@@ -71,21 +77,52 @@ pub fn window_open() -> Option<Window> needs { Sdl, Gl, std.sys.Stdio } {
         return .None
     }
 
-    let major = gl_get_integer(GL_MAJOR_VERSION)
-    let minor = gl_get_integer(GL_MINOR_VERSION)
-    window_say("Loaded OpenGL $major.$minor")
-
-    if !Sdl.gl_set_swap_interval(1) { sdl_log("Couldn't enable vsync: ${sdl_error()}\n") }
-    let window = Window { handle, context }
-    window.viewport_update()
+    let window = Window { handle, gpu }
+    window.size_update()
     .Some(window)
 }
 
-priv fn Window.viewport_update(mut w: Window) needs { Sdl, Gl } {
+priv fn Window.size_update(mut w: Window) needs { Sdl } {
     let (px_w, px_h) = sdl_window_pixel_size(w.handle)
     w.pixel_width = px_w
     w.pixel_height = px_h
-    Gl.viewport(0, 0, px_w, px_h)
+}
+
+/// Whether anybody can see any of a window with these SDL_WINDOW_* flags.
+pub fn window_shows(flags: u64) -> bool {
+    flags & (SDL_WINDOW_OCCLUDED | SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED) == 0
+}
+
+/// Waits until the window can take a picture. .None: there is nothing to draw into, and the wait was UNSEEN_WAIT instead, so
+/// that a window that nobody sees doesn't use up a CPU core.
+pub fn Window.frame_begin(mut w: Window) -> Option<GpuFrame> needs { Sdl, Gpu, std.sys.Stdio } {
+    let frame: Option<GpuFrame> = if window_shows(Sdl.get_window_flags(w.handle)) { w.picture_take() } else { .None }
+    if frame is .None { Sdl.delay_ns(UNSEEN_WAIT) }
+    frame
+}
+
+priv fn Window.picture_take(mut w: Window) -> Option<GpuFrame> needs { Gpu, std.sys.Stdio } {
+    let .Some(commands) = Gpu.acquire_commands(w.gpu) else {
+        w.picture_missed()
+        return .None
+    }
+    let .Some((target, px_w, px_h)) = gpu_window_picture(commands, w.handle) else {
+        w.picture_missed()
+        let _ = Gpu.submit(commands) // SDL wants them back
+        return .None
+    }
+    w.picture_failed = false
+    if px_w == 0 || px_h == 0 {
+        let _ = Gpu.submit(commands)
+        return .None
+    }
+    .Some(GpuFrame { commands, target, w: px_w.to_i32(), h: px_h.to_i32() })
+}
+
+// Says why once, not in every frame until it works again.
+priv fn Window.picture_missed(mut w: Window) needs { Gpu, std.sys.Stdio } {
+    if !w.picture_failed { gpu_failed("get the window's picture") }
+    w.picture_failed = true
 }
 
 pub fn Window.request_close(mut w: Window) {
@@ -93,10 +130,6 @@ pub fn Window.request_close(mut w: Window) {
 }
 
 pub fn Window.should_close(w: Window) -> bool { w.closing }
-
-pub fn Window.aspect(w: Window) -> f32 {
-    if w.pixel_height > 0 { w.pixel_width.to_f32() / w.pixel_height.to_f32() } else { 1.0 }
-}
 
 /// Not captured for looking around.
 pub fn Window.pointer_shown(w: Window) -> bool needs { Sdl } {
@@ -158,16 +191,13 @@ priv fn window_input(event: SdlEvent, shown: bool, density: f32, shift: bool, mu
     }
 }
 
-/// Takes every waiting event. A request to quit sets `closing`; a new size sets the viewport.
-pub fn Window.poll(mut w: Window) -> Vec<WindowEvent> needs { Sdl, Gl } {
+/// Takes every waiting event. A request to quit sets `closing`; a new size sets pixel_width and pixel_height.
+pub fn Window.poll(mut w: Window) -> Vec<WindowEvent> needs { Sdl } {
     let out: Vec<WindowEvent> = []
     while sdl_poll() is .Some(event) {
         match event {
             .Quit => w.request_close()
-            .PixelSizeChanged => {
-                w.viewport_update()
-                out.push(.Resized { px_w: w.pixel_width, px_h: w.pixel_height })
-            }
+            .PixelSizeChanged => w.size_update()
             _ => {
                 let shown = w.pointer_shown()
                 let density = Sdl.get_window_pixel_density(w.handle)
@@ -180,12 +210,9 @@ pub fn Window.poll(mut w: Window) -> Vec<WindowEvent> needs { Sdl, Gl } {
     out
 }
 
-pub fn Window.swap(w: Window) needs { Sdl } {
-    let _ = Sdl.gl_swap_window(w.handle)
-}
-
-pub fn Window.close(move w: Window) needs { Sdl } {
-    let _ = Sdl.gl_destroy_context(w.context)
+pub fn Window.close(move w: Window) needs { Sdl, Gpu } {
+    Gpu.release_window(w.gpu, w.handle)
+    Gpu.destroy_device(w.gpu)
     Sdl.destroy_window(w.handle)
     Sdl.quit()
 }
