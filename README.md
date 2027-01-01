@@ -1,6 +1,6 @@
 # cavedive
 
-A first-person mining game in a dark voxel cave, written in [Blood](https://github.com/anomalyco/blood) and drawn with Metal through SDL3. Dig up agate, sell it to the machine, and spend the credits on better gear or on a stake in the machine itself, until you own it. You see only by the light you bring, so don't get caught in the dark without any.
+A first-person mining game in a dark voxel cave, written in [Blood](https://github.com/anomalyco/blood) and drawn with Metal through SDL3. You are a prisoner with a quota: 500 agate, dug from the cave and turned in to the machine. It pays a wage for each, to spend on better gear. You see only by the light you bring, so don't get caught in the dark without any. Every new game is a new cave.
 
 <div align="center">
     <img src="assets/gamescreenshot.png" alt="Gameplay of cavedive" />
@@ -38,15 +38,15 @@ The pause menu's **Settings** hold the sound volume, whether crouching is held o
 
 ## How to play
 
-### Digging and selling
+### Digging and turning in
 
 A ring around the crosshair fills as you dig. If you let go or look away, the dig starts over. A red crosshair means that you need a better tool, your pack is full, a specter is near, the drill has overheated, or the block can't be dug.
 
 You start with a drill, a small tool that cuts with a beam and digs only soft rock. The machine sells a better drill and a best drill for harder rock. Agate needs the same tool as the rock around it, and its rim shows which rock that is.
 
-Sell your agate at the machine. It also sells bigger packs, a lantern, lamps, ladders, beacons, the Severance Blade, and a stake in itself. Each percent of stake raises the price it pays, and turns another percent of its green screen to the warm light of your lamp. Own all of it and the machine is yours.
+The machine states your sentence the first time you use it. Turn in your agate there: each one counts toward the quota and pays 10CR. The machine's screen shows how much of the sentence you have served, and its green turns to the warm light of your lamp from the bottom up, as far as you have come. It sells bigger packs, a lantern, lamps, ladders and beacons. It doesn't take the load that would complete the quota yet, because the rest of the story isn't built.
 
-Its two monitors watch you. They follow the row you are on, narrow when you can't pay, and widen when you sell.
+Its two monitors watch you. They follow the row you are on, narrow when it refuses you, and widen when you turn in agate.
 
 ### Light
 
@@ -54,15 +54,15 @@ Its two monitors watch you. They follow the row you are on, narrow when you can'
 - **Lantern.** You wear it, so it shines whatever you hold. It holds five minutes of fuel. It burns none in the machine room, or near a placed lamp, and using the machine refills it.
 - **Darkness.** Away from the machine room and placed lamps, the DARK meter drains when you have neither a lamp in hand nor a burning lantern. It lasts 30 seconds. Only the machine room, or the light of the machine or a placed lamp, refills it. The meter is the word itself: its letters go out from the K to the D, and the whole word pulses when only the D is left.
 
-When the meter is empty, you wake up at the machine, which keeps a quarter of your credits. You keep your stake, gear, lamps, ladders, and beacons, those in stock and those placed. What you carried stays in a cache where you fell. Dig the cache to get it back.
+When the meter is empty, you wake up at the machine, which keeps a tenth of your credits. What you have turned in still counts, and you keep your gear, lamps, ladders, and beacons, those in stock and those placed. What you carried stays in a cache where you fell. Dig the cache to get it back.
 
 ### Specters
 
-Sixty specters drift through the dark tunnels. They are blind and hunt by sound: walking is heard nearby, and jumping farther. The drill's beam is silent. Crouched steps and jumps aren't heard, unless you come down more than 3 blocks, but one right beside you notices you anyway. A hit takes a quarter of the DARK meter, one letter, which then doesn't refill for 3 seconds. No block can be dug close to one. Light burns them, and the machine room destroys them, but they come back. More of them gather around a cache that you left behind.
+Sixty specters drift through the dark tunnels. They are blind and hunt by sound: walking is heard nearby, and jumping farther. The drill's beam is silent. Crouched steps and jumps aren't heard, unless you come down more than 3 blocks, but one right beside you notices you anyway. A hit takes a quarter of the DARK meter, one letter, which then doesn't refill for 3 seconds. No block can be dug close to one. Light burns them, and the machine room destroys them, but they come back. Some gather around a cache that you left behind, more the further you are in your sentence.
 
 - **Drill.** Hold left click for a second and a half on a specter within 3 blocks. One that hasn't noticed you won't, unless it hears you or comes right beside you. One that hunts you is slowed, but keeps coming. The beam is silent, but the dying specter's cry calls the others nearby. A specter killed this way comes back.
 - **Overheating.** Kills less than 20 seconds apart are a streak. The drill overheats after one, the better drill after two, and the best drill after three. For 20 seconds it neither digs nor kills, while its emitter glows and cools. A newly bought drill comes cool.
-- **Severance Blade.** The machine sells it once, for 3000CR. Right click a specter within 3 blocks to kill it for good. It calls no others and never overheats, and each kill puts agate in your pack, more with a bigger stake. What doesn't fit is lost. After the last specter, the cave is clear.
+- **Severance Blade.** The machine doesn't sell it for now. Right click a specter within 3 blocks to kill it. It calls no others and never overheats.
 
 ### Ladders
 
@@ -94,4 +94,4 @@ Run the tests, once `tools/bundle.sh` has built SDL3:
 blood test --release
 ```
 
-Set `CAVEDIVE_DEBUG=1` to fly with F (Space goes up, Left Ctrl goes down) and to place stone with middle click. With it, K also puts a calm specter 12 steps away (not one of those the machine counts, and not saved), B gives the Severance Blade, C gives 5000CR, and T sets your stake to 100%, or back to 0; what B, C and T give is saved, so use a scratch save. `CAVEDIVE_MUTE=1` starts without sound. `CAVEDIVE_SHOT=out.ppm` renders a repeatable screenshot and exits. The comment at the top of [`src/capture.blood`](src/capture.blood) lists the other variables for screenshots, and [CLAUDE.md](CLAUDE.md) has the rules for changing the code.
+Set `CAVEDIVE_DEBUG=1` to fly with F (Space goes up, Left Ctrl goes down) and to place stone with middle click. With it, K also puts a calm specter 12 steps away (not one of the cave's sixty, and not saved), B gives the Severance Blade, C gives 5000CR, and T turns in 100 agate for no wage, or goes back to 0 where that would reach the quota; what B, C and T give is saved, so use a scratch save. `CAVEDIVE_MUTE=1` starts without sound. `CAVEDIVE_SHOT=out.ppm` renders a repeatable screenshot and exits. The comment at the top of [`src/capture.blood`](src/capture.blood) lists the other variables for screenshots, and [CLAUDE.md](CLAUDE.md) has the rules for changing the code.

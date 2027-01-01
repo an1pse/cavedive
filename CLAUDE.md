@@ -42,10 +42,10 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 
 ## Old saves must keep loading
 
-- `gen.blood` must make the same world from `WORLD_SEED`, or the edits in old saves land in different rock. `gen_tests.blood` pins a hash of it. Every sum there rounds in a set way: keep each `fma` of `gen.blood` and `noise.blood`, and add none.
+- `gen.blood` must make the same world from the same seed, or the edits in saves land in different rock. A new game takes its own seed (`World.generate_playable`); captures, tests and placed cameras use `WORLD_SEED`, the cave of every save before version 6, and `gen_tests.blood` pins a hash of it. Every sum there rounds in a set way: keep each `fma` of `gen.blood` and `noise.blood`, and add none.
 - Any change of the save format, a new `Game` field included, must raise `SAVE_VERSION` in `save.blood`. Decide what happens to older versions, and add a fixture written once by the new build.
 - **Never regenerate `probes/fixtures/*.bin`.** If their tests fail, players' saves are broken.
-- `Game.valid` (`game.blood`) must accept every state that play can reach. A state that it rejects can't be saved.
+- `Game.valid` (`game.blood`) must accept every state that play can reach. A state that it rejects can't be saved. The story's fields (`stage`, `kills`, `told`, `last_at`) and their rules already cover the parts of the story that aren't built, so that the format needn't change again for them.
 - Append new block types after the last constant (`world.blood`), because saves and atlas tiles use the numbers. The next one would land on tile 20, which `HELD_REGIONS` in `gen_models.py` gives to held art: move that region first.
 
 ## Structure
@@ -69,7 +69,8 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - Time is the frame's `dt` and `game.game_time`, never the wall clock, or captures stop being repeatable.
 - While a menu is open, the world takes no input, and survival and game time stand still. Each input function checks `menu.open` itself.
 - The mouse pointer shows while a menu is open (`App.pointer_update`, `input.blood`), except in captures. Where the rows, keys and sliders are is worked out once, in `menu_layout_for` (`menu.blood`), for both drawing and clicking.
-- What the machine says is decided only in `machine_speech` (`menu.blood`): the owner plans a story in which the machine is aware, and its lines go there. How it reacts is a `MenuMood`, set by the rules. `menu_step` moves the menus' own clock, because game time stands still in them, and no animation may hold up input.
+- What the machine says is decided only in `machine_speech` (`menu.blood`): the story's lines go there. The machine is the player's parole officer: always sincere, and never aware that anything is wrong. How it reacts is a `MenuMood`, set by the rules. `menu_step` moves the menus' own clock, because game time stands still in them, and no animation may hold up input.
+- The load that completes the quota is never taken while `stage` is Serving (`Game.turn_in`), so that the end can't come without the choice that the story offers.
 - The player's `settings` are in `settings.txt`, never in the save: a new game keeps them. Captures and placed cameras use the defaults.
 
 ## Rules for changing the world
@@ -99,7 +100,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - The drill's beam (`held_beam_mvp`, `model.blood`) runs from the posed tool's tip to the crosshair, so it needs no target. It is drawn only while `beam_running` (`sound_events.blood`) says so, and it is never a light: it must not burn specters or claim territory. `CAVEDIVE_BEAM=1` shows it in a capture.
 - `assets/sev_blade.png`, the Severance Blade, is TheWiseHedgehog's art under CC BY 4.0: not generated and not in the atlas. Keep its credit in `assets/CREDITS.md`, and list there any change to how the game shows it. `blade_gpu.blood` extrudes it pixel by pixel, and `blade_mvp` stands it up and turns it half round (the owner wants it mirrored), so its tip stays at the picture's top left and its grip at the bottom right.
 - Keep the HUD small. The owner rejected an Infiniminer-style HUD.
-- Green light is the machine's and warm light is the player's, on the machine's screen too. `screen.blood` draws its glass twice, the second time warm and cut off with a scissor at the height that the stake has reached. Only that screen is green: the pause menu and the settings are keys, because the player can be far from the machine.
+- Green light is the machine's and warm light is the player's, on the machine's screen too. `screen.blood` draws its glass twice, the second time warm and cut off with a scissor at the height of the share served. Only that screen is green: the pause menu and the settings are keys, because the player can be far from the machine.
 
 ## Atlas and models
 
