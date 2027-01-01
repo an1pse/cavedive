@@ -507,3 +507,39 @@ test "numbers from a save saturate instead of trapping" {
     assert !Game { pack_tier: most }.valid()
     assert !Game { turned_in: most, carried: most }.valid()
 }
+
+priv fn expect_stage(g: Game, ok: bool) { assert (g, g.valid()) == (g, ok) }
+
+test "what is valid in each stage" {
+    let nowhere = Cell {}
+    let her = cell(300, 30, 200)
+    for blade in [false, true] {
+        for stage in [Stage.Serving, Stage.Sealed] {
+            let g = Game { dark: 1.0, stage, has_blade: blade }
+            expect_stage(g, true)
+            expect_stage(Game { kills: 1, ..g }, false)
+            expect_stage(Game { kills: -1, ..g }, false)
+            expect_stage(Game { last_at: her, ..g }, false)
+        }
+    }
+    let hunting = Game { dark: 1.0, stage: .Hunting, has_blade: true }
+    for kills in 0i32..=18 { expect_stage(Game { kills, ..hunting }, true) }
+    expect_stage(Game { kills: 19, ..hunting }, false)
+    expect_stage(Game { kills: -1, ..hunting }, false)
+    expect_stage(Game { has_blade: false, ..hunting }, false)
+    expect_stage(Game { last_at: her, ..hunting }, false)
+    let last = Game { dark: 1.0, stage: .Last, has_blade: true, kills: 19, last_at: her }
+    expect_stage(last, true)
+    expect_stage(Game { kills: 18, ..last }, false)
+    expect_stage(Game { kills: 20, ..last }, false)
+    expect_stage(Game { has_blade: false, ..last }, false)
+    expect_stage(Game { last_at: cell(512, 30, 200), ..last }, false)
+    expect_stage(Game { last_at: cell(300, -1, 200), ..last }, false)
+    let freed = Game { dark: 1.0, stage: .Freed, has_blade: true, kills: HUNT_KILLS }
+    expect_stage(freed, true)
+    expect_stage(Game { kills: 19, ..freed }, false)
+    expect_stage(Game { has_blade: false, ..freed }, false)
+    expect_stage(Game { last_at: her, ..freed }, false)
+    for g in [hunting, last, freed] { expect_stage(Game { told: true, turned_in: 499, ..g }, true) }
+    assert Game.fresh().last_at == nowhere && Game.fresh().stage == .Serving && !Game.fresh().told
+}

@@ -24,12 +24,23 @@ priv const HIT_DARK: f32 = 0.25 // of the dark meter, a specter's hit
 priv const MAX_STEP: f32 = 0.1 // longest dt Game.survive believes
 priv const MAX_GAME_TIME: f32 = 1000000000.0 // far beyond any play time, and still safe for the flicker's sines
 
-/// One lamp, in hand; dark full, every wild specter left, everything else zero.
+/// One lamp, in hand; dark full, everything else zero.
 pub fn Game.fresh() -> Game {
-    Game { lamps: 1, held: .Lamp, dark: 1.0, specters_left: SPECTERS_WILD }
+    Game { lamps: 1, held: .Lamp, dark: 1.0 }
 }
 
 priv fn game_in_table(tier: i32, tiers: i32) -> bool { tier >= 0 && tier < tiers }
+
+// The stages, for the whole story: a save's format must not change again when its later parts come.
+priv fn game_stage_valid(g: Game) -> bool {
+    let nowhere = g.last_at == Cell {}
+    match g.stage {
+        .Serving | .Sealed => g.kills == 0 && nowhere
+        .Hunting => g.has_blade && g.kills >= 0 && g.kills < HUNT_KILLS - 1 && nowhere
+        .Last => g.has_blade && g.kills == HUNT_KILLS - 1 && in_world(g.last_at.x, g.last_at.y, g.last_at.z)
+        .Freed => g.has_blade && g.kills == HUNT_KILLS && nowhere
+    }
+}
 
 /// A state that play can reach; loading accepts no other. The comparisons are written so that NaN fails them.
 pub fn Game.valid(g: Game) -> bool {
@@ -43,12 +54,11 @@ pub fn Game.valid(g: Game) -> bool {
         && g.credits >= 0 && g.lamps >= 0 && g.ladders >= 0 && g.beacons >= 0
         && stocked
         && g.turned_in >= 0 && g.turned_in < QUOTA
-        && g.stake >= 0 && g.stake <= 100 && g.machine_owned == (g.stake == 100)
         && g.carried >= 0 && g.carried <= g.capacity()
         && g.fuel >= 0.0 && g.fuel <= g.fuel_max()
         && g.dark >= 0.0 && g.dark <= 1.0
         && g.game_time >= 0.0 && g.game_time <= MAX_GAME_TIME
-        && g.specters_left >= 0 && g.specters_left <= SPECTERS_WILD
+        && game_stage_valid(g)
 }
 
 /// Credits for all carried units.

@@ -151,11 +151,17 @@ pub const SPECTERS_PER_CACHE_MAX: i32 = 5
 @derive(Copy, Eq, Show)
 pub enum Held { Tool, Lamp, Ladder, Beacon }
 
+/// How far the story is. Serving: the sentence. Sealed: shut in with the last load. Hunting: the blade has cut the way out.
+/// Last: one specter remains. Freed: she is struck.
+@derive(Copy, Eq, Show)
+pub enum Stage { Serving, Sealed, Hunting, Last, Freed }
+
+pub const HUNT_KILLS: i32 = 20 // by the blade, the last specter included
+
 @derive(Copy, Eq, Show)
 pub struct Game {
     pub credits: i32 = 0
     pub turned_in: i32 = 0 // agate, of the QUOTA
-    pub stake: i32 = 0 // percent of the machine owned, 0 to 100
     pub tool_tier: i32 = 0
     pub has_lantern: bool = false // worn, and lit while there is fuel
     pub pack_tier: i32 = 0
@@ -164,12 +170,14 @@ pub struct Game {
     pub carried: i32 = 0
     pub fuel: f32 = 0.0 // seconds of lantern left
     pub dark: f32 = 0.0 // 1 full .. 0 lost
-    pub machine_owned: bool = false
     pub game_time: f32 = 0.0
     pub ladders: i32 = 0 // in stock, the one in hand included
     pub beacons: i32 = 0 // in stock, the one in hand included
-    pub specters_left: i32 = 0 // wild ones that the blade hasn't killed, 0 to SPECTERS_WILD
     pub has_blade: bool = false
+    pub stage: Stage = .Serving
+    pub kills: i32 = 0 // of the hunt
+    pub told: bool = false // the sentence has been read
+    pub last_at: Cell = Cell {} // where the last specter stands, in Last
 }
 
 @derive(Copy, Eq)

@@ -7,7 +7,7 @@ namespace cave
 priv const SAVT_AT_VERSION: u64 = 4
 priv const SAVT_AT_SEED: u64 = 8
 priv const SAVT_AT_CREDITS: u64 = 12
-priv const SAVT_AT_STAKE: u64 = 16
+priv const SAVT_AT_TURNED_IN: u64 = 16
 priv const SAVT_AT_TOOL: u64 = 20
 priv const SAVT_AT_LANTERN: u64 = 24
 priv const SAVT_AT_PACK: u64 = 25
@@ -16,18 +16,25 @@ priv const SAVT_AT_HELD: u64 = 33
 priv const SAVT_AT_CARRIED: u64 = 37
 priv const SAVT_AT_FUEL: u64 = 41
 priv const SAVT_AT_DARK: u64 = 45
-priv const SAVT_AT_OWNED: u64 = 49
-priv const SAVT_AT_TIME: u64 = 50
-priv const SAVT_AT_LADDERS: u64 = 54
-priv const SAVT_AT_BEACONS: u64 = 58
-priv const SAVT_AT_BLADE: u64 = 62
-priv const SAVT_AT_SPECTERS: u64 = 63
-priv const SAVT_AT_FEET: u64 = 67
-priv const SAVT_AT_YAW: u64 = 79
-priv const SAVT_AT_PITCH: u64 = 83
-priv const SAVT_AT_N_EDITS: u64 = 87
-priv const SAVT_AT_EDITS: u64 = 91
-// version 2 has no SAVT_AT_LADDERS, version 3 no SAVT_AT_BEACONS, and version 4 no SAVT_AT_BLADE or SAVT_AT_SPECTERS
+priv const SAVT_AT_TIME: u64 = 49
+priv const SAVT_AT_LADDERS: u64 = 53
+priv const SAVT_AT_BEACONS: u64 = 57
+priv const SAVT_AT_BLADE: u64 = 61
+priv const SAVT_AT_STAGE: u64 = 62
+priv const SAVT_AT_KILLS: u64 = 66
+priv const SAVT_AT_TOLD: u64 = 70
+priv const SAVT_AT_LAST: u64 = 71
+priv const SAVT_AT_FEET: u64 = 83
+priv const SAVT_AT_YAW: u64 = 95
+priv const SAVT_AT_PITCH: u64 = 99
+priv const SAVT_AT_N_EDITS: u64 = 103
+priv const SAVT_AT_EDITS: u64 = 107
+// Up to version 5, a game had these instead of what was turned in and the story. The fields before SAVT_AT_TIME are where
+// they are today.
+priv const SAVT_V5_AT_STAKE: u64 = 16
+priv const SAVT_V5_AT_OWNED: u64 = 49
+priv const SAVT_V5_AT_SPECTERS: u64 = 63
+// version 2 has no ladders in stock, version 3 no beacons, and version 4 no blade and no specters left
 priv const SAVT_V2_AT_EDITS: u64 = 78
 priv const SAVT_V3_AT_EDITS: u64 = 82
 priv const SAVT_V4_AT_EDITS: u64 = 86
@@ -90,7 +97,7 @@ priv fn savt_small(mut s: Sim) {
     assert cache_drop(mut s, cell(90, 20, 300), 9).is_some()
     savt_change(mut s, 64, 10, 63, AIR)
     s.game = Game {
-        credits: 321, stake: 7, tool_tier: 1, has_lantern: true, pack_tier: 1, lamps: 2, held: .Lamp, carried: 13, fuel: 33.5,
+        credits: 321, turned_in: 35, tool_tier: 1, has_lantern: true, pack_tier: 1, lamps: 2, held: .Lamp, carried: 13, fuel: 33.5,
         dark: 0.75, game_time: 12.25, ladders: 2,
     }
 }
@@ -127,6 +134,16 @@ priv fn savt_beacon_game(mut s: Sim) {
     assert s.game.beacons == 3
     assert s.beacons.len() == 2
     s.game.held = .Beacon
+}
+
+// The story at the last specter, as in the version 6 fixture.
+priv fn savt_last_specter(mut g: Game) {
+    g.turned_in = 450
+    g.has_blade = true
+    g.stage = .Last
+    g.kills = 19
+    g.told = true
+    g.last_at = cell(300, 30, 200)
 }
 
 // --- Everything save_read may change, to tell whether it did.
@@ -214,13 +231,19 @@ priv fn savt_valid_state(s: Sim, place: SavedPlace) -> bool {
         .Ladder => g.ladders > 0
         .Beacon => g.beacons > 0
     }
-    let ok = g.credits >= 0 && g.stake >= 0 && g.stake <= 100 && g.lamps >= 0 && g.ladders >= 0 && g.beacons >= 0
+    let ok = g.credits >= 0 && g.turned_in >= 0 && g.turned_in < 500 && g.lamps >= 0 && g.ladders >= 0 && g.beacons >= 0
         && g.tool_tier >= 0 && g.tool_tier < 3 && held && g.pack_tier >= 0 && g.pack_tier < 4
-        && g.specters_left >= 0 && g.specters_left <= SPECTERS_WILD
+        && (match g.stage {
+            .Serving | .Sealed => g.kills == 0
+            .Hunting => g.has_blade && g.kills >= 0 && g.kills < 19
+            .Last => g.has_blade && g.kills == 19
+            .Freed => g.has_blade && g.kills == 20
+        })
+        && (if g.stage == .Last { in_world(g.last_at.x, g.last_at.y, g.last_at.z) } else { g.last_at == Cell {} })
     if !ok { return false } // the tiers index tables below
     let feet = place.feet
     ok = g.carried >= 0 && g.carried <= g.capacity() && g.fuel >= 0.0 && g.fuel <= g.fuel_max()
-        && g.dark >= 0.0 && g.dark <= 1.0 && g.machine_owned == (g.stake == 100)
+        && g.dark >= 0.0 && g.dark <= 1.0
         && g.game_time.is_finite() && g.game_time >= 0.0 && place.yaw.is_finite() && place.pitch.is_finite()
         && feet.x >= -0.5 && feet.x < 511.5 && feet.y >= -0.5 && feet.y < 63.5 && feet.z >= -0.5 && feet.z < 511.5
 
@@ -244,10 +267,15 @@ priv fn savt_valid_state(s: Sim, place: SavedPlace) -> bool {
     ok
 }
 
-// What a file from before version 5 loads with: no blade, every specter left, and each cache's number for the saved stake.
+priv fn savt_story_starts(g: Game) -> bool {
+    !g.has_blade && g.stage == .Serving && g.kills == 0 && !g.told && g.last_at == Cell {}
+}
+
+// What a file from before version 5 loads with: a stake of 7 as 35 agate turned in, the story at its start, and one specter
+// at each cache.
 priv fn savt_no_specters_saved(s: Sim) -> bool {
-    let ok = !s.game.has_blade && s.game.specters_left == 60
-    for c in s.caches { ok = ok && c.specters == s.game.cache_specters() }
+    let ok = s.game.turned_in == 35 && savt_story_starts(s.game)
+    for c in s.caches { ok = ok && c.specters == 1 }
     ok
 }
 
@@ -304,12 +332,11 @@ test "a round trip, and refusals that leave the game alone" {
         let _ = s.world.edit(258, 45, 256, AIR)
         let _ = cache_drop(mut s, cell(258, 45, 256), 4)
         s.game.credits = 321
-        s.game.stake = 7
+        s.game.turned_in = 35
         s.game.tool_tier = 1
         s.game.lamps = 2
         s.game.has_lantern = true
         s.game.fuel = 120.0
-        s.game.machine_owned = false
         s.game.ladders = 4
         s.game.held = .Ladder
         assert ladder_place(mut s, savt_plan(BRIDGE_X, 260, 50, 300, 2))
@@ -325,7 +352,9 @@ test "a round trip, and refusals that leave the game alone" {
         assert s.game.beacons == 1
         assert s.beacons.len() == 2
         s.game.has_blade = true
-        s.game.specters_left = 17
+        s.game.stage = .Hunting
+        s.game.kills = 17
+        s.game.told = true
         s.caches[0].specters = 3
         assert save_write(s, path, v3(256.0, 44.501, 259.0), -90.0, 5.0)
         assert !savt_exists("$path.tmp")
@@ -361,7 +390,7 @@ test "a round trip, and refusals that leave the game alone" {
         assert s.game.ladders == 2
         assert s.world.get(256, 46, 256) == LAMP
         assert s.world.get(100, 30, 100) == STONE
-        assert s.game.credits == 321 && s.game.stake == 7 && s.game.tool_tier == 1 && s.game.lamps == 2
+        assert s.game.credits == 321 && s.game.turned_in == 35 && s.game.tool_tier == 1 && s.game.lamps == 2
         assert s.game.has_lantern
         assert s.game.fuel == 120.0
         assert place.feet == v3(256.0, 44.501, 259.0)
@@ -370,8 +399,7 @@ test "a round trip, and refusals that leave the game alone" {
         assert s.caches.len() == 1
         assert s.caches[0].units == 4
         assert s.caches[0].specters == 3
-        assert s.game.has_blade
-        assert s.game.specters_left == 17
+        assert s.game.has_blade && s.game.stage == .Hunting && s.game.kills == 17 && s.game.told
         assert s.light.get(LIGHT_FIXED, 256, 46, 256) == 14
 
         s.game.credits = 999
@@ -383,7 +411,7 @@ test "a round trip, and refusals that leave the game alone" {
         bad = good.clone()
         bad[SAVT_AT_VERSION] = 1
         assert savt_refuses(mut s, path, bad) // a version-1 save, otherwise whole
-        let versions: [u8; 4] = [6, 4, 3, 2] // from a later build, and older readings of the same bytes
+        let versions: [u8; 5] = [7, 5, 4, 3, 2] // from a later build, and older readings of the same bytes
         for v in versions {
             bad = good.clone()
             bad[SAVT_AT_VERSION] = v
@@ -441,7 +469,7 @@ test "a version 2 save loads" {
         let before = savt_full(s)
         assert save_write(s, path, place.feet, place.yaw, place.pitch)
         let f = savt_read(path)
-        assert f[4] == 5 && savt_get32(f, 0) == 0x56534443 && savt_get32(f, 4) == 5
+        assert f[4] == 6 && savt_get32(f, 0) == 0x56534443 && savt_get32(f, 4) == 6
         assert save_read(mut s, path).is_some()
         assert savt_same(before, savt_full(s))
         assert s.game.beacons == 0 && s.beacons.len() == 0
@@ -495,14 +523,14 @@ test "a version 3 save loads" {
         assert savt_no_specters_saved(s)
         assert savt_valid_state(s, place)
         let before = savt_full(s)
-        // Saving writes version 5: the old file with the stock, an empty list of beacons, the blade, the count and a byte per
-        // cache added.
+        // Saving writes version 6: the old file with the stock, an empty list of beacons, the blade, a byte per cache and the
+        // story added, and without the mark of an owned machine.
         assert save_write(s, path, place.feet, place.yaw, place.pitch)
         let old = savt_read("probes/fixtures/version3.bin")
         let new = savt_read(path)
         assert old.len() == 200
-        assert savt_get32(new, 0) == 0x56534443 && savt_get32(new, 4) == 5
-        assert new.len() == 200 + 4 + 4 + 5 + 2
+        assert savt_get32(new, 0) == 0x56534443 && savt_get32(new, 4) == 6
+        assert new.len() == 200 + 4 + 4 + 1 + 2 + 21 - 1
         assert save_read(mut s, path).is_some()
         assert savt_same(before, savt_full(s))
 
@@ -550,11 +578,11 @@ test "a version 4 save loads" {
         assert save_write(s, path, place.feet, place.yaw, place.pitch)
         let old = savt_read("probes/fixtures/version4.bin")
         let new = savt_read(path)
-        assert new.len() == old.len() + 5 + 2 // the blade, the count and a byte per cache
+        assert new.len() == old.len() + 1 + 2 + 21 - 1 // the blade, a byte per cache, the story, and no mark of an owned machine
         assert save_read(mut s, path).is_some()
         assert savt_same(before, savt_full(s))
 
-        // A version 4 file read as version 5 is short of them.
+        // A version 4 file read as version 5 is short of the blade, the specters left and a byte per cache.
         let f = old.clone()
         f[SAVT_AT_VERSION] = 5
         assert savt_refuses(mut s, path, f)
@@ -563,25 +591,110 @@ test "a version 4 save loads" {
     }
 }
 
-test "a version 5 save loads, saves as it was, and is refused cut short" {
+test "a version 5 save loads, and is refused cut short" {
     provide { std.sys.Host } {
         let dir = std.test.TempDir.with_prefix("cavedive-save")?
         let path = "${dir.path()}/save.bin"
         let s = Sim.new()
         savt_ladder_game(mut s) // leftovers
+        savt_last_specter(mut s.game)
         let loaded = save_read(mut s, "probes/fixtures/version5.bin")
         assert loaded.is_some()
         let place = loaded ?? savt_none()
-        assert s.game.has_blade && s.game.specters_left == 17 && s.game.stake == 7 && s.game.credits == 321
+        // The stake of 7 as the same share of the sentence, and the blade given back for its price.
+        assert s.game.turned_in == 35 && s.game.credits == 3321 && savt_story_starts(s.game)
         assert s.game.beacons == 3 && s.game.held == .Beacon && s.game.ladders == 2
         assert s.beacons.len() == 2 && s.ladders.len() == 2 && s.caches.len() == 2
         assert s.caches[0].pos.x == 258 && s.caches[0].units == 4 && s.caches[0].specters == 0
-        assert s.caches[1].pos.x == 90 && s.caches[1].units == 9 && s.caches[1].specters == 5
+        assert s.caches[1].pos.x == 90 && s.caches[1].units == 9 && s.caches[1].specters == 5 // as saved
+        assert savt_valid_state(s, place)
+        let before = savt_full(s)
+        assert save_write(s, path, place.feet, place.yaw, place.pitch)
+        assert save_read(mut s, path).is_some()
+        assert savt_same(before, savt_full(s))
+
+        let old = savt_read("probes/fixtures/version5.bin")
+        for size in 0..old.len() { assert savt_refuses(mut s, path, savt_prefix(old, size)) }
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+test "an old save keeps at most a fifth of the sentence" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        let old = savt_read("probes/fixtures/version5.bin")
+        // The whole stake, a full pack of 60, the blade, and the most credits there can be.
+        let f = old.clone()
+        savt_put32(mut f, SAVT_V5_AT_STAKE, 100)
+        f[SAVT_V5_AT_OWNED] = 1
+        savt_put32(mut f, SAVT_AT_CREDITS, std.i32.MAX.to_u32())
+        savt_put32(mut f, SAVT_AT_PACK, 3)
+        savt_put32(mut f, SAVT_AT_CARRIED, 60)
+        savt_write(path, f)
+        assert save_read(mut s, path).is_some()
+        assert s.game.turned_in == 100
+        assert s.game.credits == std.i32.MAX // the refund saturates
+        assert !s.game.has_blade && s.game.carried == 60
+        assert !s.game.completes() && s.game.turn_in()
+        assert s.game.turned_in == 160 && s.game.valid()
+
+        let stake: [u32; 5] = [0, 1, 19, 20, 21]
+        let turned_in: [i32; 5] = [0, 5, 95, 100, 100]
+        for i in 0..5 {
+            f = old.clone()
+            savt_put32(mut f, SAVT_V5_AT_STAKE, stake[i])
+            savt_write(path, f)
+            assert save_read(mut s, path).is_some()
+            assert s.game.turned_in == turned_in[i]
+        }
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+test "what version 5 refused is still refused" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        let old = savt_read("probes/fixtures/version5.bin")
+        let bad: [(u64, u32); 6] = [
+            (SAVT_V5_AT_STAKE, 101), (SAVT_V5_AT_STAKE, std.u32.MAX), (SAVT_V5_AT_STAKE, std.i32.MAX.to_u32()),
+            (SAVT_V5_AT_STAKE, 100), // not marked as owned
+            (SAVT_V5_AT_SPECTERS, 61), (SAVT_V5_AT_SPECTERS, std.u32.MAX),
+        ]
+        for (at, value) in bad {
+            let f = old.clone()
+            savt_put32(mut f, at, value)
+            assert savt_refuses(mut s, path, f)
+        }
+        let f = old.clone()
+        f[SAVT_V5_AT_OWNED] = 1 // owned, at a stake of 7
+        assert savt_refuses(mut s, path, f)
+        std.test.TempDir.close_quiet(move dir)
+    }
+}
+
+test "a version 6 save loads, saves as it was, and is refused cut short" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("cavedive-save")?
+        let path = "${dir.path()}/save.bin"
+        let s = Sim.new()
+        savt_ladder_game(mut s) // leftovers
+        let loaded = save_read(mut s, "probes/fixtures/version6.bin")
+        assert loaded.is_some()
+        let place = loaded ?? savt_none()
+        assert s.game.turned_in == 450 && s.game.credits == 321 && s.game.has_blade && s.game.told
+        assert s.game.stage == .Last && s.game.kills == 19 && s.game.last_at == cell(300, 30, 200)
+        assert s.game.beacons == 3 && s.game.held == .Beacon && s.game.ladders == 2
+        assert s.beacons.len() == 2 && s.ladders.len() == 2 && s.caches.len() == 2
+        assert s.caches[0].specters == 0 && s.caches[1].specters == 5
         assert savt_valid_state(s, place)
         assert save_write(s, path, place.feet, place.yaw, place.pitch)
-        let old = savt_read("probes/fixtures/version5.bin")
+        let old = savt_read("probes/fixtures/version6.bin")
         let new = savt_read(path)
-        assert old.len() == new.len() && old.view_of().eq(new.view_of())
+        assert old.view_of().eq(new.view_of())
 
         for size in 0..old.len() { assert savt_refuses(mut s, path, savt_prefix(old, size)) }
         std.test.TempDir.close_quiet(move dir)
@@ -589,18 +702,17 @@ test "a version 5 save loads, saves as it was, and is refused cut short" {
 }
 
 // The fixture was written from this state: playing it here and saving must give the same bytes.
-test "a game played here saves byte for byte as the version 5 fixture" {
+test "a game played here saves byte for byte as the version 6 fixture" {
     provide { std.sys.Host } {
         let dir = std.test.TempDir.with_prefix("cavedive-save")?
         let path = "${dir.path()}/save.bin"
         let s = Sim.new()
         savt_beacon_game(mut s)
-        s.game.has_blade = true
-        s.game.specters_left = 17
+        savt_last_specter(mut s.game)
         s.caches[0].specters = 0
         s.caches[1].specters = 5
         assert savt_place(s, path)
-        let old = savt_read("probes/fixtures/version5.bin")
+        let old = savt_read("probes/fixtures/version6.bin")
         let new = savt_read(path)
         assert old.view_of().eq(new.view_of())
         std.test.TempDir.close_quiet(move dir)
@@ -614,21 +726,22 @@ test "the bytes of the format" {
         let path = "${dir.path()}/save.bin"
         let s = Sim.new()
         savt_beacon_game(mut s)
-        s.game.has_blade = true
-        s.game.specters_left = 17
+        savt_last_specter(mut s.game)
         s.caches[0].specters = 2
         s.caches[1].specters = 4
         assert savt_place(s, path)
         let b = savt_read(path)
-        assert savt_get32(b, 0) == 0x56534443 && savt_get32(b, 4) == 5
+        assert savt_get32(b, 0) == 0x56534443 && savt_get32(b, 4) == 6
         assert savt_get32(b, SAVT_AT_SEED) == WORLD_SEED
-        assert savt_get32(b, SAVT_AT_CREDITS) == 321 && savt_get32(b, SAVT_AT_STAKE) == 7 && savt_get32(b, SAVT_AT_TOOL) == 1
+        assert savt_get32(b, SAVT_AT_CREDITS) == 321 && savt_get32(b, SAVT_AT_TURNED_IN) == 450 && savt_get32(b, SAVT_AT_TOOL) == 1
         assert b[SAVT_AT_LANTERN] == 1 && savt_get32(b, SAVT_AT_PACK) == 1 && savt_get32(b, SAVT_AT_LAMPS) == 2
         assert savt_get32(b, SAVT_AT_HELD) == 3
         assert savt_get32(b, SAVT_AT_LADDERS) == 2 && savt_get32(b, SAVT_AT_BEACONS) == 3
-        assert b[SAVT_AT_BLADE] == 1 && savt_get32(b, SAVT_AT_SPECTERS) == 17
+        assert b[SAVT_AT_BLADE] == 1 && savt_get32(b, SAVT_AT_STAGE) == 3 && savt_get32(b, SAVT_AT_KILLS) == 19
+        assert b[SAVT_AT_TOLD] == 1 && savt_get32(b, SAVT_AT_LAST) == 300 && savt_get32(b, SAVT_AT_LAST + 4) == 30
+            && savt_get32(b, SAVT_AT_LAST + 8) == 200
         assert savt_get32(b, SAVT_AT_CARRIED) == 13 && savt_get32(b, SAVT_AT_FUEL) == savt_bits(33.5)
-        assert savt_get32(b, SAVT_AT_DARK) == savt_bits(0.75) && b[SAVT_AT_OWNED] == 0
+        assert savt_get32(b, SAVT_AT_DARK) == savt_bits(0.75)
         assert savt_get32(b, SAVT_AT_TIME) == savt_bits(12.25) && savt_get32(b, SAVT_AT_FEET + 8) == savt_bits(259.0)
         assert savt_get32(b, SAVT_AT_YAW) == savt_bits(-90.0) && savt_get32(b, SAVT_AT_PITCH) == savt_bits(5.0)
         // Ten edits of the ladder game, and the four cells of the beacons, one entry per cell however often it changed.
@@ -671,8 +784,9 @@ priv fn savt_check_exact(mut s: Sim, path: str, feet: V3, yaw: f32, pitch: f32) 
     s.game.ladders = 9
     assert ladder_place(mut s, savt_plan(LADDER_NX, 302, 40, 300, 4))
     s.game.credits = 5
-    s.game.stake = 100
-    s.game.machine_owned = true
+    s.game.turned_in = 400
+    s.game.stage = .Sealed
+    s.game.told = true
     s.game.dark = 0.1
 
     let read = save_read(mut s, path)
@@ -714,8 +828,12 @@ test "loading gives back exactly what was saved" {
         s.game.dark = 1.0
         savt_check_exact(mut s, path, feet, 0.0, 0.0)
         s.game.credits = std.i32.MAX
-        s.game.stake = 100
-        s.game.machine_owned = true
+        s.game.turned_in = 499
+        s.game.stage = .Last
+        s.game.kills = 19
+        s.game.has_blade = true
+        s.game.told = true
+        s.game.last_at = cell(511, 63, 511)
         s.game.tool_tier = 2
         s.game.pack_tier = 3
         s.game.carried = 60
@@ -865,8 +983,8 @@ test "each rule of a save, one field at a time" {
         let int_max: u32 = std.i32.MAX.to_u32()
         let rules: Vec<SavtRule> = [
             savt_u32(SAVT_AT_CREDITS, neg, false), savt_u32(SAVT_AT_CREDITS, 0, true),
-            savt_u32(SAVT_AT_STAKE, neg, false), savt_u32(SAVT_AT_STAKE, 101, false), savt_u32(SAVT_AT_STAKE, 99, true),
-            savt_u32(SAVT_AT_STAKE, 100, false), // not marked as owned
+            savt_u32(SAVT_AT_TURNED_IN, neg, false), savt_u32(SAVT_AT_TURNED_IN, 500, false),
+            savt_u32(SAVT_AT_TURNED_IN, 499, true), savt_u32(SAVT_AT_TURNED_IN, 0, true),
             savt_u32(SAVT_AT_TOOL, neg, false), savt_u32(SAVT_AT_TOOL, 3, false), savt_u32(SAVT_AT_TOOL, 2, true),
             savt_u32(SAVT_AT_PACK, neg, false), savt_u32(SAVT_AT_PACK, 4, false), savt_u32(SAVT_AT_PACK, 3, true),
             savt_u32(SAVT_AT_PACK, 0, false), // carries 13 of 10
@@ -878,8 +996,10 @@ test "each rule of a save, one field at a time" {
             savt_u32(SAVT_AT_LADDERS, neg, false), savt_u32(SAVT_AT_LADDERS, 0, true), savt_u32(SAVT_AT_LADDERS, int_max, true),
             savt_u32(SAVT_AT_BEACONS, neg, false), savt_u32(SAVT_AT_BEACONS, 0, true), savt_u32(SAVT_AT_BEACONS, int_max, true),
             savt_u32(SAVT_AT_BEACONS, 0x80000000, false),
-            savt_u32(SAVT_AT_SPECTERS, neg, false), savt_u32(SAVT_AT_SPECTERS, 61, false),
-            savt_u32(SAVT_AT_SPECTERS, 60, true), savt_u32(SAVT_AT_SPECTERS, 0, true),
+            savt_u32(SAVT_AT_STAGE, neg, false), savt_u32(SAVT_AT_STAGE, 5, false), savt_u32(SAVT_AT_STAGE, 0x101, false),
+            savt_u32(SAVT_AT_STAGE, 1, true), savt_u32(SAVT_AT_STAGE, 2, false), // no hunt without the blade
+            savt_u32(SAVT_AT_KILLS, neg, false), savt_u32(SAVT_AT_KILLS, 1, false), // nor a kill before it
+            savt_u32(SAVT_AT_LAST, 1, false), savt_u32(SAVT_AT_LAST + 8, neg, false),
             savt_u32(SAVT_AT_CARRIED, neg, false), savt_u32(SAVT_AT_CARRIED, 20, true), savt_u32(SAVT_AT_CARRIED, 21, false),
             savt_u32(SAVT_AT_FUEL, savt_bits(-1.0), false), savt_u32(SAVT_AT_FUEL, savt_bits(300.0), true),
             savt_u32(SAVT_AT_FUEL, savt_bits(300.5), false), savt_u32(SAVT_AT_FUEL, nan, false),
@@ -926,7 +1046,7 @@ test "each rule of a save, one field at a time" {
         }
 
         let bytes: Vec<SavtByte> = [
-            savt_u8(SAVT_AT_OWNED, 1, false), savt_u8(SAVT_AT_OWNED, 2, false), savt_u8(SAVT_AT_OWNED, 0xFF, false),
+            savt_u8(SAVT_AT_TOLD, 1, true), savt_u8(SAVT_AT_TOLD, 2, false), savt_u8(SAVT_AT_TOLD, 0xFF, false),
             savt_u8(SAVT_AT_LANTERN, 0, false), savt_u8(SAVT_AT_LANTERN, 2, false),
             savt_u8(SAVT_AT_LANTERN, 0xFF, false), // 0: fuel without a lantern
             savt_u8(SAVT_AT_BLADE, 1, true), savt_u8(SAVT_AT_BLADE, 2, false), savt_u8(SAVT_AT_BLADE, 0xFF, false),
@@ -948,10 +1068,14 @@ test "each rule of a save, one field at a time" {
         }
 
         let f = good.clone()
-        savt_put32(mut f, SAVT_AT_STAKE, 100)
-        f[SAVT_AT_OWNED] = 1
+        f[SAVT_AT_BLADE] = 1
+        savt_put32(mut f, SAVT_AT_STAGE, 3)
+        savt_put32(mut f, SAVT_AT_KILLS, 19)
+        savt_put32(mut f, SAVT_AT_LAST, 511)
         savt_write(path, f)
         assert save_valid(path)
+        savt_put32(mut f, SAVT_AT_LAST, 512) // the last specter, outside the world
+        assert savt_refuses(mut s, path, f)
         // Both entries name the same cache block.
         f = good.clone()
         for i in 0..12 { f[entry + SAVT_CACHE + i] = f[entry + i] }
@@ -1118,7 +1242,7 @@ test "lists of beacons that don't match the edits and the stock" {
             assert savt_refuses(mut s, path, f)
         }
         f = good.clone()
-        f[SAVT_AT_VERSION] = 6
+        f[SAVT_AT_VERSION] = 7
         assert savt_refuses(mut s, path, f)
         f = good.clone()
         savt_put32(mut f, SAVT_AT_BEACONS, 0) // a beacon in hand with none in stock
