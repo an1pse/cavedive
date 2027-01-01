@@ -63,7 +63,7 @@ priv fn App.menu_act(mut a: App, did: (MenuAction, Option<MenuSound>)) needs { S
             a.hand_reset()
             a.upload_world()
         }
-        .Close => if a.sim.menu.open == .Machine { a.save_game() }
+        .Close => if menu_at_machine(a.sim.menu) { a.save_game() }
     }
     menu_shut(mut a.sim.menu)
     a.sim.camera.drop_motion() // what arrived this frame, before the key that closed the menu

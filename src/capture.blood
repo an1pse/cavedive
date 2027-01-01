@@ -17,7 +17,7 @@ priv const SHOT_FRAMES: i32 = 30 // how many frames a capture draws before it is
 ///   CAVEDIVE_LADDER_DEMO=1             with CAVEDIVE_SHOT: a ladder of each form, beside the machine's room
 ///   CAVEDIVE_BEACON_DEMO=1             with CAVEDIVE_SHOT: three beacons, colours 0 to 2, on the floor of the machine's room
 ///   CAVEDIVE_OBJECT_DEMO=1             with CAVEDIVE_SHOT: a lamp, a cache of 3 units and a beacon on the floor of the machine's room
-///   CAVEDIVE_MENU=machine|pause|settings  with CAVEDIVE_SHOT: start with that screen open
+///   CAVEDIVE_MENU=machine|sentence|pause|settings  with CAVEDIVE_SHOT: start with that screen open
 ///   CAVEDIVE_SPECTER="x,y,z,yaw,calm|hunting|burning|dying"  with CAVEDIVE_SHOT: one specter with its foot there, held still
 ///                                      in that state. A capture holds no other.
 ///   CAVEDIVE_HOT=<0..1>                with CAVEDIVE_SHOT: the drill overheated, with this much of its cooling left
@@ -240,11 +240,12 @@ priv fn App.capture_aids(mut a: App) needs { std.sys.Env } fails { CaptureRefuse
 
 priv fn App.capture_menu(mut a: App) needs { std.sys.Env } fails { CaptureRefused } {
     let .Some(name) = std.sys.Env.var("CAVEDIVE_MENU") else { return }
+    a.sim.game.told = name != "sentence"
     match name {
-        "machine" => a.open_menu(.Machine)
+        "machine" | "sentence" => a.open_menu(.Machine)
         "pause" => a.open_menu(.Pause)
         "settings" => a.open_menu(.Settings)
-        _ => fail CaptureRefused { why: "CAVEDIVE_MENU must be machine, pause or settings" }
+        _ => fail CaptureRefused { why: "CAVEDIVE_MENU must be machine, sentence, pause or settings" }
     }
     let .Some(press) = capture_number("CAVEDIVE_PRESS", 7)? else { return }
     for _ in 0..press { let _ = menu_key(mut a.sim.menu, mut a.sim.game, mut a.sim.settings, .S) }

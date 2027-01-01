@@ -6,6 +6,9 @@ priv const MENU_H: i32 = 720
 
 priv fn menu_near(a: f32, e: f32, eps: f64) -> bool { std.f64.abs(a.to_f64() - e.to_f64()) <= eps }
 
+// A game whose sentence has been read, so that the machine opens on its own screen.
+priv fn menu_told_game() -> Game { Game { told: true, ..Game.fresh() } }
+
 priv fn menu_do_open(mut m: Menu, kind: MenuKind, mut g: Game) {
     assert menu_open(mut m, kind, mut g) == .Key
 }
@@ -122,7 +125,7 @@ priv fn menu_drag(mut m: Menu, g: Game, mut s: Settings, at: V2) {
 }
 
 test "how the machine takes what the player does" {
-    let g = Game.fresh()
+    let g = menu_told_game()
     let m = Menu {}
     let s = Settings {}
     menu_do_open(mut m, .Machine, mut g)
@@ -214,8 +217,103 @@ test "how the machine takes what the player does" {
     assert m.shutting <= 0.0
 }
 
-test "clicks where nothing is to press" {
+test "the sentence comes before the machine's screen, until it is read" {
     let g = Game.fresh()
+    let m = Menu {}
+    let s = Settings {}
+    menu_do_open(mut m, .Machine, mut g)
+    assert m.open == .Sentence && !g.told
+    assert menu_lines(m, g, s).lines.len() == 9
+    check_menu_lines(m, g, s)
+    for key in [MenuKey.Escape, MenuKey.E] {
+        assert menu_press(mut m, mut g, mut s, key) == .Close
+        assert !g.told
+        menu_do_open(mut m, .Machine, mut g)
+        assert m.open == .Sentence // left unread, it shows again
+    }
+    let frame = menu_layout_for(m, g, s, MENU_W, MENU_H).frame
+    assert menu_layout_for(m, g, s, MENU_W, MENU_H).pack.h == 0
+    menu_frames(mut m, 0.3)
+    assert menu_press(mut m, mut g, mut s, .Return) == .Nothing
+    assert m.open == .Machine && g.told && m.selected == 0
+    assert menu_near(menu_eyes(m), 1.0, 0.000001) // they stay open, where they were
+    assert menu_layout_for(m, g, s, MENU_W, MENU_H).frame == frame
+    menu_do_open(mut m, .Machine, mut g)
+    assert m.open == .Machine
+
+    // The machine does for a reader what it does at every opening, and says so on the screen after.
+    g = Game { has_lantern: true, lamps: 0, held: .Tool, dark: 1.0 }
+    menu_do_open(mut m, .Machine, mut g)
+    assert m.open == .Sentence && g.lamps == 1 && menu_near(g.fuel, 300.0, 0.0001)
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    assert menu_has_line(m, g, s, "THE MACHINE SPARES YOU A LAMP")
+    // The eyes close on the sentence too.
+    g.told = false
+    menu_do_open(mut m, .Machine, mut g)
+    menu_shut(mut m)
+    assert m.shutting > 0.0
+}
+
+test "a double-click on CONTINUE buys nothing" {
+    for row in 0i32..8 {
+        let g = Game.fresh()
+        let m = Menu {}
+        let s = Settings {}
+        menu_do_open(mut m, .Machine, mut g)
+        g.credits = 1000
+        g.carried = 5
+        let at = menu_spot_of(m, g, 0, MENU_W, MENU_H)
+        let before = Game { told: true, ..g }
+        assert menu_press_at(mut m, mut g, mut s, at, false) == .Nothing
+        assert m.open == .Machine && g == before
+        menu_hover(mut m, g, mut s, v2(at.x + 1.0, at.y))
+        assert menu_press_at(mut m, mut g, mut s, at, true) == .Nothing // at the same spot
+        assert m.open == .Machine && g == before
+
+        g.told = false // and wherever the second click lands
+        menu_do_open(mut m, .Machine, mut g)
+        let _ = menu_press_at(mut m, mut g, mut s, at, false)
+        assert menu_press_row(mut m, mut g, mut s, row, true) == .Nothing
+        assert m.open == .Machine && g == before
+    }
+}
+
+test "what the machine says" {
+    let at: [i32; 9] = [0, 124, 125, 249, 250, 374, 375, 399, 400]
+    let says: [str; 9] = [
+        "UNSPENT CREDITS ARE AT RISK IN THE DARK", "UNSPENT CREDITS ARE AT RISK IN THE DARK",
+        "A QUARTER SERVED. YOUR CONDUCT IS GOOD.", "A QUARTER SERVED. YOUR CONDUCT IS GOOD.",
+        "HALF SERVED. ALL SYSTEMS ARE IN ORDER.", "HALF SERVED. ALL SYSTEMS ARE IN ORDER.",
+        "I LOOK FORWARD TO YOUR RELEASE.", "I LOOK FORWARD TO YOUR RELEASE.",
+        "THE LOAD THAT ENDS YOUR SENTENCE PAYS NO WAGE",
+    ]
+    let full = "YOUR QUOTA IS COMPLETE. THE REST COMES LATER."
+    let g = menu_told_game()
+    let m = Menu {}
+    let s = Settings {}
+    g.pack_tier = 3
+    menu_do_open(mut m, .Machine, mut g)
+    for i in 0..9 {
+        g.turned_in = at[i]
+        assert menu_lines(m, g, s).lines[1] == says[i]
+        check_menu_lines(m, g, s)
+    }
+    m.spared = true // before all of these
+    assert menu_lines(m, g, s).lines[1] == "THE MACHINE SPARES YOU A LAMP"
+    g.turned_in = 440
+    g.carried = 59
+    assert menu_lines(m, g, s).lines[1] == "THE MACHINE SPARES YOU A LAMP"
+    g.carried = 60 // and the last load before both
+    assert menu_lines(m, g, s).lines[1] == full
+    check_menu_lines(m, g, s)
+    m.spared = false
+    assert menu_lines(m, g, s).lines[1] == full
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    assert g.carried == 60 && m.mood == .Refused
+}
+
+test "clicks where nothing is to press" {
+    let g = menu_told_game()
     let m = Menu {}
     let s = Settings {}
     menu_do_open(mut m, .Pause, mut g)
@@ -248,17 +346,18 @@ test "all of a screen is in the window" {
     let widths: [i32; 6] = [800, 1280, 1366, 1920, 2560, 2880]
     let heights: [i32; 6] = [600, 720, 768, 1080, 1440, 1800]
     let scales: [i32; 6] = [2, 3, 3, 4, 6, 7]
-    let kinds: [MenuKind; 3] = [MenuKind.Machine, MenuKind.Pause, MenuKind.Settings]
-    let g = Game.fresh()
+    let kinds: [MenuKind; 4] = [MenuKind.Machine, MenuKind.Sentence, MenuKind.Pause, MenuKind.Settings]
+    let g = menu_told_game()
     let m = Menu {}
     let s = Settings {}
     for i in 0..6 {
         for k in kinds {
             menu_do_open(mut m, k, mut g)
+            assert m.open == k
             let l = menu_layout_for(m, g, s, widths[i], heights[i])
             assert l.scale == scales[i]
             assert l.frame.x >= 0 && l.frame.y >= 0 && l.frame.x + l.frame.w <= widths[i] && l.frame.y + l.frame.h <= heights[i]
-            if k != .Machine { assert l.frame.w <= 200 * l.scale }
+            if !menu_at_machine(m) { assert l.frame.w <= 200 * l.scale }
             let t = menu_lines(m, g, s)
             for n in 0..l.lines.to_u64() {
                 assert t.lines[n].starts_with("-") || l.text_x + t.lines[n].len().to_i32() * 8 * l.scale <= l.frame.x + l.frame.w
@@ -270,7 +369,7 @@ test "all of a screen is in the window" {
 }
 
 test "the machine and pause menus by keys" {
-    let g = Game.fresh()
+    let g = menu_told_game()
     let m = Menu {}
     let s = Settings {}
     menu_do_open(mut m, .Machine, mut g)
@@ -315,7 +414,7 @@ test "the machine and pause menus by keys" {
 test "purchases through the keys" {
     let price: [i32; 7] = [0, 400, 1000, 200, 40, 60, 50]
     for item in 1..=6 {
-        let g = Game.fresh()
+        let g = menu_told_game()
         let m = Menu {}
         let s = Settings {}
         menu_do_open(mut m, .Machine, mut g)
@@ -344,7 +443,7 @@ test "purchases through the keys" {
 }
 
 test "navigation" {
-    let g = Game.fresh()
+    let g = menu_told_game()
     let m = Menu {}
     let s = Settings {}
     assert menu_press(mut m, mut g, mut s, .Return) == .Nothing
@@ -379,7 +478,7 @@ test "navigation" {
 }
 
 test "the machine's lines, at their shortest and longest" {
-    let g = Game.fresh()
+    let g = menu_told_game()
     let m = Menu {}
     let s = Settings {}
     menu_do_open(mut m, .Machine, mut g)
@@ -434,7 +533,7 @@ test "the machine's lines, at their shortest and longest" {
 }
 
 test "the machine sells no blade" {
-    let g = Game.fresh()
+    let g = menu_told_game()
     let m = Menu {}
     let s = Settings {}
     for owned in [false, true] {
@@ -448,7 +547,7 @@ test "the machine sells no blade" {
 
 // A player with no lamp and too few credits gets one when the machine opens, and the screen says so.
 test "a spared lamp" {
-    let g = Game.fresh()
+    let g = menu_told_game()
     let m = Menu {}
     let s = Settings {}
     menu_do_open(mut m, .Machine, mut g)
@@ -499,7 +598,7 @@ test "a spared lamp" {
 
 test "turning in pays exactly what its line says" {
     for carried in 1i32..=60 {
-        let g = Game.fresh()
+        let g = menu_told_game()
         let m = Menu {}
         let s = Settings {}
         menu_do_open(mut m, .Machine, mut g)
@@ -516,17 +615,17 @@ test "turning in pays exactly what its line says" {
 }
 
 test "each row is found where it is drawn" {
-    let kinds: [MenuKind; 3] = [MenuKind.Machine, MenuKind.Pause, MenuKind.Settings]
-    let rows: [i32; 3] = [8, 4, 4]
+    let kinds: [MenuKind; 4] = [MenuKind.Machine, MenuKind.Pause, MenuKind.Settings, MenuKind.Sentence]
+    let rows: [i32; 4] = [8, 4, 4, 1]
     let widths: [i32; 5] = [1920, 2560, 800, 300, 1280]
     let heights: [i32; 5] = [1080, 1440, 600, 200, 720]
-    let g = Game.fresh()
+    let g = menu_told_game()
     let m = Menu {}
     let s = Settings {}
     assert menu_press_at(mut m, mut g, mut s, v2(5.0, 5.0), false) == .Nothing // none is open
     // At any size, and whatever the machine says.
     for late in 0..2 {
-        for k in 0..3 {
+        for k in 0..4 {
             for z in 0..5 {
                 for item in 0..rows[k] {
                     g.turned_in = if late == 1 { 499 } else { 0 }
@@ -544,7 +643,7 @@ test "each row is found where it is drawn" {
 }
 
 test "the pointer on the machine's screen" {
-    let g = Game.fresh()
+    let g = menu_told_game()
     let m = Menu {}
     let s = Settings {}
     menu_do_open(mut m, .Machine, mut g)
@@ -580,6 +679,12 @@ test "the pointer on the machine's screen" {
     let _ = menu_press_at(mut m, mut g, mut s, at, false) // nor a slower one
     assert g.credits == 500
     assert g.tool_tier == 0
+    // Quick clicks on two rows buy from both.
+    g.credits = 100
+    let _ = menu_press_row(mut m, mut g, mut s, 4, false)
+    menu_hover(mut m, g, mut s, menu_spot_of(m, g, 5, MENU_W, MENU_H))
+    let _ = menu_press_row(mut m, mut g, mut s, 5, true)
+    assert g.credits == 0 && g.ladders == 1
     // Moving on ends that, also for the way back.
     menu_hover(mut m, g, mut s, menu_spot_of(m, g, 5, MENU_W, MENU_H))
     assert m.selected == 5
@@ -588,7 +693,7 @@ test "the pointer on the machine's screen" {
 }
 
 test "the pointer on the pause menu" {
-    let g = Game.fresh()
+    let g = menu_told_game()
     let m = Menu {}
     let s = Settings {}
     menu_do_open(mut m, .Pause, mut g)
@@ -631,7 +736,7 @@ test "the pointer on the pause menu" {
 }
 
 test "the settings page" {
-    let g = Game.fresh()
+    let g = menu_told_game()
     let m = Menu {}
     let s = Settings {}
     menu_do_open(mut m, .Pause, mut g)
@@ -701,7 +806,7 @@ test "the settings page" {
 }
 
 test "a key or a click makes the sound of what it did" {
-    let g = Game.fresh()
+    let g = menu_told_game()
     let m = Menu {}
     let s = Settings {}
     assert menu_key(mut m, mut g, mut s, .Return) == (MenuAction.Nothing, Option<MenuSound>.None)

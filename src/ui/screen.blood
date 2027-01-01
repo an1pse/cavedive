@@ -177,6 +177,7 @@ priv fn screen_glass_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: Men
             screen_icon(mut ui, b.x - 2 * s, b.y + 2 * s, s, icon)
         }
     }
+    if m.open != .Machine { return } // the sentence shows no pack
     let full = menu_pack_shown(m, g)
     for i in 0..g.capacity() {
         let x = l.text_x + i * SCREEN_UNIT_STEP * s
@@ -196,7 +197,7 @@ priv fn screen_machine_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: M
     screen_hood_draw(mut ui, l.frame, s)
     ui.end(false)
 
-    screen_eyes_draw(mut ui, m, l.lines - 2 - l.first, l.frame, s)
+    screen_eyes_draw(mut ui, m, menu_item_count(m.open), l.frame, s)
     screen_glass_draw(mut ui, m, g, l, text, SCREEN_GREEN)
     ui.end(true)
 
@@ -270,7 +271,7 @@ priv fn screen_keys_draw(mut ui: Ui, m: Menu, settings: Settings, l: MenuLayout,
 pub fn screen_draw(mut ui: Ui, m: Menu, g: Game, settings: Settings, px_w: i32, px_h: i32) {
     let text = menu_lines(m, g, settings)
     let l = menu_layout_for(m, g, settings, px_w, px_h)
-    if m.open == .Machine {
+    if menu_at_machine(m) {
         screen_machine_draw(mut ui, m, g, l, text, px_w, px_h)
     } else {
         screen_keys_draw(mut ui, m, settings, l, text, px_w, px_h)
@@ -284,6 +285,6 @@ pub fn screen_shut_draw(mut ui: Ui, m: Menu, g: Game, settings: Settings, px_w: 
     let l = menu_layout_for(was, g, settings, px_w, px_h)
     screen_eye_casings(mut ui, l.frame, l.scale)
     ui.end(false)
-    screen_eyes_draw(mut ui, m, l.lines - 2 - l.first, l.frame, l.scale)
+    screen_eyes_draw(mut ui, m, menu_item_count(was.open), l.frame, l.scale)
     ui.end(true)
 }

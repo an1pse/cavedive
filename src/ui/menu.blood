@@ -14,6 +14,8 @@ priv const ITEM_BUY_BEACON: i32 = 6
 priv const ITEM_CLOSE: i32 = 7
 priv const MACHINE_ITEMS: i32 = 8
 
+priv const SENTENCE_ITEMS: i32 = 1 // CONTINUE
+
 priv const ITEM_RESUME: i32 = 0
 priv const ITEM_SETTINGS: i32 = 1
 priv const ITEM_SAVE_QUIT: i32 = 2
@@ -37,10 +39,11 @@ priv const MIN_SCALE: i32 = 2 // unless the screen doesn't fit
 priv const GLYPH_H: i32 = 7
 priv const REST_RADIUS: i32 = 4 // a pointer this near its last click hasn't moved on
 
-// The machine's screen, 200 high in all.
+// The machine's screen.
 priv const FACE_W: i32 = 400
+priv const FACE_H: i32 = 200 // on both of its pages, so that the face stays where it is between them
 priv const FACE_TOP: i32 = 41 // the eyes, the hood's lip and the glass above the title
-priv const FACE_FOOT: i32 = 11 // the glass under the last line, and the lip
+priv const SENTENCE_TOP: i32 = 24 // more glass above the sentence
 priv const FACE_PAD: i32 = 7 // beside the lines
 priv const ICON_COL: i32 = 10 // left of the text
 priv const ROW_H: i32 = 12
@@ -118,18 +121,23 @@ pub struct MenuLayout {
 priv fn menu_item_count(k: MenuKind) -> i32 {
     match k {
         .Machine => MACHINE_ITEMS
+        .Sentence => SENTENCE_ITEMS
         .Pause => PAUSE_ITEMS
         .Settings => SETTINGS_ITEMS
         .Closed => 0
     }
 }
 
-/// The machine also refills the fuel and may spare a lamp.
+/// Whether what is open is on the machine's face.
+pub fn menu_at_machine(m: Menu) -> bool { m.open == .Machine || m.open == .Sentence }
+
+/// The machine also refills the fuel and may spare a lamp, and until its sentence has been read, that comes first.
 pub fn menu_open(mut m: Menu, kind: MenuKind, mut g: Game) -> MenuSound {
     m = Menu { open: kind }
     if kind == .Machine {
         g.fuel = g.fuel_max()
         m.spared = g.lifeline()
+        if !g.told { m.open = .Sentence }
     }
     .Key
 }
@@ -213,6 +221,9 @@ priv fn menu_activate(mut m: Menu, mut g: Game, mut s: Settings) -> (MenuAction,
     let act: MenuAction = .Nothing
     if m.open == .Machine {
         act = menu_machine_activate(m.selected, mut g)
+    } else if m.open == .Sentence {
+        g.told = true
+        m = Menu { open: .Machine, spared: m.spared, time: m.time } // the same opening: its eyes stay open
     } else if m.open == .Pause {
         act = menu_pause_activate(mut m)
     } else if m.selected == ITEM_BACK {
@@ -252,7 +263,7 @@ pub fn menu_key(mut m: Menu, mut g: Game, mut s: Settings, key: MenuKey) -> (Men
         .A | .Left => (.Nothing, if m.open == .Settings { menu_adjust(m, mut s, -1) } else { .None })
         .D | .Right => (.Nothing, if m.open == .Settings { menu_adjust(m, mut s, 1) } else { .None })
         .Return | .Space => menu_activate(mut m, mut g, mut s)
-        .E => if m.open == .Machine { (.Close, .Some(.Key)) } else { (.Nothing, .None) }
+        .E => if menu_at_machine(m) { (.Close, .Some(.Key)) } else { (.Nothing, .None) }
         .Escape => {
             if m.open == .Settings { return (menu_settings_leave(mut m), .Some(.Key)) }
             if !m.confirming { return (.Close, .Some(.Key)) }
@@ -330,9 +341,29 @@ priv fn menu_settings_item_line(item: i32, s: Settings) -> str {
 }
 
 // The one place that decides what the machine says. The story's lines belong here, and may read the game.
-priv fn machine_speech(m: Menu) -> str {
-    if m.spared { return "THE MACHINE SPARES YOU A LAMP" }
-    "UNSPENT CREDITS ARE AT RISK IN THE DARK"
+priv fn machine_speech(m: Menu, g: Game) -> str {
+    let served = g.served()
+    if g.completes() { "YOUR QUOTA IS COMPLETE. THE REST COMES LATER." } // until the story's choice is built
+    else if m.spared { "THE MACHINE SPARES YOU A LAMP" }
+    else if served >= 80 { "THE LOAD THAT ENDS YOUR SENTENCE PAYS NO WAGE" }
+    else if served >= 75 { "I LOOK FORWARD TO YOUR RELEASE." }
+    else if served >= 50 { "HALF SERVED. ALL SYSTEMS ARE IN ORDER." }
+    else if served >= 25 { "A QUARTER SERVED. YOUR CONDUCT IS GOOD." }
+    else { "UNSPENT CREDITS ARE AT RISK IN THE DARK" }
+}
+
+priv fn menu_sentence_lines() -> Vec<str> {
+    [
+        "YOU ARE GIVEN A QUOTA OF $QUOTA AGATE"
+        "AS PENANCE FOR YOUR SINS."
+        ""
+        "DIG IT FROM THIS CAVE AND BRING IT TO ME."
+        "COMPLETE THE QUOTA AND YOU SHALL BE CLEANSED,"
+        "AND FREEDOM WILL BE GRANTED TO YOU."
+        ""
+        MENU_RULE.clone()
+        "CONTINUE"
+    ]
 }
 
 /// No lines while no menu is open.
@@ -341,10 +372,15 @@ pub fn menu_lines(m: Menu, g: Game, s: Settings) -> MenuLines {
     let items = menu_item_count(m.open)
     let machine = m.open == .Machine
     if items == 0 { return MenuLines { lines } }
+    if m.open == .Sentence {
+        lines = menu_sentence_lines()
+        let last = lines.len().to_i32() - 1
+        return MenuLines { lines, highlight: last }
+    }
 
     if !machine { lines.push(if m.open == .Pause { "PAUSED" } else { "SETTINGS" }) }
     else { lines.push("SENTENCE SERVED ${g.served()}%   ${g.turned_in} OF $QUOTA") }
-    if machine { lines.push(machine_speech(m)) }
+    if machine { lines.push(machine_speech(m, g)) }
     lines.push(MENU_RULE.clone())
 
     let highlight = lines.len().to_i32() + m.selected
@@ -369,30 +405,30 @@ pub fn menu_layout_for(m: Menu, g: Game, s: Settings, px_w: i32, px_h: i32) -> M
     let text = menu_lines(m, g, s)
     let n = text.lines.len().to_i32()
     let first = text.highlight - m.selected
-    let machine = m.open == .Machine
+    let machine = menu_at_machine(m)
     let w = if machine { FACE_W } else { PANEL_W }
     let pad = if machine { FACE_PAD } else { PANEL_PAD }
 
     // In font pixels first, from the frame's corner.
     let line: Vec<MenuBox> = []
     let pack = MenuBox {}
-    let y = if machine { FACE_TOP } else { PANEL_PAD }
+    let y = if m.open == .Sentence { FACE_TOP + SENTENCE_TOP } else if machine { FACE_TOP } else { PANEL_PAD }
     for i in 0..n {
         let item = i - first
         let is_item = item >= 0 && item < menu_item_count(m.open)
-        let h = if i == 1 + (if machine { 1 } else { 0 }) || (machine && i == n - 2) { RULE_H }
+        let h = if text.lines[i.to_u64()].starts_with("-") { RULE_H }
             else if machine { ROW_H }
             else if !is_item { PANEL_TITLE_H }
             else if m.open == .Settings && menu_slider_range(item).is_some() { SLIDER_KEY_H }
             else { KEY_H }
         line.push(MenuBox { x: pad, y, w: w - 2 * pad, h })
         y += h + (if is_item && !machine { KEY_GAP } else { 0 })
-        if machine && item == ITEM_TURN_IN {
+        if m.open == .Machine && item == ITEM_TURN_IN {
             pack = MenuBox { x: pad, y, w: w - 2 * pad, h: PACK_H }
             y += PACK_H
         }
     }
-    let height = y + (if machine { FACE_FOOT } else { PANEL_PAD - KEY_GAP })
+    let height = if machine { FACE_H } else { y + PANEL_PAD - KEY_GAP }
 
     let scale = px_h / SCREEN_FONT_PIXELS
     if scale < MIN_SCALE { scale = MIN_SCALE }
@@ -473,12 +509,12 @@ pub fn menu_point(mut m: Menu, g: Game, mut s: Settings, at: V2, held: bool, px_
     m.dragging = m.dragging && held
     if m.dragging { return menu_slide(m, mut s, menu_along_slot(m, g, s, at.x, px_w, px_h)) }
     // A purchase can move the rows under a pointer at rest, and the next click must not buy from the one that is then there.
-    if m.open == .Machine && m.clicked != 0 {
+    if m.open == .Machine && m.clicked > 0 {
         let dx = at.x - m.clicked_at.x
         let dy = at.y - m.clicked_at.y
         let scale = menu_layout_for(m, g, s, px_w, px_h).scale
         if std.f32.sqrt(dx * dx + dy * dy) < (REST_RADIUS * scale).to_f32() { return .None }
-        m.clicked = 0
+        m.clicked = -1
     }
     let item = menu_item_at(m, g, s, at, px_w, px_h)
     if (item ?? -1) != m.selected { m.confirming = false }
@@ -497,9 +533,9 @@ pub fn menu_click(mut m: Menu, mut g: Game, mut s: Settings, at: V2, again: bool
         m.dragging = along >= -end && along <= 1.0 + end && at.y >= menu_selected_slot(m, g, s, px_w, px_h).y.to_f32()
         return (.Nothing, if m.dragging { menu_slide(m, mut s, along) } else { .None })
     }
-    // Elsewhere the rest of a double-click does nothing: it would delete the save, or act on the page that the first click
-    // opened.
-    let rest = again && m.open != .Machine && (m.clicked == 0 || m.clicked == item + 1)
+    // The rest of a double-click does nothing on the page that the first click opened. Nor does it on the same item, where it
+    // would delete the save, but for the machine's screen: there, fast clicks buy as many.
+    let rest = again && (m.clicked == 0 || (m.open != .Machine && m.clicked == item + 1))
     m.clicked = item + 1
     m.clicked_at = at
     if rest { (.Nothing, .None) } else { menu_activate(mut m, mut g, mut s) }
@@ -518,7 +554,7 @@ pub fn menu_step(mut m: Menu, dt: f32) {
 /// Closes the menu.
 pub fn menu_shut(mut m: Menu) {
     m.shut_from = menu_eyes(m)
-    m.shutting = if m.open == .Machine { EYES_SHUT_TIME } else { 0.0 }
+    m.shutting = if menu_at_machine(m) { EYES_SHUT_TIME } else { 0.0 }
     m.open = .Closed
 }
 
