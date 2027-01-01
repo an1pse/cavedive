@@ -69,7 +69,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - Time is the frame's `dt` and `game.game_time`, never the wall clock, or captures stop being repeatable.
 - While a menu is open, the world takes no input, and survival and game time stand still. Each input function checks `menu.open` itself.
 - The mouse pointer shows while a menu is open (`App.pointer_update`, `input.blood`), except in captures. Where the rows, keys and sliders are is worked out once, in `menu_layout_for` (`menu.blood`), for both drawing and clicking.
-- What the machine says is decided only in `machine_speech` (`menu.blood`): the story's lines go there. The machine is the player's parole officer: always sincere, and never aware that anything is wrong. How it reacts is a `MenuMood`, set by the rules. `menu_step` moves the menus' own clock, because game time stands still in them, and no animation may hold up input.
+- What the machine says is decided only in `menu.blood`: `machine_speech` for the line under the title, where the story's lines go, and `menu_sentence_lines` for the page shown until `told`. The machine is the player's parole officer: always sincere, and never aware that anything is wrong. How it reacts is a `MenuMood`, set by the rules. `menu_step` moves the menus' own clock, because game time stands still in them, and no animation may hold up input.
 - The load that completes the quota is never taken while `stage` is Serving (`Game.turn_in`), so that the end can't come without the choice that the story offers.
 - The player's `settings` are in `settings.txt`, never in the save: a new game keeps them. Captures and placed cameras use the defaults.
 
@@ -116,7 +116,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 | (0, 192) to (95, 195) | The beacon's gems, one 16 px column per colour |
 | x 0 to 127, y 196 to 255 | Held art |
 | x 128 to 255, y 0 to 247 | World model art from the top, then held art in the free rows below it, then the art of `LATE_MODELS` (the ceiling light) |
-| x 128 to 255, y 248 to 255 | The interface's icons, 8×8, in the order of `UiIcon` (`ui.blood`) |
+| x 128 to 255, y 248 to 255 | The interface's icons, 8×8, at the places of `UiIcon.index` (`ui.blood`). Place 9 is free. |
 
 - Alpha 255 is lit, 200 is emissive, and 0 is cut out. Only ladder tiles may have cut-outs: in a solid block the player would see through the rock. Model art has none.
 - The tiles share one random stream. Give new tile art a generator of its own, or every later tile changes. Model patches are already seeded one by one.

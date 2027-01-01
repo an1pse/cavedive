@@ -262,7 +262,12 @@ pub fn menu_key(mut m: Menu, mut g: Game, mut s: Settings, key: MenuKey) -> (Men
         }
         .A | .Left => (.Nothing, if m.open == .Settings { menu_adjust(m, mut s, -1) } else { .None })
         .D | .Right => (.Nothing, if m.open == .Settings { menu_adjust(m, mut s, 1) } else { .None })
-        .Return | .Space => menu_activate(mut m, mut g, mut s)
+        .Return | .Space => {
+            let sentence = m.open == .Sentence
+            let did = menu_activate(mut m, mut g, mut s)
+            if sentence { m.pointer_astray = true }
+            did
+        }
         .E => if menu_at_machine(m) { (.Close, .Some(.Key)) } else { (.Nothing, .None) }
         .Escape => {
             if m.open == .Settings { return (menu_settings_leave(mut m), .Some(.Key)) }
@@ -340,7 +345,7 @@ priv fn menu_settings_item_line(item: i32, s: Settings) -> str {
     line
 }
 
-// The one place that decides what the machine says. The story's lines belong here, and may read the game.
+// The one place that decides what the machine says, but for the sentence below. The story's lines belong here.
 priv fn machine_speech(m: Menu, g: Game) -> str {
     let served = g.served()
     if g.completes() { "YOUR QUOTA IS COMPLETE. THE REST COMES LATER." } // until the story's choice is built
@@ -533,9 +538,10 @@ pub fn menu_click(mut m: Menu, mut g: Game, mut s: Settings, at: V2, again: bool
         m.dragging = along >= -end && along <= 1.0 + end && at.y >= menu_selected_slot(m, g, s, px_w, px_h).y.to_f32()
         return (.Nothing, if m.dragging { menu_slide(m, mut s, along) } else { .None })
     }
-    // The rest of a double-click does nothing on the page that the first click opened. Nor does it on the same item, where it
-    // would delete the save, but for the machine's screen: there, fast clicks buy as many.
-    let rest = again && (m.clicked == 0 || (m.open != .Machine && m.clicked == item + 1))
+    // The rest of a double-click, or of more clicks, does nothing on the page that the first one opened.
+    if again && m.clicked == 0 { return (.Nothing, .None) }
+    // Nor does it on the same item, where it would delete the save, but for the machine's screen: there, fast clicks buy as many.
+    let rest = again && m.open != .Machine && m.clicked == item + 1
     m.clicked = item + 1
     m.clicked_at = at
     if rest { (.Nothing, .None) } else { menu_activate(mut m, mut g, mut s) }

@@ -273,8 +273,26 @@ test "a double-click on CONTINUE buys nothing" {
         g.told = false // and wherever the second click lands
         menu_do_open(mut m, .Machine, mut g)
         let _ = menu_press_at(mut m, mut g, mut s, at, false)
-        assert menu_press_row(mut m, mut g, mut s, row, true) == .Nothing
-        assert m.open == .Machine && g == before
+        for _ in 0..3 { // nor do the clicks after it
+            assert menu_press_row(mut m, mut g, mut s, row, true) == .Nothing
+            assert m.open == .Machine && g == before
+        }
+        assert !m.pointer_astray // moved, the pointer would make the second click a first one
+    }
+}
+
+test "CONTINUE by key brings the pointer to the selected row" {
+    for key in [MenuKey.Return, MenuKey.Space] {
+        let g = Game.fresh()
+        let m = Menu {}
+        let s = Settings {}
+        menu_do_open(mut m, .Machine, mut g)
+        assert !m.pointer_astray
+        let _ = menu_press(mut m, mut g, mut s, key)
+        assert m.open == .Machine && m.pointer_astray
+        m.pointer_astray = false // as App.pointer_update does
+        let _ = menu_press(mut m, mut g, mut s, key)
+        assert !m.pointer_astray
     }
 }
 

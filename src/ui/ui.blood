@@ -35,7 +35,7 @@ pub fn UiIcon.index(i: UiIcon) -> i32 {
         .Ladder => 6
         .Beacon => 7
         .Blade => 8
-        .Agate => 10
+        .Agate => 10 // 9 is free: its picture is no longer used
         .Unit => 11
     }
 }

@@ -100,10 +100,11 @@ priv fn App.debug_key(mut a: App, key: i32) needs { std.sys.Stdio } {
 }
 
 /// Shows the mouse pointer while a menu is open. It starts on the selected row, so that a hand still on the mouse doesn't
-/// select another before Enter. Captures must not depend on the mouse, so they never show it.
+/// select another before Enter, and goes there again when a key leaves the sentence. Captures must not depend on the mouse, so they never show it.
 pub fn App.pointer_update(mut a: App) needs { Sdl } {
     let shown = a.sim.menu.open != .Closed
-    if a.capture.active() || shown == a.window.pointer_shown() { return }
+    if a.capture.active() || (shown == a.window.pointer_shown() && !a.sim.menu.pointer_astray) { return }
+    a.sim.menu.pointer_astray = false
     if shown {
         a.window.show_pointer(menu_spot(a.sim.menu, a.sim.game, a.sim.settings, a.window.pixel_width, a.window.pixel_height))
     } else {

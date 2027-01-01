@@ -354,8 +354,9 @@ pub struct Menu {
     pub clicked: i32 = 0 // 1 + the item last clicked on this page; 0 for none, -1 once the pointer has moved on from it
     pub clicked_at: V2 = V2 {} // the pixel, valid with clicked above 0
     pub dragging: bool = false // the selected slider follows the pointer
+    pub pointer_astray: bool = false // a key changed the page under the pointer, which is to go to the selected row
     // What follows only shows, and menu_step moves it on.
-    pub time: f32 = 0.0 // seconds since this page opened
+    pub time: f32 = 0.0 // seconds since this page opened; the sentence and the screen after it are one
     pub gaze: f32 = 0.0 // the item that the machine's eyes are on, between two of them while they move
     pub mood: MenuMood = .Nothing
     pub mood_time: f32 = 0.0 // seconds since the mood began

@@ -93,10 +93,11 @@ priv fn screen_eye_casings(mut ui: Ui, frame: MenuBox, s: i32) {
     }
 }
 
-priv fn screen_eyes_draw(mut ui: Ui, m: Menu, items: i32, frame: MenuBox, s: i32) {
+priv fn screen_eyes_draw(mut ui: Ui, m: Menu, frame: MenuBox, s: i32) {
     let p = SCREEN_GREEN
     let open = menu_eyes(m)
-    let at = if items > 1 { fma(m.gaze / (items - 1).to_f32(), 2.0, -1.0) } else { 0.0 }
+    let last = menu_item_count(.Machine) - 1 // on the sentence too, or they would jump as it goes
+    let at = fma(m.gaze / last.to_f32(), 2.0, -1.0)
     let h = std.f32.round(SCREEN_PUPIL_H.to_f32() * open).to_i32() * s
     if h < s { h = s } // a line, when all but shut
     for side in 0i32..2 {
@@ -197,7 +198,7 @@ priv fn screen_machine_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: M
     screen_hood_draw(mut ui, l.frame, s)
     ui.end(false)
 
-    screen_eyes_draw(mut ui, m, menu_item_count(m.open), l.frame, s)
+    screen_eyes_draw(mut ui, m, l.frame, s)
     screen_glass_draw(mut ui, m, g, l, text, SCREEN_GREEN)
     ui.end(true)
 
@@ -285,6 +286,6 @@ pub fn screen_shut_draw(mut ui: Ui, m: Menu, g: Game, settings: Settings, px_w: 
     let l = menu_layout_for(was, g, settings, px_w, px_h)
     screen_eye_casings(mut ui, l.frame, l.scale)
     ui.end(false)
-    screen_eyes_draw(mut ui, m, menu_item_count(was.open), l.frame, l.scale)
+    screen_eyes_draw(mut ui, m, l.frame, l.scale)
     ui.end(true)
 }

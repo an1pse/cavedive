@@ -261,7 +261,7 @@ TILES = [
 ]
 
 
-# The interface's icons, 8 x 8 each, side by side in the order of UiIcon in ui.blood. gen_models.py keeps their strip free.
+# The interface's icons, 8 x 8 each, side by side at the places of UiIcon.index in ui.blood. gen_models.py keeps their strip free.
 ICON_ORIGIN = 128, 248
 ICON_COLOURS = {
     "b": (217, 203, 168), "e": (160, 146, 116), "d": (74, 70, 66), "s": (150, 156, 164), "S": (206, 212, 220),
