@@ -247,7 +247,7 @@ priv fn savt_valid_state(s: Sim, place: SavedPlace) -> bool {
 // What a file from before version 5 loads with: no blade, every specter left, and each cache's number for the saved stake.
 priv fn savt_no_specters_saved(s: Sim) -> bool {
     let ok = !s.game.has_blade && s.game.specters_left == 60
-    for c in s.caches { ok = ok && c.specters == stake_bonus(s.game.stake) }
+    for c in s.caches { ok = ok && c.specters == s.game.cache_specters() }
     ok
 }
 

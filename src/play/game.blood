@@ -13,13 +13,9 @@ priv const LADDER_COST: i32 = 60
 priv const LANTERN_COST: i32 = 1000
 priv const BLADE_COST: i32 = 3000
 priv const LANTERN_FUEL: f32 = 300.0 // seconds
-// Hundredths of a credit per unit sold, so that every percent of stake raises the price.
-priv const RATE_BASE: i32 = 500
-priv const RATE_PER_STAKE: i32 = 20 // added per percent owned
-priv const STAKE_COST_BASE: i32 = 50
-priv const STAKE_COST_STEP: i32 = 10 // added per percent already owned
-priv const LOSS_FEE_DIVISOR: i32 = 4 // the machine keeps credits / 4
-priv const STAKE_PER_BONUS: i32 = 25 // percent owned for each step of stake_bonus
+pub const WAGE: i32 = 10 // credits for each agate turned in
+priv const LOSS_FEE_DIVISOR: i32 = 10 // the machine keeps credits / 10
+priv const SERVED_PER_SPECTER: i32 = 25 // percent served for each more specter at a cache
 
 priv const FUEL_DRAIN: f32 = 1.0 // per second, unclaimed, while the lantern burns
 priv const DARK_DRAIN: f32 = 1.0 / 30.0 // per second, unclaimed with no light of your own
@@ -46,6 +42,7 @@ pub fn Game.valid(g: Game) -> bool {
     game_in_table(g.tool_tier, TOOL_TIERS) && game_in_table(g.pack_tier, PACK_TIERS)
         && g.credits >= 0 && g.lamps >= 0 && g.ladders >= 0 && g.beacons >= 0
         && stocked
+        && g.turned_in >= 0 && g.turned_in < QUOTA
         && g.stake >= 0 && g.stake <= 100 && g.machine_owned == (g.stake == 100)
         && g.carried >= 0 && g.carried <= g.capacity()
         && g.fuel >= 0.0 && g.fuel <= g.fuel_max()
@@ -54,21 +51,17 @@ pub fn Game.valid(g: Game) -> bool {
         && g.specters_left >= 0 && g.specters_left <= SPECTERS_WILD
 }
 
-/// What a carried unit sells for, in hundredths of a credit.
-pub fn rate_hundredths(stake: i32) -> i32 {
-    std.i32.saturating_add(RATE_BASE, std.i32.saturating_mul(RATE_PER_STAKE, stake))
-}
+/// Credits for all carried units.
+pub fn Game.wages(g: Game) -> i32 { std.i32.saturating_mul(g.carried, WAGE) }
 
-/// Credits for all carried units, rounded down once.
-pub fn Game.sale_total(g: Game) -> i32 { std.i32.saturating_mul(g.carried, rate_hundredths(g.stake)) / 100 }
+/// How much of the sentence is served, in percent, rounded down.
+pub fn Game.served(g: Game) -> i32 { std.i32.saturating_mul(g.turned_in, 100) / QUOTA }
 
-/// The price of the next percent.
-pub fn stake_cost(stake: i32) -> i32 {
-    std.i32.saturating_add(STAKE_COST_BASE, std.i32.saturating_mul(STAKE_COST_STEP, stake))
-}
+/// Whether the pack holds all that the quota still needs.
+pub fn Game.completes(g: Game) -> bool { g.carried >= std.i32.saturating_sub(QUOTA, g.turned_in) }
 
-/// The specters that gather at a cache, and the agate that a blade kill pays.
-pub fn stake_bonus(stake: i32) -> i32 { 1 + stake / STAKE_PER_BONUS }
+/// The specters that gather at a cache dropped now.
+pub fn Game.cache_specters(g: Game) -> i32 { 1 + g.served() / SERVED_PER_SPECTER }
 
 /// None when maxed.
 pub fn Game.next_cost(g: Game, kind: Econ) -> Option<i32> {
@@ -80,13 +73,14 @@ pub fn Game.next_cost(g: Game, kind: Econ) -> Option<i32> {
         .Ladder => .Some(LADDER_COST)
         .Beacon => .Some(BEACON_COST)
         .Blade => if g.has_blade { .None } else { .Some(BLADE_COST) }
-        .Stake => if g.stake < 100 { .Some(stake_cost(g.stake)) } else { .None }
     }
 }
 
-pub fn Game.sell(mut g: Game) -> bool {
-    if g.carried <= 0 { return false }
-    g.credits = std.i32.saturating_add(g.credits, g.sale_total())
+/// The whole pack, for its wages. A load that would complete the quota isn't taken, so that the end can't come unasked.
+pub fn Game.turn_in(mut g: Game) -> bool {
+    if g.carried <= 0 || g.completes() { return false }
+    g.credits = std.i32.saturating_add(g.credits, g.wages())
+    g.turned_in += g.carried
     g.carried = 0
     true
 }
@@ -107,10 +101,6 @@ pub fn Game.buy(mut g: Game, kind: Econ) -> bool {
         .Ladder => { g.ladders = std.i32.saturating_add(g.ladders, 1) }
         .Beacon => { g.beacons = std.i32.saturating_add(g.beacons, 1) }
         .Blade => { g.has_blade = true }
-        .Stake => {
-            g.stake += 1
-            if g.stake == 100 { g.machine_owned = true }
-        }
     }
     true
 }

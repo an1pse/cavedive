@@ -125,6 +125,7 @@ pub fn Session.flinch(s: Session) -> f32 {
 priv fn App.begin_session(mut a: App) needs { Sdl } {
     a.session.hurt = 0.0
     a.sim.combat.reset()
+    a.sim.specters.left = SPECTERS_WILD // as full after a load as in a new game
     specters_reset(mut a.sim, session_seed(), a.sim.player.position)
     a.rules.reset(a.sim.world, session_seed())
 }

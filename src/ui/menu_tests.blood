@@ -31,7 +31,7 @@ priv fn menu_has_line(m: Menu, g: Game, s: Settings, text: str) -> bool {
 // How many of what the machine sells the player has.
 priv fn menu_owned(g: Game) -> i32 {
     g.tool_tier + (if g.has_lantern { 1 } else { 0 }) + g.pack_tier + g.lamps + g.ladders + g.beacons
-        + (if g.has_blade { 1 } else { 0 }) + g.stake
+        + (if g.has_blade { 1 } else { 0 })
 }
 
 priv fn menu_bought(g: Game, item: i32) -> i32 {
@@ -40,9 +40,7 @@ priv fn menu_bought(g: Game, item: i32) -> i32 {
     else if item == 3 { g.pack_tier }
     else if item == 4 { g.lamps }
     else if item == 5 { g.ladders }
-    else if item == 6 { g.beacons }
-    else if item == 7 { if g.has_blade { 1 } else { 0 } }
-    else { g.stake }
+    else { g.beacons }
 }
 
 // Every line must fit, hold only characters the font has, and keep its end: a cut-off line would also "fit".
@@ -59,11 +57,10 @@ priv fn check_menu_lines(m: Menu, g: Game, s: Settings) {
     }
     if m.open != .Machine { return }
     let end: str = if m.selected == 2 && g.has_lantern { "LANTERN: OWNED" }
-        else if m.selected == 7 && g.has_blade { "SEVERANCE BLADE: OWNED" }
         else if m.selected == 0 { "CR" }
-        else if m.selected == 9 { "CLOSE" }
+        else if m.selected == 7 { "CLOSE" }
         else {
-            let kinds: [Econ; 8] = [Econ.Tool, Econ.Lantern, Econ.Pack, Econ.Lamp, Econ.Ladder, Econ.Beacon, Econ.Blade, Econ.Stake]
+            let kinds: [Econ; 6] = [Econ.Tool, Econ.Lantern, Econ.Pack, Econ.Lamp, Econ.Ladder, Econ.Beacon]
             if g.next_cost(kinds[(m.selected - 1).to_u64()]).is_none() { " MAXED" } else { "CR" }
         }
     assert t.lines[hl.to_u64()].ends_with(end)
@@ -137,6 +134,13 @@ test "how the machine takes what the player does" {
 
     let _ = menu_press(mut m, mut g, mut s, .Return)
     assert m.mood == .Nothing // an empty pack is no failed purchase
+    g.turned_in = 495
+    g.carried = 5
+    let _ = menu_press(mut m, mut g, mut s, .Return)
+    assert m.mood == .Refused && g.carried == 5 // the load that would complete the quota
+    m.mood = .Nothing
+    g.turned_in = 0
+    g.carried = 0
     let _ = menu_press(mut m, mut g, mut s, .S)
     menu_frames(mut m, 0.2)
     assert menu_near(m.gaze, 1.0, 0.05)
@@ -166,7 +170,7 @@ test "how the machine takes what the player does" {
     assert menu_pack_shown(m, g) == 8
     let _ = menu_press(mut m, mut g, mut s, .Return)
     assert m.mood == .Sold
-    assert g.credits == 40
+    assert g.credits == 80
     assert g.carried == 0
     assert menu_pack_shown(m, g) == 8
     menu_frames(mut m, 0.2)
@@ -277,28 +281,21 @@ test "the machine and pause menus by keys" {
     assert menu_near(g.fuel, 300.0, 0.0001)
     let t = menu_lines(m, g, s)
     assert t.lines.len() >= 9
-    assert t.lines[0].contains("ASSAY")
-    assert t.lines[t.highlight.to_u64()].contains("SELL")
+    assert t.lines[0].starts_with("SENTENCE SERVED")
+    assert t.lines[t.highlight.to_u64()].starts_with("TURN IN")
     g.carried = 4
     assert menu_press(mut m, mut g, mut s, .Return) == .Nothing
-    assert g.credits == 20
+    assert g.credits == 40
     let _ = menu_press(mut m, mut g, mut s, .W)
-    assert m.selected == 9 // wraps to CLOSE
+    assert m.selected == 7 // wraps to CLOSE
     assert menu_press(mut m, mut g, mut s, .Return) == .Close
     m.selected = 1
     assert menu_press(mut m, mut g, mut s, .Return) == .Nothing
     assert g.tool_tier == 0 // too poor
-    assert g.credits == 20
+    assert g.credits == 40
     assert menu_press(mut m, mut g, mut s, .E) == .Close
     assert menu_press(mut m, mut g, mut s, .Escape) == .Close
     assert m.open == .Machine // closing is the caller's job
-    g.stake = 99
-    g.credits = 2000
-    m.selected = 8
-    let _ = menu_press(mut m, mut g, mut s, .Return)
-    t = menu_lines(m, g, s)
-    assert t.lines[0].contains("THIS MACHINE IS YOURS")
-    for line in t.lines { assert line.len() < MENU_COLS.to_u64() }
 
     menu_do_open(mut m, .Pause, mut g)
     m.selected = 2
@@ -316,8 +313,8 @@ test "the machine and pause menus by keys" {
 
 // Each purchase through the keys: refused one credit short, then bought for exactly its price.
 test "purchases through the keys" {
-    let price: [i32; 9] = [0, 400, 1000, 200, 40, 60, 50, 3000, 50]
-    for item in 1..=8 {
+    let price: [i32; 7] = [0, 400, 1000, 200, 40, 60, 50]
+    for item in 1..=6 {
         let g = Game.fresh()
         let m = Menu {}
         let s = Settings {}
@@ -353,7 +350,7 @@ test "navigation" {
     assert menu_press(mut m, mut g, mut s, .Return) == .Nothing
     menu_do_open(mut m, .Machine, mut g)
     let _ = menu_press(mut m, mut g, mut s, .Up)
-    assert m.selected == 9
+    assert m.selected == 7
     let _ = menu_press(mut m, mut g, mut s, .Down)
     assert m.selected == 0
     let _ = menu_press(mut m, mut g, mut s, .Other)
@@ -386,22 +383,14 @@ test "the machine's lines, at their shortest and longest" {
     let m = Menu {}
     let s = Settings {}
     menu_do_open(mut m, .Machine, mut g)
-    g.stake = 10
+    g.turned_in = 60
     g.carried = 12
     g.credits = 312
-    assert menu_has_line(m, g, s, "ASSAY & EXCHANGE  STAKE 10%")
-    assert menu_has_line(m, g, s, "SELL 12 RED @ 7CR = 84CR")
-    assert menu_has_line(m, g, s, "CREDITS 312  RATE 7CR")
+    assert menu_has_line(m, g, s, "SENTENCE SERVED 12%   60 OF 500")
+    assert menu_has_line(m, g, s, "TURN IN 12 AGATE = 120CR")
+    assert menu_has_line(m, g, s, "CREDITS 312  WAGE 10CR")
     assert menu_has_line(m, g, s, "UNSPENT CREDITS ARE AT RISK IN THE DARK")
     assert menu_has_line(m, g, s, "BETTER DRILL ............................ 400CR")
-
-    g.stake = 1
-    g.carried = 9
-    assert menu_has_line(m, g, s, "SELL 9 RED @ 5.2CR = 46CR")
-    assert menu_has_line(m, g, s, "CREDITS 312  RATE 5.2CR")
-    g.stake = 0
-    assert menu_has_line(m, g, s, "SELL 9 RED @ 5CR = 45CR")
-    assert menu_has_line(m, g, s, "CREDITS 312  RATE 5CR")
 
     check_upgrade_lines(g, "BETTER DRILL .", "LANTERN .", "PACK: CARRY 20 .")
     g.tool_tier = 1
@@ -410,30 +399,25 @@ test "the machine's lines, at their shortest and longest" {
 
     let credits: [i32; 2] = [0, 9999999]
     let carried: [i32; 2] = [0, 60]
-    let stake: [i32; 3] = [0, 99, 100]
+    let turned_in: [i32; 3] = [0, 60, 499]
     let lamps: [i32; 2] = [0, 249999]
     for i in 0..2 * 2 * 3 * 2 * 4 {
         let tier = (i / 24).to_i32()
         g.credits = credits[i % 2]
         g.carried = carried[i / 2 % 2]
-        g.stake = stake[i / 4 % 3]
+        g.turned_in = turned_in[i / 4 % 3]
         g.lamps = lamps[i / 12 % 2]
-        g.machine_owned = g.stake == 100
         g.tool_tier = if tier < 2 { tier } else { 2 }
         g.pack_tier = tier
         g.has_lantern = tier == 3
         g.has_blade = tier == 3
-        g.specters_left = SPECTERS_WILD
-        check_every_row(mut m, g, s, 10)
+        check_every_row(mut m, g, s, 8)
     }
     // The last state was the longest: everything maxed.
-    assert menu_has_line(m, g, s, "SELL 60 RED @ 25CR = 1500CR")
-    assert menu_has_line(m, g, s, "CREDITS 9999999  RATE 25CR  SPECTERS LEFT 60")
+    assert menu_has_line(m, g, s, "SENTENCE SERVED 99%   499 OF 500")
+    assert menu_has_line(m, g, s, "TURN IN 60 AGATE = 600CR")
     g.credits = 2147483647
-    g.stake = 99
-    assert menu_has_line(m, g, s, "CREDITS 2147483647  RATE 24.8CR  SPECTERS 60") // not cut off
-    g.credits = 9999999
-    g.stake = 100
+    assert menu_has_line(m, g, s, "CREDITS 2147483647  WAGE 10CR") // not cut off
     check_upgrade_lines(g, "BEST DRILL .", "LANTERN: OWNED", "PACK: CARRY 60 .")
 
     menu_do_open(mut m, .Pause, mut g)
@@ -449,31 +433,17 @@ test "the machine's lines, at their shortest and longest" {
     assert menu_lines(m, g, s).lines.len() == 0
 }
 
-// The blade follows the beacon; once bought, the specters left show in the last line.
-test "the blade's lines" {
+test "the machine sells no blade" {
     let g = Game.fresh()
     let m = Menu {}
     let s = Settings {}
-    menu_do_open(mut m, .Machine, mut g)
-    m.selected = 6
-    assert menu_line_at(m, g, 0).contains("BEACON")
-    assert menu_line_at(m, g, 1).contains("SEVERANCE BLADE .")
-    assert menu_line_at(m, g, 1).ends_with("3000CR")
-    assert !menu_has_line_with(m, g, s, "SPECTERS", "LEFT")
-    g.has_blade = true
-    g.specters_left = 41
-    assert menu_has_line_with(m, g, s, "CREDITS 0", "SPECTERS LEFT 41")
-    assert menu_line_at(m, g, 1) == "SEVERANCE BLADE: OWNED"
-    assert menu_line_at(m, g, 0).contains("BEACON")
-    g.specters_left = 0
-    assert menu_has_line_with(m, g, s, "CREDITS", "SPECTERS LEFT 0")
-    g.lamps = 0
-    g.held = .Tool
-    menu_do_open(mut m, .Machine, mut g)
-    assert menu_lines(m, g, s).lines.len() == 15
-    check_every_row(mut m, g, s, 10)
-    menu_do_open(mut m, .Pause, mut g)
-    assert !menu_has_line_with(m, g, s, "SPECTERS", "LEFT")
+    for owned in [false, true] {
+        g.has_blade = owned
+        menu_do_open(mut m, .Machine, mut g)
+        let t = menu_lines(m, g, s)
+        assert t.lines.len() == 13
+        for line in t.lines { assert !line.contains("SEVERANCE") && !line.contains("SPECTERS") }
+    }
 }
 
 // A player with no lamp and too few credits gets one when the machine opens, and the screen says so.
@@ -493,13 +463,13 @@ test "a spared lamp" {
     assert m.spared
     assert g.lamps == 1
     let t = menu_lines(m, g, s)
-    assert t.lines[0].contains("ASSAY")
+    assert t.lines[0].starts_with("SENTENCE SERVED")
     assert t.lines[1] == "THE MACHINE SPARES YOU A LAMP"
     assert t.lines[2].starts_with("-") // under the title, above the rule
-    assert t.lines[t.highlight.to_u64()].contains("SELL")
-    check_every_row(mut m, g, s, 10)
+    assert t.lines[t.highlight.to_u64()].starts_with("TURN IN")
+    check_every_row(mut m, g, s, 8)
 
-    // It takes the place of the warning. It stays while buying, and for the owned machine.
+    // It takes the place of the warning. It stays while buying.
     assert !menu_has_line_with(m, g, s, "UNSPENT", "RISK")
     g.credits = 1000
     m.selected = 2
@@ -509,15 +479,9 @@ test "a spared lamp" {
     assert m.spared
     assert menu_has_line(m, g, s, "THE MACHINE SPARES YOU A LAMP")
     assert menu_has_line(m, g, s, "LANTERN: OWNED")
-    g.machine_owned = true
-    g.stake = 100
-    assert menu_has_line(m, g, s, "THE MACHINE SPARES YOU A LAMP")
-    assert menu_has_line(m, g, s, "THIS MACHINE IS YOURS")
-    check_every_row(mut m, g, s, 10)
+    check_every_row(mut m, g, s, 8)
 
     // The next opening decides afresh; the pause screen never says it.
-    g.machine_owned = false
-    g.stake = 0
     g.credits = 100
     menu_do_open(mut m, .Machine, mut g)
     assert !m.spared
@@ -533,30 +497,27 @@ test "a spared lamp" {
     assert !menu_has_line(m, g, s, "THE MACHINE SPARES YOU A LAMP")
 }
 
-test "at every stake, the sale pays exactly what its line says" {
-    for stake in 0..=100 {
-        for carried in 1..=60 {
-            let g = Game.fresh()
-            let m = Menu {}
-            let s = Settings {}
-            menu_do_open(mut m, .Machine, mut g)
-            g.pack_tier = 3
-            g.stake = stake.to_i32()
-            g.carried = carried.to_i32()
-            let line = menu_line_at(m, g, 0)
-            let equals = line.find("=") ?? 0
-            let tail: view str = line[equals..]
-            assert tail.starts_with("= ") && tail.ends_with("CR")
-            let total = std.num.parse_u64(line[equals + 2..line.len() - 2]) ?? 999_999
-            let _ = menu_press(mut m, mut g, mut s, .Return)
-            assert g.credits == total.to_i32()
-        }
+test "turning in pays exactly what its line says" {
+    for carried in 1i32..=60 {
+        let g = Game.fresh()
+        let m = Menu {}
+        let s = Settings {}
+        menu_do_open(mut m, .Machine, mut g)
+        g.pack_tier = 3
+        g.carried = carried
+        let line = menu_line_at(m, g, 0)
+        let equals = line.find("=") ?? 0
+        let tail: view str = line[equals..]
+        assert tail.starts_with("= ") && tail.ends_with("CR")
+        let total = std.num.parse_u64(line[equals + 2..line.len() - 2]) ?? 999_999
+        let _ = menu_press(mut m, mut g, mut s, .Return)
+        assert g.credits == total.to_i32()
     }
 }
 
 test "each row is found where it is drawn" {
     let kinds: [MenuKind; 3] = [MenuKind.Machine, MenuKind.Pause, MenuKind.Settings]
-    let rows: [i32; 3] = [10, 4, 4]
+    let rows: [i32; 3] = [8, 4, 4]
     let widths: [i32; 5] = [1920, 2560, 800, 300, 1280]
     let heights: [i32; 5] = [1080, 1440, 600, 200, 720]
     let g = Game.fresh()
@@ -564,12 +525,12 @@ test "each row is found where it is drawn" {
     let s = Settings {}
     assert menu_press_at(mut m, mut g, mut s, v2(5.0, 5.0), false) == .Nothing // none is open
     // At any size, and whatever the machine says.
-    for owned in 0..2 {
+    for late in 0..2 {
         for k in 0..3 {
             for z in 0..5 {
                 for item in 0..rows[k] {
-                    g.machine_owned = owned == 1
-                    g.has_blade = owned == 1
+                    g.turned_in = if late == 1 { 499 } else { 0 }
+                    g.has_blade = late == 1
                     menu_do_open(mut m, kinds[k], mut g)
                     let at = menu_spot_of(m, g, item, widths[z], heights[z])
                     assert at.x > 0.0 && at.x < widths[z].to_f32() && at.y > 0.0 && at.y < heights[z].to_f32()
@@ -602,23 +563,23 @@ test "the pointer on the machine's screen" {
     let _ = menu_press_row(mut m, mut g, mut s, 4, true)
     let _ = menu_press_row(mut m, mut g, mut s, 4, true)
     assert g.lamps == 4 // fast clicks buy as many
-    assert menu_press_row(mut m, mut g, mut s, 9, false) == .Close
+    assert menu_press_row(mut m, mut g, mut s, 7, false) == .Close
 
-    // Buying the blade must not move the rows: more clicks at the same place buy nothing else.
+    // Buying the lantern must not move the rows: more clicks at the same place buy nothing else.
     menu_do_open(mut m, .Machine, mut g)
-    g.credits = 3500
-    let at = menu_spot_of(m, g, 7, MENU_W, MENU_H)
+    g.credits = 1500
+    let at = menu_spot_of(m, g, 2, MENU_W, MENU_H)
     at.y -= (5 * menu_layout_for(m, g, s, MENU_W, MENU_H).scale).to_f32()
     let _ = menu_press_at(mut m, mut g, mut s, at, false)
-    assert g.has_blade
+    assert g.has_lantern
     at.y += 1.0
     menu_hover(mut m, g, mut s, at) // the hand is never quite still
     let _ = menu_press_at(mut m, mut g, mut s, at, true)
     assert g.credits == 500
-    assert g.beacons == 0
+    assert g.tool_tier == 0
     let _ = menu_press_at(mut m, mut g, mut s, at, false) // nor a slower one
     assert g.credits == 500
-    assert g.beacons == 0
+    assert g.tool_tier == 0
     // Moving on ends that, also for the way back.
     menu_hover(mut m, g, mut s, menu_spot_of(m, g, 5, MENU_W, MENU_H))
     assert m.selected == 5

@@ -236,9 +236,9 @@ test "refused placements change nothing" {
     assert s.game.lamps == 2
 }
 
-test "caches land near the spot, are emptied as the pack allows, and remember the stake" {
+test "caches land near the spot, are emptied as the pack allows, and remember the share served" {
     let s = digt_sim()
-    s.game.specters_left = 0
+    s.specters.left = 0
     digt_set(mut s, 30, 30, 10, AIR)
     assert cache_drop(mut s, cell(30, 30, 10), 5) == .Some(cell(30, 30, 10))
     assert s.world.get(30, 30, 10) == CACHE
@@ -305,13 +305,13 @@ test "caches land near the spot, are emptied as the pack allows, and remember th
     assert cache_drop(mut s, cell(0, 30, 10), 3) == .Some(cell(2, 30, 10))
     assert digt_caches_match(s)
 
-    // A cache gathers by the stake it was dropped at, as long as any specter is left.
-    s.game.specters_left = 1
-    s.game.stake = 50
+    // A cache gathers by the share served when it was dropped, as long as any specter is left.
+    s.specters.left = 1
+    s.game.turned_in = 250
     digt_set(mut s, 60, 30, 10, AIR)
     assert cache_drop(mut s, cell(60, 30, 10), 3).is_some()
     assert s.caches[s.caches.len() - 1].specters == 3
-    s.game.specters_left = 0
+    s.specters.left = 0
     digt_set(mut s, 62, 30, 10, AIR)
     assert cache_drop(mut s, cell(62, 30, 10), 3).is_some()
     assert s.caches[s.caches.len() - 1].specters == 0
@@ -363,7 +363,7 @@ test "a loss mends the floor, then drops the cache" {
     assert s.caches.len() == before + 1
     assert s.caches[before].units == 7
     assert s.game.carried == 0
-    assert s.game.credits == 75
+    assert s.game.credits == 90
 
     // With the floor there, only the cache changes a cell.
     let _ = s.world.write(120, 30, 120, AIR)
@@ -379,7 +379,7 @@ test "a loss mends the floor, then drops the cache" {
     s.game.credits = 100
     assert loss_settle(mut s, cell(140, 30, 140)).len() == 0
     assert s.game.carried == 4
-    assert s.game.credits == 75
+    assert s.game.credits == 90
     assert s.caches.len() == before + 2
     assert s.game.valid()
 
@@ -629,7 +629,7 @@ test "random play keeps the state valid" {
             4 => {
                 if s.game.carried < s.game.capacity() { s.game.carried += 1 }
             }
-            5 => { let _ = s.game.sell() }
+            5 => { let _ = s.game.turn_in() }
             6 => { let _ = s.game.buy(.Lamp) }
             7 => {
                 if n % 8 == 0 && s.game.buy(.Lantern) { lanterns += 1 }
@@ -641,7 +641,7 @@ test "random play keeps the state valid" {
                 }
             }
             9 => {
-                if n % 4 == 0 { let _ = s.game.buy(.Stake) }
+                if n % 4 == 0 { let _ = s.game.buy(.Ladder) }
             }
             10 => {
                 if n % 8 == 0 { let _ = menu_open(mut m, .Machine, mut s.game) }

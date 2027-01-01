@@ -131,7 +131,7 @@ pub fn cache_drop(mut s: Sim, c: Cell, units: i32) -> Option<Cell> {
                     // Saturating: the cell the player fell from may be anywhere that a capture put them.
                     let at = cell(std.i32.saturating_add(c.x, dx), std.i32.saturating_add(c.y, dy), std.i32.saturating_add(c.z, dz))
                     if !s.world.free(at.x, at.y, at.z) { continue }
-                    let specters = if s.game.specters_left != 0 { stake_bonus(s.game.stake) } else { 0 }
+                    let specters = if s.specters.left != 0 { s.game.cache_specters() } else { 0 }
                     s.caches.push(MineralCache { pos: at, units, specters })
                     change_block(mut s, at, CACHE)
                     return .Some(at)

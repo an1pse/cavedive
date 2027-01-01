@@ -2,19 +2,17 @@ namespace cave
 
 // The menus: what they say, where it is drawn, and what keys and the pointer do in them.
 
-priv const MINERAL_NAME: str = "RED" // placeholder; in capitals, like every line
+priv const MINERAL_NAME: str = "AGATE" // in capitals, like every line
 
-priv const ITEM_SELL: i32 = 0
+priv const ITEM_TURN_IN: i32 = 0
 priv const ITEM_TOOL: i32 = 1
 priv const ITEM_LANTERN: i32 = 2
 priv const ITEM_PACK: i32 = 3
 priv const ITEM_BUY_LAMP: i32 = 4
 priv const ITEM_BUY_LADDER: i32 = 5
 priv const ITEM_BUY_BEACON: i32 = 6
-priv const ITEM_BUY_BLADE: i32 = 7
-priv const ITEM_STAKE: i32 = 8
-priv const ITEM_CLOSE: i32 = 9
-priv const MACHINE_ITEMS: i32 = 10
+priv const ITEM_CLOSE: i32 = 7
+priv const MACHINE_ITEMS: i32 = 8
 
 priv const ITEM_RESUME: i32 = 0
 priv const ITEM_SETTINGS: i32 = 1
@@ -39,7 +37,7 @@ priv const MIN_SCALE: i32 = 2 // unless the screen doesn't fit
 priv const GLYPH_H: i32 = 7
 priv const REST_RADIUS: i32 = 4 // a pointer this near its last click hasn't moved on
 
-// The machine's screen, 224 high in all.
+// The machine's screen, 200 high in all.
 priv const FACE_W: i32 = 400
 priv const FACE_TOP: i32 = 41 // the eyes, the hood's lip and the glass above the title
 priv const FACE_FOOT: i32 = 11 // the glass under the last line, and the lip
@@ -114,7 +112,7 @@ pub struct MenuLayout {
     pub text_dy: i32
     pub frame: MenuBox // everything but the hood's sides
     pub line: Vec<MenuBox>
-    pub pack: MenuBox // the machine's: the carried agate, under SELL
+    pub pack: MenuBox // the machine's: the carried agate, under TURN IN
 }
 
 priv fn menu_item_count(k: MenuKind) -> i32 {
@@ -144,15 +142,13 @@ priv fn menu_econ(item: i32) -> Option<Econ> {
     else if item == ITEM_BUY_LAMP { .Some(.Lamp) }
     else if item == ITEM_BUY_LADDER { .Some(.Ladder) }
     else if item == ITEM_BUY_BEACON { .Some(.Beacon) }
-    else if item == ITEM_BUY_BLADE { .Some(.Blade) }
-    else if item == ITEM_STAKE { .Some(.Stake) }
     else { .None }
 }
 
 priv fn menu_machine_activate(item: i32, mut g: Game) -> MenuAction {
     if item == ITEM_CLOSE { return .Close }
-    if item == ITEM_SELL {
-        let _ = g.sell()
+    if item == ITEM_TURN_IN {
+        let _ = g.turn_in()
     } else if menu_econ(item) is .Some(kind) {
         let _ = g.buy(kind)
     }
@@ -211,9 +207,9 @@ priv fn menu_activate(mut m: Menu, mut g: Game, mut s: Settings) -> (MenuAction,
     let carried = g.carried
     let refused = m.open == .Machine && match menu_econ(m.selected) {
         .Some(kind) => (g.next_cost(kind) ?? -1) > g.credits
-        .None => false
+        .None => m.selected == ITEM_TURN_IN && g.completes()
     }
-    let credits = g.credits // a sale raises them, a purchase lowers them, and what can't be afforded leaves them be
+    let credits = g.credits // turning in raises them, a purchase lowers them, and what can't be afforded leaves them be
     let act: MenuAction = .Nothing
     if m.open == .Machine {
         act = menu_machine_activate(m.selected, mut g)
@@ -282,21 +278,10 @@ priv fn menu_priced_line(label: str, cost: Option<i32>) -> str {
     "$label ${MENU_DOTS[0..dots]} $price"
 }
 
-// In credits, without zeros at the end: 5, 5.2 or 25.
-priv fn menu_rate(g: Game) -> str {
-    let h = rate_hundredths(g.stake)
-    let whole = h / 100
-    let part = h % 100
-    if part == 0 { "$whole" }
-    else if part % 10 == 0 { "$whole.${part / 10}" }
-    else if part < 10 { "$whole.0$part" }
-    else { "$whole.$part" }
-}
-
 // The line of a tool or pack names the tier on sale, or the one owned once it is maxed.
 priv fn menu_machine_item_line(item: i32, g: Game) -> str {
-    if item == ITEM_SELL {
-        "SELL ${g.carried} $MINERAL_NAME @ ${menu_rate(g)}CR = ${g.sale_total()}CR"
+    if item == ITEM_TURN_IN {
+        "TURN IN ${g.carried} $MINERAL_NAME = ${g.wages()}CR"
     } else if item == ITEM_TOOL {
         let cost = g.next_cost(.Tool)
         let tier = g.tool_tier + (if cost.is_some() { 1 } else { 0 })
@@ -313,11 +298,6 @@ priv fn menu_machine_item_line(item: i32, g: Game) -> str {
         menu_priced_line("LADDER (HAVE ${g.ladders})", g.next_cost(.Ladder))
     } else if item == ITEM_BUY_BEACON {
         menu_priced_line("BEACON (HAVE ${g.beacons})", g.next_cost(.Beacon))
-    } else if item == ITEM_BUY_BLADE {
-        if g.has_blade { "SEVERANCE BLADE: OWNED" } else { menu_priced_line("SEVERANCE BLADE", g.next_cost(.Blade)) }
-    } else if item == ITEM_STAKE {
-        let cost = g.next_cost(.Stake)
-        menu_priced_line(if cost.is_some() { "STAKE: BUY 1% OF THIS MACHINE" } else { "STAKE: 100% OWNED" }, cost)
     } else {
         "CLOSE"
     }
@@ -349,20 +329,10 @@ priv fn menu_settings_item_line(item: i32, s: Settings) -> str {
     line
 }
 
-// The one place that decides what the machine says. The story's lines belong here, and may read the game: the stake, the
-// losses to come.
+// The one place that decides what the machine says. The story's lines belong here, and may read the game.
 priv fn machine_speech(m: Menu) -> str {
     if m.spared { return "THE MACHINE SPARES YOU A LAMP" }
     "UNSPENT CREDITS ARE AT RISK IN THE DARK"
-}
-
-priv fn menu_footer_line(g: Game) -> str {
-    let line = "CREDITS ${g.credits}  RATE ${menu_rate(g)}CR"
-    if !g.has_blade { return line }
-    let left = "  SPECTERS LEFT ${g.specters_left}"
-    if line.len() + left.len() >= MENU_COLS.to_u64() { left = "  SPECTERS ${g.specters_left}" } // a fortune in credits
-    line.push(left)
-    line
 }
 
 /// No lines while no menu is open.
@@ -373,8 +343,7 @@ pub fn menu_lines(m: Menu, g: Game, s: Settings) -> MenuLines {
     if items == 0 { return MenuLines { lines } }
 
     if !machine { lines.push(if m.open == .Pause { "PAUSED" } else { "SETTINGS" }) }
-    else if g.machine_owned { lines.push("THIS MACHINE IS YOURS") }
-    else { lines.push("ASSAY & EXCHANGE  STAKE ${g.stake}%") }
+    else { lines.push("SENTENCE SERVED ${g.served()}%   ${g.turned_in} OF $QUOTA") }
     if machine { lines.push(machine_speech(m)) }
     lines.push(MENU_RULE.clone())
 
@@ -387,7 +356,7 @@ pub fn menu_lines(m: Menu, g: Game, s: Settings) -> MenuLines {
 
     if machine {
         lines.push(MENU_RULE.clone())
-        lines.push(menu_clip(menu_footer_line(g)))
+        lines.push("CREDITS ${g.credits}  WAGE ${WAGE}CR")
     }
     MenuLines { lines, highlight }
 }
@@ -418,7 +387,7 @@ pub fn menu_layout_for(m: Menu, g: Game, s: Settings, px_w: i32, px_h: i32) -> M
             else { KEY_H }
         line.push(MenuBox { x: pad, y, w: w - 2 * pad, h })
         y += h + (if is_item && !machine { KEY_GAP } else { 0 })
-        if machine && item == ITEM_SELL {
+        if machine && item == ITEM_TURN_IN {
             pack = MenuBox { x: pad, y, w: w - 2 * pad, h: PACK_H }
             y += PACK_H
         }

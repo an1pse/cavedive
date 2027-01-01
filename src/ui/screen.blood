@@ -41,7 +41,7 @@ priv const SCREEN_SHADE_SETTINGS: V4 = V4 { x: 0.0, y: 0.0, z: 0.0, w: 0.1 } // 
 priv const SCREEN_SEAM: V4 = V4 { x: 0.0, y: 0.0, z: 0.0, w: 0.28 }
 priv const SCREEN_SCUFF: V4 = V4 { x: 0.0, y: 0.0, z: 0.0, w: 0.14 }
 
-// What glows on the machine's glass: green while it is the machine's, warm as far as the stake reaches.
+// What glows on the machine's glass: green while it is the machine's, warm as far as the sentence is served.
 @derive(Copy)
 priv struct Phosphor {
     light: V4
@@ -93,8 +93,8 @@ priv fn screen_eye_casings(mut ui: Ui, frame: MenuBox, s: i32) {
     }
 }
 
-priv fn screen_eyes_draw(mut ui: Ui, m: Menu, g: Game, items: i32, frame: MenuBox, s: i32) {
-    let p = if g.machine_owned { SCREEN_WARM } else { SCREEN_GREEN } // the last part of it to change hands
+priv fn screen_eyes_draw(mut ui: Ui, m: Menu, items: i32, frame: MenuBox, s: i32) {
+    let p = SCREEN_GREEN
     let open = menu_eyes(m)
     let at = if items > 1 { fma(m.gaze / (items - 1).to_f32(), 2.0, -1.0) } else { 0.0 }
     let h = std.f32.round(SCREEN_PUPIL_H.to_f32() * open).to_i32() * s
@@ -150,8 +150,6 @@ priv fn screen_item_icon(item: i32, g: Game) -> Option<UiIcon> {
         4 => .Some(.Lamp)
         5 => .Some(.Ladder)
         6 => .Some(.Beacon)
-        7 => .Some(.Blade)
-        8 => .Some(.Stake)
         _ => .None
     }
 }
@@ -198,25 +196,19 @@ priv fn screen_machine_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: M
     screen_hood_draw(mut ui, l.frame, s)
     ui.end(false)
 
-    screen_eyes_draw(mut ui, m, g, l.lines - 2 - l.first, l.frame, s)
+    screen_eyes_draw(mut ui, m, l.lines - 2 - l.first, l.frame, s)
     screen_glass_draw(mut ui, m, g, l, text, SCREEN_GREEN)
     ui.end(true)
 
-    // The player's share, from the bottom up: the same glass again in warm light, as far as the stake reaches. It is measured
-    // on the text, so that the first percent already colours some.
-    if g.stake <= 0 { return }
+    // What is served, from the bottom up: the same glass again in warm light. It is measured on the text, so that the first
+    // percent already colours some.
+    if g.served() <= 0 { return }
     let title = l.line[0].y + l.text_dy
     let foot = l.line[(l.lines - 1).to_u64()].y + l.text_dy + (FONT_CELL - 1) * s
-    let edge = if g.stake >= 100 {
-        l.frame.y + (SCREEN_HOOD_TOP + SCREEN_LIP) * s
-    } else {
-        foot - (foot - title) * g.stake / 100
-    }
+    let edge = foot - (foot - title) * g.served() / 100
     screen_glass_draw(mut ui, m, g, l, text, SCREEN_WARM)
-    if g.stake < 100 { // in the margins, clear of the text
-        ui_int_rect(mut ui, l.frame.x, edge, 4 * s, s, SCREEN_LEVEL)
-        ui_int_rect(mut ui, l.frame.x + l.frame.w - 4 * s, edge, 4 * s, s, SCREEN_LEVEL)
-    }
+    ui_int_rect(mut ui, l.frame.x, edge, 4 * s, s, SCREEN_LEVEL) // in the margins, clear of the text
+    ui_int_rect(mut ui, l.frame.x + l.frame.w - 4 * s, edge, 4 * s, s, SCREEN_LEVEL)
     ui.end_below(true, edge)
 }
 
@@ -292,6 +284,6 @@ pub fn screen_shut_draw(mut ui: Ui, m: Menu, g: Game, settings: Settings, px_w: 
     let l = menu_layout_for(was, g, settings, px_w, px_h)
     screen_eye_casings(mut ui, l.frame, l.scale)
     ui.end(false)
-    screen_eyes_draw(mut ui, m, g, l.lines - 2 - l.first, l.frame, l.scale)
+    screen_eyes_draw(mut ui, m, l.lines - 2 - l.first, l.frame, l.scale)
     ui.end(true)
 }

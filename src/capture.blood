@@ -23,16 +23,16 @@ priv const SHOT_FRAMES: i32 = 30 // how many frames a capture draws before it is
 ///   CAVEDIVE_HOT=<0..1>                with CAVEDIVE_SHOT: the drill overheated, with this much of its cooling left
 ///   CAVEDIVE_BEAM=1                    with CAVEDIVE_SHOT: the drill's beam is on, as if it dug what is under the crosshair
 ///   CAVEDIVE_BLADE=1|swing             with CAVEDIVE_SHOT: the Severance Blade is owned; swing: held halfway through a swing
-///   CAVEDIVE_STAKE=<0..100>            with CAVEDIVE_SHOT: percent of the machine owned
+///   CAVEDIVE_TURNED_IN=<0..499>        with CAVEDIVE_SHOT: agate turned in, of the quota of 500
 ///   CAVEDIVE_CREDITS=<0..9999999>      with CAVEDIVE_SHOT
 ///   CAVEDIVE_CARRIED=<0..60>           with CAVEDIVE_SHOT: agate in the pack, which is the smallest that holds it
-///   CAVEDIVE_PRESS=<0..9>              with CAVEDIVE_MENU: Enter is pressed on this item, counted from the top
+///   CAVEDIVE_PRESS=<0..7>              with CAVEDIVE_MENU: Enter is pressed on this item, counted from the top
 ///   CAVEDIVE_NO_UI=1                   with CAVEDIVE_SHOT: no HUD and no menu, to compare the world alone
 ///   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone, and with no menu open:
 ///                                        K  a calm specter 12 steps away, one that the count of those left doesn't include
 ///                                        B  the Severance Blade is owned
 ///                                        C  5,000 CR more
-///                                        T  the stake at 100%, or again: back to 0
+///                                        T  100 agate more turned in, and back to 0 before the quota is full
 /// CAVEDIVE_DARK applies first, then LADDERS and BEACONS, HELD, TOOL, HOT, BLADE and LANTERN change what they name, so they
 /// combine. Runs with CAVEDIVE_SHOT or CAVEDIVE_CAMERA never load or write a save.
 pub struct Capture {
@@ -226,10 +226,9 @@ priv fn App.capture_aids(mut a: App) needs { std.sys.Env } fails { CaptureRefuse
         a.sim.game.fuel = a.sim.game.fuel_max()
     }
     capture_demos(mut a.sim)?
-    a.sim.game.stake = capture_number("CAVEDIVE_STAKE", 100)? ?? a.sim.game.stake
+    a.sim.game.turned_in = capture_number("CAVEDIVE_TURNED_IN", (QUOTA - 1).to_i64())? ?? a.sim.game.turned_in
     a.sim.game.credits = capture_number("CAVEDIVE_CREDITS", 9_999_999)? ?? a.sim.game.credits
     a.sim.game.carried = capture_number("CAVEDIVE_CARRIED", 60)? ?? a.sim.game.carried
-    a.sim.game.machine_owned = a.sim.game.stake == 100
     while a.sim.game.carried > a.sim.game.capacity() { a.sim.game.pack_tier += 1 }
     if std.sys.Env.var("CAVEDIVE_SPECTER") is .Some(text) {
         if !capture_specter(mut a.sim, text) {
@@ -247,7 +246,7 @@ priv fn App.capture_menu(mut a: App) needs { std.sys.Env } fails { CaptureRefuse
         "settings" => a.open_menu(.Settings)
         _ => fail CaptureRefused { why: "CAVEDIVE_MENU must be machine, pause or settings" }
     }
-    let .Some(press) = capture_number("CAVEDIVE_PRESS", 9)? else { return }
+    let .Some(press) = capture_number("CAVEDIVE_PRESS", 7)? else { return }
     for _ in 0..press { let _ = menu_key(mut a.sim.menu, mut a.sim.game, mut a.sim.settings, .S) }
     let _ = menu_key(mut a.sim.menu, mut a.sim.game, mut a.sim.settings, .Return)
 }

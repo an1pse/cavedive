@@ -6,33 +6,45 @@ priv fn game_survive_steps(mut g: Game, claimed: bool, steps: u64) {
     for _ in 0..steps { g.survive(claimed, false, 0.1) }
 }
 
-test "a new game, rates, a first sale and the tool and stake purchases" {
+test "turning in counts toward the quota and pays a wage" {
+    let g = Game.fresh()
+    assert !g.turn_in() // nothing carried
+    g.carried = 4
+    assert g.wages() == 40
+    assert g.turn_in()
+    assert g.turned_in == 4 && g.credits == 40 && g.carried == 0
+    g.turned_in = 64
+    assert g.served() == 12
+    g.turned_in = 499
+    assert g.served() == 99
+}
+
+test "the load that completes the quota is never taken" {
+    let g = Game { pack_tier: 3, turned_in: 440, carried: 59, credits: 7, dark: 1.0 }
+    assert !g.completes()
+    g.carried = 60
+    assert g.completes() // exactly what is missing
+    assert !g.turn_in()
+    assert g.carried == 60 && g.turned_in == 440 && g.credits == 7
+    g.turned_in = 490 // more than is missing
+    assert g.completes() && !g.turn_in()
+    g.carried = 9
+    assert !g.completes() && g.turn_in()
+    assert g.turned_in == 499
+}
+
+test "a cache gathers by the share served" {
+    let served: [i32; 4] = [0, 124, 125, 499]
+    let gather: [i32; 4] = [1, 1, 2, 4]
+    for i in 0..4 { assert Game { turned_in: served[i] }.cache_specters() == gather[i] }
+}
+
+test "a new game and the tool and lamp purchases" {
     let g = Game.fresh()
     assert g.credits == 0
+    assert g.turned_in == 0
     assert game_near(g.dark, 1.0, 0.000001)
     assert g.capacity() == 10
-    assert rate_hundredths(0) == 500
-    assert rate_hundredths(1) == 520
-    assert rate_hundredths(50) == 1500
-    assert rate_hundredths(100) == 2500
-    for s in 1..=100 { assert rate_hundredths(s.to_i32()) > rate_hundredths(s.to_i32() - 1) }
-    assert stake_cost(0) == 50
-    assert stake_cost(99) == 1040
-    g.carried = 4
-    assert g.sell()
-    assert g.credits == 20
-    assert g.carried == 0
-    assert !g.sell()
-    // Fractions add up over the units, and only the total is rounded down: 5.2 each.
-    let sold: [i32; 6] = [1, 4, 5, 9, 10, 60]
-    let paid: [i32; 6] = [5, 20, 26, 46, 52, 312]
-    for i in 0..6 {
-        let s = Game { stake: 1, carried: sold[i], credits: 7 }
-        assert s.sale_total() == paid[i]
-        assert s.sell()
-        assert s.credits == 7 + paid[i]
-        assert s.carried == 0
-    }
     g.credits = 399
     assert !g.buy(.Tool)
     assert g.credits == 399
@@ -46,12 +58,6 @@ test "a new game, rates, a first sale and the tool and stake purchases" {
     g.credits = 40
     assert g.buy(.Lamp)
     assert g.lamps == 2
-    g.stake = 99
-    g.credits = 1040
-    assert g.buy(.Stake)
-    assert g.stake == 100
-    assert g.machine_owned
-    assert !g.buy(.Stake)
 }
 
 test "tiers cost, take effect, refuse the poor, and max out" {
@@ -88,9 +94,6 @@ test "tiers cost, take effect, refuse the poor, and max out" {
     assert !g.buy(.Tool)
     assert g.credits == 100000
     assert g.next_cost(.Lamp) == .Some(40)
-    assert g.next_cost(.Stake) == .Some(50)
-    g.stake = 100
-    assert g.next_cost(.Stake).is_none()
     for t in 0..4 {
         g = Game.fresh()
         g.pack_tier = t.to_i32()
@@ -103,10 +106,6 @@ test "tiers cost, take effect, refuse the poor, and max out" {
     assert !g.buy(.Lamp)
     assert g.lamps == 1
     assert g.credits == 39
-    g.credits = 49
-    assert !g.buy(.Stake)
-    assert g.stake == 0
-    assert g.credits == 49
 }
 
 test "a hit takes one letter of DARK, from the K on" {
@@ -268,14 +267,8 @@ test "beacons" {
     assert g.beacons == 2
 }
 
-test "the blade is bought once, and the count of wild specters is bounded" {
-    assert stake_bonus(0) == 1
-    assert stake_bonus(24) == 1
-    assert stake_bonus(25) == 2
-    assert stake_bonus(100) == 5
-    assert stake_bonus(100) == SPECTERS_PER_CACHE_MAX
+test "the blade is bought once" {
     let g = Game.fresh()
-    assert g.specters_left == 60
     assert !g.has_blade
     assert g.next_cost(.Blade) == .Some(3000)
     g.credits = 2999
@@ -290,12 +283,6 @@ test "the blade is bought once, and the count of wild specters is bounded" {
     assert !g.buy(.Blade)
     assert g.next_cost(.Blade).is_none()
     assert g.credits == 9000
-    g.specters_left = 0
-    assert g.valid()
-    g.specters_left = 61
-    assert !g.valid()
-    g.specters_left = -1
-    assert !g.valid()
 }
 
 test "the lantern comes full, once, and shines whatever is in hand" {
@@ -442,15 +429,15 @@ test "a loss" {
     g.fuel = 3.0
     g.credits = 1000
     g.carried = 2
-    g.stake = 12
+    g.turned_in = 60
     g.dark = 0.0
     assert g.apply_loss() == 2
     assert g.has_lantern
     assert g.lamps == 1
     assert game_near(g.fuel, 300.0, 0.0001)
-    assert g.credits == 750
+    assert g.credits == 900
     assert g.carried == 0
-    assert g.stake == 12
+    assert g.turned_in == 60
     assert game_near(g.dark, 1.0, 0.0)
     assert g.held == .Lamp
     assert g.valid()
@@ -500,16 +487,23 @@ test "what is valid" {
     assert !g.valid()
     g.fuel = std.f32.from_bits(0x7FC00000)
     assert !g.valid()
+    g = fresh
+    g.turned_in = -1
+    assert !g.valid()
+    g.turned_in = 500
+    assert !g.valid()
+    g.turned_in = 499
+    assert g.valid()
 }
 
 test "numbers from a save saturate instead of trapping" {
     let most: i32 = 2147483647
-    let g = Game { credits: most, carried: 60, stake: 100, machine_owned: true, lamps: most, ladders: most, beacons: most, dark: 1.0 }
-    assert g.sell()
+    let g = Game { credits: most, carried: 60, turned_in: 100, lamps: most, ladders: most, beacons: most, dark: 1.0 }
+    assert g.turn_in()
     assert g.credits == most
     assert g.buy(.Lamp) && g.lamps == most
     assert g.buy(.Ladder) && g.ladders == most
     assert g.buy(.Beacon) && g.beacons == most
     assert !Game { pack_tier: most }.valid()
-    assert !Game { stake: most, carried: most }.valid()
+    assert !Game { turned_in: most, carried: most }.valid()
 }

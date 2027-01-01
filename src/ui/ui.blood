@@ -22,7 +22,7 @@ pub const ATLAS_WHITE_UV: V2 = V2 { x: 0.498046875, y: 0.248046875 }
 
 /// The icons that gen_atlas.py draws in a strip, 8 font pixels wide and tall.
 @derive(Copy, Eq, Show)
-pub enum UiIcon { Drill, BetterDrill, BestDrill, Lantern, Pack, Lamp, Ladder, Beacon, Blade, Stake, Agate, Unit }
+pub enum UiIcon { Drill, BetterDrill, BestDrill, Lantern, Pack, Lamp, Ladder, Beacon, Blade, Agate, Unit }
 
 pub fn UiIcon.index(i: UiIcon) -> i32 {
     match i {
@@ -35,7 +35,6 @@ pub fn UiIcon.index(i: UiIcon) -> i32 {
         .Ladder => 6
         .Beacon => 7
         .Blade => 8
-        .Stake => 9
         .Agate => 10
         .Unit => 11
     }

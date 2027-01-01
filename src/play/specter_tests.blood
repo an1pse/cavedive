@@ -89,7 +89,7 @@ priv fn specter_test_to_room(w: World, p: V3) -> f32 {
 // The cache block and its entry, as a drop into a free cell leaves them.
 priv fn specter_test_cache(mut s: Sim, at: Cell, units: i32) {
     assert s.world.free(at.x, at.y, at.z)
-    let specters = if s.game.specters_left != 0 { stake_bonus(s.game.stake) } else { 0 }
+    let specters = if s.specters.left != 0 { s.game.cache_specters() } else { 0 }
     s.caches.push(MineralCache { pos: at, units, specters })
     specter_test_put(mut s, at.x, at.y, at.z, CACHE)
 }
@@ -352,7 +352,7 @@ test "claimed light slows it and burns it away, and pays nothing" {
     assert specter_test_living(s) == 0
     assert s.specters.list[0].mood == .Dying
     assert s.game.carried == 0
-    assert s.game.specters_left == SPECTERS_WILD
+    assert s.specters.left == SPECTERS_WILD
     let _ = specter_test_run(mut s, ear, 0.0, 2.0)
     assert s.specters.list.len() == 0
 }
@@ -363,7 +363,7 @@ test "a wild one comes back later and far off, and a drill kill calls the near" 
     specter_test_rock(mut s)
     specter_test_air_box(mut s.world, 250, 45, 256, 310, 46, 256) // joined to the spawn point
     specter_test_ready(mut s)
-    s.game.specters_left = 1
+    s.specters.left = 1
     specters_reset(mut s, 3, specter_test_feet(252, 45, 256))
     assert s.specters.list.len() == 1
     specter_kill(mut s, 0, .Light)
@@ -500,7 +500,7 @@ test "a lamp put beside one: it gets out of the light if it can, and doesn't fli
 test "after a loss they calm down, and a cache's own gather and leave" {
     let s = Sim.new()
     specter_test_tunnel(mut s, 160)
-    s.game.stake = 30
+    s.game.turned_in = 150
     s.game.carried = 5
     let fell = specter_test_feet(130, 30, 100)
     let _ = specter_test_spawn(mut s, 131, 30, 100, .Calm)
@@ -526,7 +526,7 @@ test "after a loss they calm down, and a cache's own gather and leave" {
         if s.specters.list.len() != 0 { break }
         let _ = specter_test_step(mut s, specter_test_feet(at.x - 24, 30, 100), 0.0, ST_DT)
     }
-    assert s.specters.list.len() == stake_bonus(30).to_u64()
+    assert s.specters.list.len() == s.game.cache_specters().to_u64()
     for p in s.specters.list {
         assert !p.wild && p.mood == .Calm
         assert p.home == at
@@ -537,7 +537,7 @@ test "after a loss they calm down, and a cache's own gather and leave" {
     let posts: Vec<V3> = []
     for p in s.specters.list { posts.push(p.position) }
     let _ = specter_test_run(mut s, specter_test_feet(at.x - 30, 30, 100), 0.0, 60.0)
-    assert s.specters.list.len() == stake_bonus(30).to_u64()
+    assert s.specters.list.len() == s.game.cache_specters().to_u64()
     for i in 0..s.specters.list.len() { assert s.specters.list[i].position.distance(posts[i]) <= 5.01 }
     // A killed one lowers the cache's number and doesn't come back.
     specter_kill(mut s, 0, .Light)
@@ -553,7 +553,7 @@ test "after a loss they calm down, and a cache's own gather and leave" {
     // None gather in a clear cave, whatever a cache says.
     specter_test_cache(mut s, cell(130, 30, 100), 3)
     s.caches[0].specters = 3
-    s.game.specters_left = 0
+    s.specters.left = 0
     let _ = specter_test_run(mut s, specter_test_feet(100, 30, 100), 0.0, 3.0)
     assert s.specters.list.len() == 0
 }
@@ -561,14 +561,14 @@ test "after a loss they calm down, and a cache's own gather and leave" {
 test "the blade's last wild kill clears the cave" {
     let s = Sim.new()
     specter_test_tunnel(mut s, 160)
-    s.game.specters_left = 1
+    s.specters.left = 1
     specter_test_cache(mut s, cell(130, 30, 100), 3)
     s.caches[0].specters = 2
     let _ = specter_test_spawn(mut s, 105, 30, 100, .Calm)
     let k = specter_test_spawn(mut s, 120, 30, 100, .Hunting)
     s.specters.list[k].wild = false
     specter_kill(mut s, 0, .Blade)
-    assert s.game.specters_left == 0
+    assert s.specters.left == 0
     assert specter_test_living(s) == 0
     assert s.caches[0].specters == 0
 }
@@ -577,7 +577,7 @@ test "the blade's last wild kill clears the cave" {
 test "the debug aid places one 12 steps off" {
     let s = Sim.new()
     specter_test_tunnel(mut s, 160)
-    s.game.specters_left = 0
+    s.specters.left = 0
     let feet = specter_test_feet(100, 30, 100)
     let east = v3(1.0, 0.0, 0.0)
     assert specter_debug_place(mut s, feet, east)
@@ -586,7 +586,7 @@ test "the debug aid places one 12 steps off" {
     specter_test_near(s.specters.list[0].position.x, 112.0, 1e-5)
     assert !specter_debug_place(mut s, feet, east) // the only such cell is taken
     specter_kill(mut s, 0, .Blade)
-    assert s.game.specters_left == 0
+    assert s.specters.left == 0
     assert specter_debug_place(mut s, feet, east) // and free again once that one is dead
     specter_test_rock(mut s) // a way both ways: a second press gives the other
     specter_test_air_box(mut s.world, 80, 30, 100, 120, 31, 100)

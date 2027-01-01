@@ -114,8 +114,8 @@ pub fn App.on_mouse_button(mut a: App, button: u8) needs { Gpu, std.sys.Stdio } 
         let aimed = specter_aimed(a.sim, a.sim.camera.position, a.sim.camera.front, COMBAT_REACH, 0)
         if aimed.is_some() || a.sim.game.held == .Tool {
             let swings = a.sim.combat.swing <= 0.0 // none starts while one is under way
-            let paid = blade_strike(mut a.sim, aimed)
-            if swings { a.rules.blade(a.audio.bank, paid.is_some()) }
+            let struck = blade_strike(mut a.sim, aimed)
+            if swings { a.rules.blade(a.audio.bank, struck) }
             return
         }
     }

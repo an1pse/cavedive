@@ -424,7 +424,7 @@ pub fn specter_add(mut s: Sim, at: V3, mood: Mood) -> u64 {
 }
 
 /// The debug aid's: a calm one DEBUG_STEPS from the player, as far ahead as it can be, outside the count, so that
-/// specters_left doesn't count it. False if there is no such cell.
+/// Specters.left doesn't count it. False if there is no such cell.
 pub fn specter_debug_place(mut s: Sim, feet: V3, front: V3) -> bool {
     let p = block_containing(v3(feet.x, feet.y + 0.5, feet.z))
     let f = s.flood.toward(s.world, p)
@@ -581,7 +581,7 @@ pub fn specters_update(mut s: Sim, f: SpecterFrame) -> i32 {
             s.specters.returns[i] = s.game.game_time + RETURN_RETRY
         }
     }
-    if s.game.specters_left > 0 {
+    if s.specters.left > 0 {
         s.specters.gather_wait -= dt
         if s.specters.gather_wait <= 0.0 {
             s.specters.gather_wait = GATHER_EVERY
@@ -601,7 +601,7 @@ pub fn Specters.clear_all(mut s: Specters) {
     s.quiet = true
 }
 
-/// Places game.specters_left wild ones afresh, none near the player. Calls reach_fill, so the light must be in place.
+/// Places Specters.left wild ones afresh, none near the player. Calls reach_fill, so the light must be in place.
 pub fn specters_reset(mut s: Sim, seed: u32, player: V3) {
     s.specters.clear_all()
     s.specters.quiet = false
@@ -609,7 +609,7 @@ pub fn specters_reset(mut s: Sim, seed: u32, player: V3) {
     s.specters.rng = Rng { state: if seed == 0 { 1 } else { seed } }
     let spawn = spawn_point()
     s.flood.reach_fill(s.world, block_containing(v3(spawn.x, spawn.y + 0.5, spawn.z)))
-    for _ in 0..s.game.specters_left {
+    for _ in 0..s.specters.left {
         if !specter_place_wild(mut s, player, PLAYER_GAP) { s.specters.returns.push(s.game.game_time + RETURN_RETRY) }
     }
 }
@@ -629,9 +629,9 @@ pub fn specter_kill(mut s: Sim, i: u64, by: KilledBy) {
     if !p.wild {
         if cache_at(s, p.home) is .Some(k) && s.caches[k].specters > 0 { s.caches[k].specters -= 1 }
     } else if by == .Blade {
-        if s.game.specters_left > 0 {
-            s.game.specters_left -= 1
-            if s.game.specters_left == 0 { // the cave is clear
+        if s.specters.left > 0 {
+            s.specters.left -= 1
+            if s.specters.left == 0 { // the cave is clear
                 for o in mut s.specters.list {
                     if o.mood != .Dying { specter_die(mut o) }
                 }
@@ -639,7 +639,7 @@ pub fn specter_kill(mut s: Sim, i: u64, by: KilledBy) {
                 s.specters.returns.clear()
             }
         }
-    } else if s.game.specters_left > 0 {
+    } else if s.specters.left > 0 {
         s.specters.returns.push(s.game.game_time + RETURN_TIME)
     }
     if by != .Drill { return }

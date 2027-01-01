@@ -160,7 +160,7 @@ test "a drill kill calls the others, a blade kill doesn't" {
         combat_test_spawn(mut s, 122.0)
         combat_test_spawn(mut s, 132.0)
         if blade == 1 {
-            assert blade_strike(mut s, .Some(0)).is_some()
+            assert blade_strike(mut s, .Some(0))
         } else {
             assert combat_test_fight(mut s, .Some(0), 1.6) == .Overheated
         }
@@ -169,24 +169,24 @@ test "a drill kill calls the others, a blade kill doesn't" {
     }
 }
 
-test "the blade pays by the stake, up to what the pack holds, once a swing" {
+test "the blade strikes once a swing, and pays nothing" {
     let s = Sim.new()
     combat_test_tunnel(mut s)
     combat_test_spawn(mut s, 102.5)
-    s.game.stake = 50
-    s.game.carried = s.game.capacity() - 1
+    s.game.carried = 3
     let at = combat_test_aimed(s)
-    assert blade_strike(mut s, at) == .Some(1)
-    assert s.game.carried == s.game.capacity()
-    assert s.game.specters_left == SPECTERS_WILD - 1
+    let left = s.specters.left
+    assert blade_strike(mut s, at)
+    assert s.game.carried == 3
+    assert s.specters.left == left - 1
     combat_test_spawn(mut s, 101.5)
-    assert blade_strike(mut s, .Some(1)).is_none() // still swinging
+    assert !blade_strike(mut s, .Some(1)) // still swinging
     assert s.specters.list[1].mood == .Calm
     combat_test_rest(mut s, 0.4)
-    assert blade_strike(mut s, .None).is_none()
+    assert !blade_strike(mut s, .None)
     assert s.combat.swing > 0.0
     combat_test_rest(mut s, 0.4)
-    assert blade_strike(mut s, .Some(1)) == .Some(0) // a full pack
+    assert blade_strike(mut s, .Some(1))
 }
 
 @derive(Copy)
@@ -356,8 +356,7 @@ test "the last wild one takes every other with it, and none come back" {
     s.light.init()
     light_rebuild_all(mut s.light, s.world)
     s.game = Game.fresh()
-    s.game.stake = 30
-    s.game.specters_left = 1
+    s.specters.left = 1
     s.specters.clear_all()
     s.combat.reset()
     let spawn_at = spawn_point()
@@ -372,20 +371,11 @@ test "the last wild one takes every other with it, and none come back" {
         s.specters.list[k].wild = false
         s.specters.list[k].home = at
     }
-    assert blade_strike(mut s, .Some(0)) == .Some(2)
-    assert s.game.carried == 2
-    assert s.game.specters_left == 0
+    assert blade_strike(mut s, .Some(0))
+    assert s.game.carried == 0
+    assert s.specters.left == 0
     for p in s.specters.list { assert p.mood == .Dying }
     assert s.caches[0].specters == 0
-
-    provide { std.sys.Host } {
-        let dir = std.test.TempDir.with_prefix("cavedive-combat")?
-        let path = "${dir.path()}/save.bin"
-        assert save_write(s, path, spawn_at, 0.0, 0.0)
-        assert save_read(mut s, path).is_some()
-        std.test.TempDir.close_quiet(move dir)
-    }
-    assert s.game.specters_left == 0
     specters_reset(mut s, 9, spawn_at)
     for _ in 0..600 {
         s.game.game_time += 1.0

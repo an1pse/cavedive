@@ -3,6 +3,7 @@ namespace cave
 // What the keys and the mouse do.
 
 priv const DEBUG_CREDITS: i32 = 5000
+priv const DEBUG_TURNED_IN: i32 = 100
 
 priv fn keys_now() -> Keys needs { Sdl } {
     Keys {
@@ -93,8 +94,8 @@ priv fn App.debug_key(mut a: App, key: i32) needs { std.sys.Stdio } {
     } else if key == SDL_SCANCODE_C {
         a.sim.game.credits = std.i32.saturating_add(a.sim.game.credits, DEBUG_CREDITS)
     } else if key == SDL_SCANCODE_T {
-        a.sim.game.stake = if a.sim.game.stake == 100 { 0 } else { 100 }
-        a.sim.game.machine_owned = a.sim.game.stake == 100
+        a.sim.game.turned_in += DEBUG_TURNED_IN
+        if a.sim.game.turned_in >= QUOTA { a.sim.game.turned_in = 0 }
     }
 }
 

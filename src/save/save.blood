@@ -410,7 +410,7 @@ priv fn save_apply(mut s: Sim, bytes: [u8], d: SaveData) {
     s.caches.clear()
     for i in 0..d.n_caches {
         let m = d.caches_at + i * d.cache_bytes
-        let specters = if d.cache_bytes == SAVE_CACHE_BYTES { bytes[m + 16].to_i32() } else { stake_bonus(d.game.stake) }
+        let specters = if d.cache_bytes == SAVE_CACHE_BYTES { bytes[m + 16].to_i32() } else { d.game.cache_specters() }
         s.caches.push(MineralCache { pos: save_cell_at(bytes, m), units: save_i32_at(bytes, m + 12), specters })
     }
     // Parsing already matched these entries to the BEACON edits written above, and every colour is below BEACON_MAX.
