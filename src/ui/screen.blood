@@ -16,6 +16,8 @@ priv const SCREEN_EYE_FROM_MIDDLE: i32 = 14 // half the gap between the two
 priv const SCREEN_PUPIL_W: i32 = 22
 priv const SCREEN_PUPIL_H: i32 = 9 // at an openness of 1
 priv const SCREEN_PUPIL_TRAVEL: i32 = 4 // up or down from the middle, following the selected row
+priv const SCREEN_ORBS_SCALE: f32 = 26.0 // font pixels to a block, for the specters' orbs in the eyes
+priv const SCREEN_ORBS_MIDDLE: f32 = 1.33 // the height of their ring
 priv const SCREEN_UNIT_STEP: i32 = 6 // between the units in the pack
 
 // The keys of the other menus.
@@ -33,15 +35,15 @@ priv const SCREEN_RED_KEY: V4 = V4 { x: 186.0 / 255.0, y: 62.0 / 255.0, z: 40.0 
 // every other moment, while it asks
 priv const SCREEN_RED_KEY_DIM: V4 = V4 { x: 116.0 / 255.0, y: 34.0 / 255.0, z: 22.0 / 255.0, w: 1.0 }
 priv const SCREEN_OUTLINE: V4 = V4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
-// the mark at the edge of the warm light
-priv const SCREEN_LEVEL: V4 = V4 { x: 255.0 / 255.0, y: 244.0 / 255.0, z: 214.0 / 255.0, w: 1.0 }
+// the mark at the edge of the violet
+priv const SCREEN_LEVEL: V4 = V4 { x: 0.92, y: 0.84, z: 1.0, w: 1.0 }
 priv const SCREEN_SHADE: V4 = V4 { x: 0.0, y: 0.0, z: 0.0, w: 0.72 } // over the world, behind the machine's face
 priv const SCREEN_SHADE_PAUSE: V4 = V4 { x: 0.0, y: 0.0, z: 0.0, w: 0.35 }
 priv const SCREEN_SHADE_SETTINGS: V4 = V4 { x: 0.0, y: 0.0, z: 0.0, w: 0.1 } // the field of view is judged by what shows
 priv const SCREEN_SEAM: V4 = V4 { x: 0.0, y: 0.0, z: 0.0, w: 0.28 }
 priv const SCREEN_SCUFF: V4 = V4 { x: 0.0, y: 0.0, z: 0.0, w: 0.14 }
 
-// What glows on the machine's glass: green while it is the machine's, warm as far as the sentence is served.
+// What glows on the machine's glass: green while it is the machine's, violet as far as it is corrupted.
 @derive(Copy)
 priv struct Phosphor {
     light: V4
@@ -107,9 +109,32 @@ priv fn screen_eye_casings(mut ui: Ui, frame: MenuBox, s: i32) {
     }
 }
 
-priv fn screen_eyes_draw(mut ui: Ui, m: Menu, g: Game, frame: MenuBox, s: i32) {
+// A specter's ring of orbs, in the glass of an eye.
+priv fn screen_orbs_draw(mut ui: Ui, b: MenuBox, s: i32, time: f32, seed: u32) {
+    let orbs = shroud_orbs(time, 0.0, seed)
+    for i in 5..orbs.len() {
+        let size = std.num.max(std.f32.round(orbs[i].radius * 2.0 * SCREEN_ORBS_SCALE).to_i32(), 1)
+        let x = std.f32.round(orbs[i].at.x * SCREEN_ORBS_SCALE).to_i32()
+        let y = std.f32.round((SCREEN_ORBS_MIDDLE - orbs[i].at.y) * SCREEN_ORBS_SCALE).to_i32()
+        let room_x = SCREEN_EYE_W / 2 - SCREEN_EYE_RIM - size
+        let room_y = SCREEN_EYE_H / 2 - SCREEN_EYE_RIM - size
+        ui_int_rect(mut ui, b.x + b.w / 2 + std.num.clamp(x, -room_x, room_x) * s,
+            b.y + b.h / 2 + std.num.clamp(y, -room_y, room_y) * s, size * s, size * s, SPECTER_VIOLET)
+    }
+}
+
+// What goes wrong at this moment: nothing on the sentence, which is the machine's own.
+priv fn screen_glitch(m: Menu, g: Game, shown: f32) -> Option<Glitch> {
+    if m.open == .Sentence { return .None }
+    glitch_at(menu_clock(m, g), shown)
+}
+
+priv fn screen_eyes_draw(mut ui: Ui, m: Menu, g: Game, shown: f32, frame: MenuBox, s: i32) {
     let p = SCREEN_GREEN
-    let open = menu_eyes(m)
+    let calm = m.open == .Machine && m.mood == .Nothing // a mood and the closing move the lids themselves
+    let orbs = calm && orbs_in_eyes(m.time, shown)
+    let open = std.f32.min(menu_eyes(m), if calm { orbs_blink(m.time, shown) } else { 1.0 })
+    let aside = match screen_glitch(m, g, shown) { .Some(fault) => fault.shift * s, .None => 0 }
     let last = menu_item_count(.Machine, g) - 1 // on the sentence too, or they would jump as it goes
     let at = fma(m.gaze / last.to_f32(), 2.0, -1.0)
     let h = std.f32.round(SCREEN_PUPIL_H.to_f32() * open).to_i32() * s
@@ -118,7 +143,11 @@ priv fn screen_eyes_draw(mut ui: Ui, m: Menu, g: Game, frame: MenuBox, s: i32) {
         let b = screen_eye_box(frame, s, side)
         ui_int_rect(mut ui, b.x + SCREEN_EYE_RIM * s, b.y + SCREEN_EYE_RIM * s, b.w - 2 * SCREEN_EYE_RIM * s,
             b.h - 2 * SCREEN_EYE_RIM * s, p.glass)
-        let x = b.x + (b.w - SCREEN_PUPIL_W * s) / 2
+        if orbs {
+            screen_orbs_draw(mut ui, b, s, m.time, 1 + side.to_u32())
+            continue
+        }
+        let x = b.x + (b.w - SCREEN_PUPIL_W * s) / 2 + aside
         let room = (b.h - h) / 2 - (SCREEN_EYE_RIM + 1) * s // the glow stays inside the rim
         let travel = std.f32.round(at * SCREEN_PUPIL_TRAVEL.to_f32() * s.to_f32()).to_i32()
         travel = if travel < -room { -room } else if travel > room { room } else { travel }
@@ -177,8 +206,15 @@ priv fn screen_blade_part(line: str, level: f32, clear: bool) -> str {
     out
 }
 
-priv fn screen_glass_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: MenuLines, p: Phosphor) {
+// The line of the blade on the machine's screen, or -1.
+priv fn screen_blade_line(m: Menu, g: Game, l: MenuLayout) -> i32 {
+    if m.open == .Machine && g.blade_listed() { l.first + ITEM_BLADE } else { -1 }
+}
+
+priv fn screen_glass_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: MenuLines, fault: Option<Glitch>, p: Phosphor) {
     let s = l.scale
+    let blade_line = screen_blade_line(m, g, l)
+    let struck: Option<u64> = match fault { .Some(f) => glitch_line(text, blade_line, f.pick), .None => .None }
     let top = l.frame.y + (SCREEN_HOOD_TOP + SCREEN_LIP) * s
     ui_int_rect(mut ui, l.frame.x, top, l.frame.w, l.frame.y + l.frame.h - SCREEN_LIP * s - top, p.glass)
     for i in 0..l.lines {
@@ -186,7 +222,7 @@ priv fn screen_glass_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: Men
         let y = b.y + l.text_dy
         let row = i - l.first
         let item = if m.open == .Machine && row >= 0 && i < l.lines - 2 { menu_item_of(row, g) } else { -1 }
-        let blade = item == ITEM_BLADE
+        let blade = i == blade_line
         if text.lines[i.to_u64()].starts_with("-") { // a rule
             ui_int_rect(mut ui, l.text_x, b.y + s, SCREEN_TEXT_W * s, s, p.dim)
             continue
@@ -199,6 +235,15 @@ priv fn screen_glass_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: Men
             let level = g.corruption()
             screen_glowing_text(mut ui, l.text_x, y, s, screen_blade_part(text.lines[i.to_u64()], level, true), SCREEN_WHITE)
             screen_glowing_text(mut ui, l.text_x, y, s, screen_blade_part(text.lines[i.to_u64()], level, false), SCREEN_VIOLET)
+        } else if fault is .Some(f) && struck == .Some(i.to_u64()) {
+            let line = text.lines[i.to_u64()]
+            let n = glitch_span(line)
+            if f.swap {
+                screen_glowing_text(mut ui, l.text_x, y, s, glitch_swapped(line[0..n].clone(), f.pick), p)
+            } else {
+                screen_glowing_text(mut ui, l.text_x + f.shift * s, y, s, line[0..n], p)
+            }
+            screen_glowing_text(mut ui, l.text_x + n.to_i32() * FONT_CELL * s, y, s, line[n..line.len()], p)
         } else {
             screen_glowing_text(mut ui, l.text_x, y, s, text.lines[i.to_u64()], p)
         }
@@ -219,24 +264,25 @@ priv fn screen_glass_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: Men
     }
 }
 
-priv fn screen_machine_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: MenuLines, px_w: i32, px_h: i32) {
+priv fn screen_machine_draw(mut ui: Ui, m: Menu, g: Game, shown: f32, l: MenuLayout, text: MenuLines, px_w: i32, px_h: i32) {
     let s = l.scale
     ui_int_rect(mut ui, 0, 0, px_w, px_h, SCREEN_SHADE)
     screen_eye_casings(mut ui, l.frame, s)
     screen_hood_draw(mut ui, l.frame, s)
     ui.end(false)
 
-    screen_eyes_draw(mut ui, m, g, l.frame, s)
-    screen_glass_draw(mut ui, m, g, l, text, SCREEN_GREEN)
+    let fault = screen_glitch(m, g, shown)
+    screen_eyes_draw(mut ui, m, g, shown, l.frame, s)
+    screen_glass_draw(mut ui, m, g, l, text, fault, SCREEN_GREEN)
     ui.end(true)
 
-    // What is served, from the bottom up: the same glass again in warm light. It is measured on the text, so that the first
-    // percent already colours some.
-    if g.served() <= 0 { return }
+    // The corruption, from the bottom up: the same glass again in the specters' violet. It is measured on the text, so that the
+    // first of it already colours some.
+    if shown <= 0.0 { return }
     let title = l.line[0].y + l.text_dy
     let foot = l.line[(l.lines - 1).to_u64()].y + l.text_dy + (FONT_CELL - 1) * s
-    let edge = foot - (foot - title) * g.served() / 100
-    screen_glass_draw(mut ui, m, g, l, text, SCREEN_WARM)
+    let edge = foot - std.f32.ceil((foot - title).to_f32() * shown).to_i32()
+    screen_glass_draw(mut ui, m, g, l, text, fault, SCREEN_VIOLET)
     ui_int_rect(mut ui, l.frame.x, edge, 4 * s, s, SCREEN_LEVEL) // in the margins, clear of the text
     ui_int_rect(mut ui, l.frame.x + l.frame.w - 4 * s, edge, 4 * s, s, SCREEN_LEVEL)
     ui.end_below(true, edge)
@@ -296,24 +342,24 @@ priv fn screen_keys_draw(mut ui: Ui, m: Menu, settings: Settings, l: MenuLayout,
     ui.end(false)
 }
 
-/// The open menu. Nothing may call it while none is.
-pub fn screen_draw(mut ui: Ui, m: Menu, g: Game, settings: Settings, px_w: i32, px_h: i32) {
+/// The open menu. Nothing may call it while none is. `shown` is Decay.shown.
+pub fn screen_draw(mut ui: Ui, m: Menu, g: Game, settings: Settings, shown: f32, px_w: i32, px_h: i32) {
     let text = menu_lines(m, g, settings)
     let l = menu_layout_for(m, g, settings, px_w, px_h)
     if menu_at_machine(m) {
-        screen_machine_draw(mut ui, m, g, l, text, px_w, px_h)
+        screen_machine_draw(mut ui, m, g, shown, l, text, px_w, px_h)
     } else {
         screen_keys_draw(mut ui, m, settings, l, text, px_w, px_h)
     }
 }
 
 /// The machine's eyes falling shut, once its screen has closed.
-pub fn screen_shut_draw(mut ui: Ui, m: Menu, g: Game, settings: Settings, px_w: i32, px_h: i32) {
+pub fn screen_shut_draw(mut ui: Ui, m: Menu, g: Game, settings: Settings, shown: f32, px_w: i32, px_h: i32) {
     let was = m
     was.open = .Machine
     let l = menu_layout_for(was, g, settings, px_w, px_h)
     screen_eye_casings(mut ui, l.frame, l.scale)
     ui.end(false)
-    screen_eyes_draw(mut ui, m, g, l.frame, l.scale)
+    screen_eyes_draw(mut ui, m, g, shown, l.frame, l.scale)
     ui.end(true)
 }

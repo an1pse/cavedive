@@ -1,0 +1,63 @@
+namespace cave
+
+test "glitches are short, rare enough, and more as it gets worse" {
+    let counts: [i32; 3] = [0, 0, 0]
+    let levels: [f32; 3] = [0.0, 0.25, 1.0]
+    for k in 0..3 {
+        let on = false
+        let starts: Vec<i32> = []
+        let length: i32 = 0
+        for frame in 0i32..60000 { // ten minutes, in hundredths of a second
+            let now = glitch_at(frame.to_f32() / 100.0, levels[k]).is_some()
+            if now && !on { starts.push(frame) }
+            length = if now { length + 1 } else { 0 }
+            assert length <= 21
+            on = now
+        }
+        for i in 3..std.num.max(starts.len(), 3) { assert starts[i] - starts[i - 3] >= 100 } // at most 3 in a second
+        counts[k] = starts.len().to_i32()
+    }
+    assert counts[0] == 0
+    assert counts[1] >= 60 && counts[2] >= counts[1] * 2
+}
+
+test "a glitch never touches a number or what belongs to it" {
+    let cases: [(str, u64); 9] = [
+        ("BETTER DRILL ............................ 400CR", 12), ("PLACEABLE LAMP (HAVE 1) ................ 40CR", 14)
+        ("TURN IN 12 AGATE = 120CR", 7), ("SENTENCE SERVED 12%   60 OF 500", 15), ("LANTERN: OWNED", 7), ("CLOSE", 5)
+        ("CREDITS 312  WAGE 10CR", 7), ("HALF SERVED. ALL SYSTEMS ARE IN ORDER.", 11), ("3000CR", 0)
+    ]
+    for i in 0..9 { assert glitch_span(cases[i].0) == cases[i].1 }
+    let swapped = glitch_swapped("BETTER DRILL", 7)
+    assert swapped != "BETTER DRILL" && swapped.len() == 12
+    for i in 0..12 { assert swapped.byte(i) >= ' ' && swapped.byte(i) <= '_' && !(swapped.byte(i) >= '0' && swapped.byte(i) <= '9') }
+    for pick in 0u32..50 { assert !glitch_swapped("ALL SYSTEMS", pick).starts_with("-") } // or it would be drawn as a rule
+}
+
+test "a glitch takes neither the selected row, a rule nor the blade's" {
+    let g = Game { told: true, turned_in: 300, ..Game.fresh() }
+    let m = Menu { open: .Machine, selected: 2 }
+    let text = menu_lines(m, g, Settings {})
+    let blade = text.highlight - 2 + 7
+    let picked = [false; 20]
+    for pick in 0u32..500 {
+        let .Some(line) = glitch_line(text, blade, pick) else { continue }
+        picked[line] = true
+        assert !text.lines[line].starts_with("-")
+        assert line.to_i32() != text.highlight && line.to_i32() != blade
+        assert glitch_span(text.lines[line]) >= 3
+    }
+    let different: i32 = 0
+    for p in picked { if p { different += 1 } }
+    assert different >= 4
+}
+
+test "orbs take the eyes' place only above half, a moment at a time" {
+    let shown: i32 = 0
+    for frame in 0i32..6000 {
+        let time = frame.to_f32() / 100.0
+        assert !orbs_in_eyes(time, 0.5)
+        if orbs_in_eyes(time, 0.9) { shown += 1 }
+    }
+    assert shown > 0 && shown < 600 // under a tenth of the time
+}

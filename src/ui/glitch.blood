@@ -1,0 +1,83 @@
+namespace cave
+
+// What corruption does to the machine's screen and eyes: all of it worked out from a clock and the level, with no state.
+
+priv const GLITCH_SLOT: f32 = 0.5 // seconds, each with one glitch or none
+priv const GLITCH_RARE: f32 = 0.1 // the chance of one in a slot, at the least corruption
+priv const GLITCH_OFTEN: f32 = 0.6 // and at the worst
+priv const ORBS_FROM: f32 = BLINK_EVERY - BLINK_TIME / 2.0 // on the menu's clock: a blink has the eyes shut
+priv const ORBS_TIME: f32 = 0.35
+priv const ORBS_LEVEL: f32 = 0.5 // only above it
+
+/// One moment's fault. It strikes the start of a line: moved aside by `shift` font pixels, or with two letters swapped.
+@derive(Copy)
+pub struct Glitch {
+    pub pick: u32 // chooses the line and the letters
+    pub shift: i32
+    pub swap: bool
+}
+
+pub fn glitch_at(time: f32, level: f32) -> Option<Glitch> {
+    if !(level > 0.0) { return .None }
+    let clock = clampf(time, 0.0, 1000000.0)
+    let slot = std.f32.floor(clock / GLITCH_SLOT)
+    let r = Rng.from_seed(slot.to_u32())
+    if r.range(0.0, 1.0) >= by_level(GLITCH_RARE, GLITCH_OFTEN, level) { return .None }
+    let at = clock - slot * GLITCH_SLOT - r.range(0.0, 0.15)
+    let lasts: f32 = if r.below(2) == 0 { 0.1 } else { 0.2 }
+    if at < 0.0 || at >= lasts { return .None }
+    let side = r.below(2) * 2 - 1
+    .Some(Glitch { pick: r.next(), shift: side * (2 + r.below(5)), swap: r.below(3) == 0 })
+}
+
+/// How many characters at a line's start a glitch may touch: never a number, nor the dots and brackets that lead to one.
+pub fn glitch_span(line: str) -> u64 {
+    let n: u64 = 0
+    while n < line.len() {
+        let c = line.byte(n)
+        if (c >= '0' && c <= '9') || c == '(' || c == '.' || c == ':' || c == '=' { break }
+        n += 1
+    }
+    while n > 0 && line.byte(n - 1) == ' ' { n -= 1 }
+    n
+}
+
+/// The line that a glitch strikes: not the selected one, a rule, or the blade's, which is the line `blade` or -1.
+pub fn glitch_line(text: MenuLines, blade: i32, pick: u32) -> Option<u64> {
+    let able: Vec<u64> = []
+    for i in 0..text.lines.len() {
+        if i.to_i32() == text.highlight || i.to_i32() == blade || text.lines[i].starts_with("-") { continue }
+        if glitch_span(text.lines[i]) >= 3 { able.push(i) }
+    }
+    if able.len() == 0 { return .None }
+    .Some(able[pick.to_u64() % able.len()])
+}
+
+priv fn is_letter(c: u8) -> bool { c >= 'A' && c <= 'Z' }
+
+/// The same with two neighbouring letters that differ in each other's place. Unchanged if it has none.
+pub fn glitch_swapped(span: str, pick: u32) -> str {
+    let n = span.len()
+    for k in 1..n {
+        let i = (pick.to_u64() + k) % (n - 1)
+        if span.byte(i) == span.byte(i + 1) || !is_letter(span.byte(i)) || !is_letter(span.byte(i + 1)) { continue }
+        let out: str = ""
+        out.push(span[0..i])
+        out.push(span[i + 1..i + 2])
+        out.push(span[i..i + 1])
+        out.push(span[i + 2..n])
+        return out
+    }
+    span.clone()
+}
+
+/// Whether the specters' orbs are where the machine's eyes should be, by the menu's own clock: they go with its blinks.
+pub fn orbs_in_eyes(time: f32, level: f32) -> bool {
+    level > ORBS_LEVEL && time >= ORBS_FROM && (time - ORBS_FROM) % BLINK_EVERY < ORBS_TIME
+}
+
+/// How open a second blink has the eyes, as menu_eyes: it hides the orbs going.
+pub fn orbs_blink(time: f32, level: f32) -> f32 {
+    if !(level > ORBS_LEVEL) || time < ORBS_FROM { return 1.0 }
+    std.f32.min(std.f32.abs((time - ORBS_FROM) % BLINK_EVERY - ORBS_TIME) / (BLINK_TIME / 2.0), 1.0)
+}

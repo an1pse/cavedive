@@ -129,14 +129,14 @@ priv fn App.carry_lamp(mut a: App) {
 priv fn App.overlay_record(mut a: App, w: i32, h: i32) {
     a.ui.frame_begin(w, h)
     if a.sim.menu.open != .Closed {
-        if !a.capture.hides_ui { screen_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, w, h) }
+        if !a.capture.hides_ui { screen_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, a.decay.shown(), w, h) }
         return
     }
     if !a.capture.hides_ui {
         let progress = a.edit.progress(a.sim.combat)
         hud_draw(mut a.ui, a.sim.game, a.sim.world, a.sim.beacons, a.sim.camera, a.edit.crosshair, progress, w, h)
     }
-    if a.sim.menu.shutting > 0.0 { screen_shut_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, w, h) }
+    if a.sim.menu.shutting > 0.0 { screen_shut_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, a.decay.shown(), w, h) }
 }
 
 // Draws the world as it is now, with the darkness effect, what is in hand, unless a menu hides it, and the 2D that

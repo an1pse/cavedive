@@ -27,6 +27,8 @@ priv const SHOT_FRAMES: i32 = 30 // how many frames a capture draws before it is
 ///   CAVEDIVE_CREDITS=<0..9999999>      with CAVEDIVE_SHOT
 ///   CAVEDIVE_CARRIED=<0..60>           with CAVEDIVE_SHOT: agate in the pack, which is the smallest that holds it
 ///   CAVEDIVE_PRESS=<0..8>              with CAVEDIVE_MENU: Enter is pressed on this item, counted from the top
+///   CAVEDIVE_TIME=<0..600>             with CAVEDIVE_SHOT: seconds already on the open menu's clock, or else on the game's. The
+///                                      picture is taken half a second later.
 ///   CAVEDIVE_NO_UI=1                   with CAVEDIVE_SHOT: no HUD and no menu, to compare the world alone
 ///   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone, and with no menu open:
 ///                                        K  a calm specter 12 steps away, one that the cave's number doesn't include
@@ -77,6 +79,13 @@ priv fn capture_fraction(name: str) -> Option<f32> needs { std.sys.Env } fails {
     let .Some(text) = std.sys.Env.var(name) else { return .None }
     let value = std.num.parse_f32(text) ?? -1.0
     if !(value >= 0.0 && value <= 1.0) { fail CaptureRefused { why: "$name must be a number from 0 to 1" } }
+    .Some(value)
+}
+
+priv fn capture_time() -> Option<f32> needs { std.sys.Env } fails { CaptureRefused } {
+    let .Some(text) = std.sys.Env.var("CAVEDIVE_TIME") else { return .None }
+    let value = std.num.parse_f32(text) ?? -1.0
+    if !(value >= 0.0 && value <= 600.0) { fail CaptureRefused { why: "CAVEDIVE_TIME must be a number from 0 to 600" } }
     .Some(value)
 }
 
@@ -257,6 +266,9 @@ pub fn App.capture_setup(mut a: App) needs { std.sys.Env } fails { CaptureRefuse
     if a.capture.active() {
         a.sim.specters.clear_all() // only the one a capture asks for
         a.capture_aids()?
+        if capture_time()? is .Some(seconds) {
+            if a.sim.menu.open == .Closed { a.sim.game.game_time = seconds } else { a.sim.menu.time = seconds }
+        }
         a.decay = Decay.at(a.sim.game.corruption()) // they changed it after the session began
     }
     let .Some(text) = std.sys.Env.var("CAVEDIVE_CAMERA") else { return }
