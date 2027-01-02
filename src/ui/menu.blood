@@ -15,7 +15,7 @@ priv const ITEM_BLADE: i32 = 7 // listed only from a tenth of the sentence on: r
 priv const ITEM_CLOSE: i32 = 8
 priv const MACHINE_ITEMS: i32 = 9
 
-priv const SENTENCE_ITEMS: i32 = 1 // CONTINUE
+priv const SENTENCE_ITEMS: i32 = 1 // CONTINUE, and on the last page CONFIRM
 
 priv const ITEM_RESUME: i32 = 0
 priv const ITEM_SETTINGS: i32 = 1
@@ -90,7 +90,7 @@ priv const MENU_DOTS: str = "..............................................."
 
 /// What a key or a click leaves the caller to do.
 @derive(Copy, Eq, Show)
-pub enum MenuAction { Nothing, Close, SaveQuit, NewGame, SaveSettings }
+pub enum MenuAction { Nothing, Close, SaveQuit, NewGame, SaveSettings, EndSentence }
 
 /// The keys the menus know.
 @derive(Copy, Eq, Show)
@@ -129,7 +129,7 @@ pub struct MenuLayout {
 priv fn menu_item_count(k: MenuKind, g: Game) -> i32 {
     match k {
         .Machine => if g.blade_listed() { MACHINE_ITEMS } else { MACHINE_ITEMS - 1 }
-        .Sentence => SENTENCE_ITEMS
+        .Sentence | .Complete => SENTENCE_ITEMS
         .Pause => PAUSE_ITEMS
         .Settings => SETTINGS_ITEMS
         .Closed => 0
@@ -164,7 +164,10 @@ priv fn blade_name(level: f32, time: f32) -> str {
 }
 
 /// Whether what is open is on the machine's face.
-pub fn menu_at_machine(m: Menu) -> bool { m.open == .Machine || m.open == .Sentence }
+pub fn menu_at_machine(m: Menu) -> bool { m.open == .Machine || menu_is_page(m) }
+
+/// A page of the machine's with nothing but its words and one way on: the sentence, and its end.
+pub fn menu_is_page(m: Menu) -> bool { m.open == .Sentence || m.open == .Complete }
 
 /// The machine also refills the fuel and may spare a lamp, and until its sentence has been read, that comes first.
 pub fn menu_open(mut m: Menu, kind: MenuKind, mut g: Game) -> MenuSound {
@@ -249,12 +252,19 @@ priv fn menu_adjust(m: Menu, mut s: Settings, by: i32) -> Option<MenuSound> {
 priv fn menu_activate(mut m: Menu, mut g: Game, mut s: Settings) -> (MenuAction, Option<MenuSound>) {
     let carried = g.carried
     let item = menu_item_of(m.selected, g)
-    m.no_line = m.open == .Machine && item == ITEM_BLADE
+    if m.open == .Complete { return (.EndSentence, .Some(.Key)) }
+    if m.open == .Machine && item == ITEM_TURN_IN && g.last_load() { // it stays in the pack until the end is confirmed
+        m = Menu { open: .Complete, time: m.time } // its eyes stay open
+        return (.Nothing, .Some(.Key))
+    }
+    let credits = g.credits // turning in raises them, a purchase lowers them, and what can't be afforded leaves them be
+    let blade = m.open == .Machine && item == ITEM_BLADE
+    m.bought = blade && g.buy(.Blade)
+    m.no_line = blade && !m.bought
     let refused = m.no_line || (m.open == .Machine && match menu_econ(item) {
         .Some(kind) => (g.next_cost(kind) ?? -1) > g.credits
-        .None => item == ITEM_TURN_IN && g.completes()
+        .None => item == ITEM_TURN_IN && (g.completes() || g.stage != .Serving)
     })
-    let credits = g.credits // turning in raises them, a purchase lowers them, and what can't be afforded leaves them be
     let act: MenuAction = .Nothing
     if m.open == .Machine {
         act = menu_machine_activate(item, mut g)
@@ -300,9 +310,9 @@ pub fn menu_key(mut m: Menu, mut g: Game, mut s: Settings, key: MenuKey) -> (Men
         .A | .Left => (.Nothing, if m.open == .Settings { menu_adjust(m, mut s, -1) } else { .None })
         .D | .Right => (.Nothing, if m.open == .Settings { menu_adjust(m, mut s, 1) } else { .None })
         .Return | .Space => {
-            let sentence = m.open == .Sentence
+            let page = m.open
             let did = menu_activate(mut m, mut g, mut s)
-            if sentence { m.pointer_astray = true }
+            if page == .Sentence || m.open == .Complete { m.pointer_astray = true }
             did
         }
         .E => if menu_at_machine(m) { (.Close, .Some(.Key)) } else { (.Nothing, .None) }
@@ -334,7 +344,7 @@ priv fn menu_priced_line(label: str, cost: Option<i32>) -> str {
 // The line of a tool or pack names the tier on sale, or the one owned once it is maxed.
 priv fn menu_machine_item_line(item: i32, g: Game, time: f32) -> str {
     if item == ITEM_TURN_IN {
-        "TURN IN ${g.carried} $MINERAL_NAME = ${g.wages()}CR"
+        "TURN IN ${g.carried} $MINERAL_NAME = ${if g.completes() { 0 } else { g.wages() }}CR" // the last load pays no wage
     } else if item == ITEM_TOOL {
         let cost = g.next_cost(.Tool)
         let tier = g.tool_tier + (if cost.is_some() { 1 } else { 0 })
@@ -351,6 +361,8 @@ priv fn menu_machine_item_line(item: i32, g: Game, time: f32) -> str {
         menu_priced_line("LADDER (HAVE ${g.ladders})", g.next_cost(.Ladder))
     } else if item == ITEM_BUY_BEACON {
         menu_priced_line("BEACON (HAVE ${g.beacons})", g.next_cost(.Beacon))
+    } else if item == ITEM_BLADE && g.has_blade {
+        "STRIKE DOWN ${g.remain()}"
     } else if item == ITEM_BLADE {
         menu_priced_line(blade_name(g.corruption(), time), .Some(BLADE_COST))
     } else {
@@ -388,8 +400,13 @@ priv fn menu_settings_item_line(item: i32, s: Settings) -> str {
 priv fn machine_speech(m: Menu, g: Game) -> str {
     let served = g.served()
     if m.no_line { "THERE IS NOTHING ON THAT LINE" }
-    else if g.completes() { "YOUR QUOTA IS COMPLETE. THE REST COMES LATER." } // until the story's choice is built
+    else if m.bought { "${BLADE_COST}CR ARE MISSING. I WILL NOTE AN ERROR." }
+    else if g.stage == .Serving && g.completes() { "STEP INSIDE TO COMPLETE YOUR SENTENCE." }
     else if m.spared { "THE MACHINE SPARES YOU A LAMP" }
+    else if g.stage == .Last { "IT IS VERY QUIET. YOUR LOAD IS STILL DUE." }
+    else if g.stage == .Hunting && g.kills >= HUNT_KILLS / 2 { "MY SCREEN SEEMS BRIGHTER. YOUR LOAD IS DUE." }
+    else if g.stage == .Hunting || g.stage == .Freed { "YOUR LOAD IS DUE. I WILL WAIT FOR YOU." } // Freed: until the good ending is built
+    else if g.stage == .Sealed { "THE DOORS ARE OPEN. TURN IN YOUR LAST LOAD." }
     else if served >= 80 { "THE LOAD THAT ENDS YOUR SENTENCE PAYS NO WAGE" }
     else if served >= 75 { "I LOOK FORWARD TO YOUR RELEASE." }
     else if served >= 50 { "HALF SERVED. ALL SYSTEMS ARE IN ORDER." }
@@ -411,6 +428,18 @@ priv fn menu_sentence_lines() -> Vec<str> {
     ]
 }
 
+priv fn menu_complete_lines() -> Vec<str> {
+    [
+        "QUOTA COMPLETE. $QUOTA OF $QUOTA."
+        "YOUR SENTENCE IS SERVED. YOU ARE CLEANSED."
+        ""
+        "COME CLOSER. FREEDOM IS GRANTED TO YOU."
+        ""
+        MENU_RULE.clone()
+        "CONFIRM"
+    ]
+}
+
 /// For what goes wrong on the machine's screen: the menu's own clock starts at 0 each time, and would bring the same again.
 pub fn menu_clock(m: Menu, g: Game) -> f32 { g.game_time + m.time }
 
@@ -420,8 +449,8 @@ pub fn menu_lines(m: Menu, g: Game, s: Settings) -> MenuLines {
     let items = menu_item_count(m.open, g)
     let machine = m.open == .Machine
     if items == 0 { return MenuLines { lines } }
-    if m.open == .Sentence {
-        lines = menu_sentence_lines()
+    if menu_is_page(m) {
+        lines = if m.open == .Sentence { menu_sentence_lines() } else { menu_complete_lines() }
         let last = lines.len().to_i32() - 1
         return MenuLines { lines, highlight: last }
     }
@@ -460,7 +489,7 @@ pub fn menu_layout_for(m: Menu, g: Game, s: Settings, px_w: i32, px_h: i32) -> M
     // In font pixels first, from the frame's corner.
     let line: Vec<MenuBox> = []
     let pack = MenuBox {}
-    let y = if m.open == .Sentence { FACE_TOP + SENTENCE_TOP } else if machine { FACE_TOP } else { PANEL_PAD }
+    let y = if menu_is_page(m) { FACE_TOP + SENTENCE_TOP } else if machine { FACE_TOP } else { PANEL_PAD }
     for i in 0..n {
         let item = i - first
         let is_item = item >= 0 && item < menu_item_count(m.open, g)

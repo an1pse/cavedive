@@ -277,6 +277,22 @@ test "one that was cut falls apart before it bursts, and stays as much longer" {
     assert s.specters.list.len() == 0
 }
 
+test "only the blade's kills count for the hunt, and how many remain shows for 3 seconds" {
+    let s = Sim.new()
+    combat_test_tunnel(mut s)
+    s.game = Game { stage: .Hunting, has_blade: true, ..s.game }
+    combat_test_spawn(mut s, 102.5)
+    combat_test_spawn(mut s, 102.9)
+    specter_kill(mut s, 0, .Drill)
+    assert s.game.kills == 0 && s.combat.counted == 0.0
+    assert combat_test_blade(mut s, .Some(1)) == .Specter
+    assert s.game.kills == 1 && s.combat.counted == 3.0
+    for _ in 0..29 { s.combat.step(s.game, 0.1) }
+    assert s.combat.counted > 0.0
+    for _ in 0..2 { s.combat.step(s.game, 0.1) }
+    assert s.combat.counted == 0.0
+}
+
 @derive(Copy)
 priv struct CombatDrill {
     fight: Fight

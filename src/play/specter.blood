@@ -702,6 +702,7 @@ pub fn specter_kill(mut s: Sim, i: u64, by: KilledBy) {
     if i >= s.specters.list.len() || s.specters.list[i].mood == .Dying { return }
     specter_die(mut s.specters.list[i])
     let p = s.specters.list[i]
+    if by == .Blade && s.game.struck_down(specter_cell_of(p.position)) { s.combat.counted = COUNTED_TIME }
     if !p.wild {
         if cache_at(s, p.home) is .Some(k) && s.caches[k].specters > 0 { s.caches[k].specters -= 1 }
     } else if by != .Blade { // the blade's aren't queued: in the hunt each one lowers the number wanted

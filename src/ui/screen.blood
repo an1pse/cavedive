@@ -123,9 +123,9 @@ priv fn screen_orbs_draw(mut ui: Ui, b: MenuBox, s: i32, time: f32, seed: u32) {
     }
 }
 
-// What goes wrong at this moment: nothing on the sentence, which is the machine's own.
+// What goes wrong at this moment: nothing on its pages, which are the machine's own.
 priv fn screen_glitch(m: Menu, g: Game, shown: f32) -> Option<Glitch> {
-    if m.open == .Sentence { return .None }
+    if menu_is_page(m) { return .None }
     glitch_at(menu_clock(m, g), shown)
 }
 
@@ -232,7 +232,7 @@ priv fn screen_glass_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: Men
                 if blade { ENTITY_WHITE } else { p.light })
             screen_text(mut ui, l.text_x, y, s, text.lines[i.to_u64()], p.glass)
         } else if blade {
-            let level = g.corruption()
+            let level = if g.has_blade { 1.0 } else { g.corruption() } // once sold, all of it stays clear
             screen_glowing_text(mut ui, l.text_x, y, s, screen_blade_part(text.lines[i.to_u64()], level, true), SCREEN_WHITE)
             screen_glowing_text(mut ui, l.text_x, y, s, screen_blade_part(text.lines[i.to_u64()], level, false), SCREEN_VIOLET)
         } else if fault is .Some(f) && struck == .Some(i.to_u64()) {
@@ -271,6 +271,7 @@ priv fn screen_machine_draw(mut ui: Ui, m: Menu, g: Game, shown: f32, l: MenuLay
     screen_hood_draw(mut ui, l.frame, s)
     ui.end(false)
 
+    let shown = if m.open == .Complete { 0.0 } else { shown } // the sentence's end opens in the machine's own green
     let fault = screen_glitch(m, g, shown)
     screen_eyes_draw(mut ui, m, g, shown, l.frame, s)
     screen_glass_draw(mut ui, m, g, l, text, fault, SCREEN_GREEN)

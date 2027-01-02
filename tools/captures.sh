@@ -26,6 +26,10 @@ shot machine_most CAVEDIVE_MENU=machine CAVEDIVE_TURNED_IN=499 CAVEDIVE_CARRIED=
 shot machine_glitch CAVEDIVE_MENU=machine CAVEDIVE_TURNED_IN=250 CAVEDIVE_CARRIED=12 CAVEDIVE_TIME=7.11 # two letters of a line swapped
 shot machine_orbs CAVEDIVE_MENU=machine CAVEDIVE_TURNED_IN=450 CAVEDIVE_TIME=3.8 # the specters' orbs in the eyes
 shot machine_no_line CAVEDIVE_MENU=machine CAVEDIVE_TURNED_IN=300 CAVEDIVE_PRESS=7 # the blade's row, which the machine can't see
+shot machine_last CAVEDIVE_MENU=machine CAVEDIVE_STAGE=sealed CAVEDIVE_CREDITS=3200 # the last load is in the pack
+shot machine_bought CAVEDIVE_MENU=machine CAVEDIVE_STAGE=sealed CAVEDIVE_CREDITS=3200 CAVEDIVE_PRESS=7 # the blade
+shot machine_hunting CAVEDIVE_MENU=machine CAVEDIVE_STAGE=hunting CAVEDIVE_KILLS=12
+shot complete CAVEDIVE_MENU=complete CAVEDIVE_STAGE=sealed
 shot machine_refused CAVEDIVE_MENU=machine CAVEDIVE_PRESS=1 # the eyes narrow
 shot machine_sold CAVEDIVE_MENU=machine CAVEDIVE_CARRIED=10 CAVEDIVE_PRESS=0 # they widen
 shot pause_confirm CAVEDIVE_MENU=pause CAVEDIVE_PRESS=3

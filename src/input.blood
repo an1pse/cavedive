@@ -3,7 +3,6 @@ namespace cave
 // What the keys and the mouse do.
 
 priv const DEBUG_CREDITS: i32 = 5000
-priv const DEBUG_TURNED_IN: i32 = 50 // in steps of 100 it would never reach 450, the worst of the corruption
 
 priv fn keys_now() -> Keys needs { Sdl } {
     Keys {
@@ -58,6 +57,7 @@ priv fn App.menu_act(mut a: App, did: (MenuAction, Option<MenuSound>)) needs { S
             a.save_settings()
             return // back on the pause menu
         }
+        .EndSentence => return // the ending comes with its own task
         .NewGame => {
             a.session_restart()
             a.hand_reset()
@@ -89,13 +89,10 @@ priv fn App.debug_key(mut a: App, key: i32) needs { std.sys.Stdio } {
         if !specter_debug_place(mut a.sim, a.sim.player.position, a.sim.camera.front) {
             std.sys.Stdio.eprintln("K: no free dark cell with room for a body is 12 steps away")
         }
-    } else if key == SDL_SCANCODE_B {
-        a.sim.game.has_blade = true
     } else if key == SDL_SCANCODE_C {
         a.sim.game.credits = std.i32.saturating_add(a.sim.game.credits, DEBUG_CREDITS)
     } else if key == SDL_SCANCODE_T {
-        a.sim.game.turned_in += DEBUG_TURNED_IN
-        if a.sim.game.turned_in >= QUOTA { a.sim.game.turned_in = 0 }
+        a.sim.game.debug_step(block_containing(a.sim.player.position))
     }
 }
 

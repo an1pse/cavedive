@@ -570,3 +570,55 @@ test "the blade is sold only once the room is sealed" {
     assert g.buy(.Blade) && g.credits == 6000 && g.has_blade
     assert !g.buy(.Blade) && g.credits == 6000
 }
+
+test "the story's stages follow each other, each with a game that can be saved" {
+    let at = cell(200, 40, 210)
+    let g = Game { told: true, pack_tier: 3, turned_in: 450, carried: 49, dark: 1.0, ..Game.fresh() }
+    g.seal()
+    g.unseal()
+    assert g.stage == .Serving && !g.struck_down(at) && g.kills == 0
+    g.carried = 50
+    assert !g.last_load() // not while the room is open
+    g.seal()
+    assert g.stage == .Sealed && g.last_load() && g.valid() && !g.turn_in()
+    g.unseal() // there is nothing to cut with
+    assert g.stage == .Sealed
+    g.has_blade = true
+    assert g.valid() && !g.struck_down(at)
+    g.unseal()
+    assert g.stage == .Hunting && g.remain() == 20
+    for k in 1i32..=20 {
+        assert g.struck_down(at) && g.kills == k && g.remain() == 20 - k && g.valid()
+        assert g.stage == (if k < 19 { Stage.Hunting } else if k == 19 { Stage.Last } else { Stage.Freed })
+        assert g.last_at == (if k == 19 { at } else { Cell {} })
+        assert g.last_load()
+        g.seal()
+        g.carried = 49
+        assert !g.last_load() && !g.turn_in() && g.carried == 49
+        g.carried = 50
+    }
+    assert !g.struck_down(at) && g.kills == 20
+}
+
+test "the debug key goes through the whole story, and every state can be saved" {
+    let g = Game.fresh()
+    let seen: [bool; 5] = [false; 5]
+    for _ in 0..40 {
+        g.debug_step(cell(200, 40, 210))
+        assert g.valid()
+        match g.stage {
+            .Serving => seen[0] = true
+            .Sealed => seen[1] = true
+            .Hunting => seen[2] = true
+            .Last => seen[3] = true
+            .Freed => seen[4] = true
+        }
+        if g.stage == .Serving && g.completes() { // as in the room
+            let inside = g
+            inside.seal()
+            inside.debug_step(cell(200, 40, 210))
+            assert inside.stage == .Hunting && inside.valid()
+        }
+    }
+    assert seen[0] && seen[2] && seen[3] && seen[4]
+}

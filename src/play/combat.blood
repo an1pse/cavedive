@@ -45,6 +45,7 @@ pub fn Combat.reset(mut c: Combat) { c = Combat {} }
 /// Time passing: heat and streak; a new tool tier cools it.
 pub fn Combat.step(mut c: Combat, g: Game, dt: f32) {
     c.since_kill += dt
+    c.counted = std.f32.max(c.counted - dt, 0.0)
     if c.tier != g.tool_tier { // a new drill comes cool
         c.tier = g.tool_tier
         c.hot = 0.0

@@ -14,6 +14,7 @@ priv const LANTERN_COST: i32 = 1000
 pub const BLADE_COST: i32 = 3000
 priv const LANTERN_FUEL: f32 = 300.0 // seconds
 pub const WAGE: i32 = 10 // credits for each agate turned in
+priv const DEBUG_TURNED_IN: i32 = 50 // in steps of 100 it would never reach 450, the worst of the corruption
 priv const LOSS_FEE_DIVISOR: i32 = 10 // the machine keeps credits / 10
 priv const CORRUPT_FROM: i32 = QUOTA / 10 // agate turned in: until then there is no corruption
 priv const CORRUPT_OVER: i32 = QUOTA / 10 * 8 // and from there on it grows over this much
@@ -107,9 +108,81 @@ pub fn Game.next_cost(g: Game, kind: Econ) -> Option<i32> {
     }
 }
 
-/// The whole pack, for its wages. A load that would complete the quota isn't taken, so that the end can't come unasked.
+/// The load that ends the sentence, where the machine takes it: from Sealed on, once the player has the choice.
+pub fn Game.last_load(g: Game) -> bool { g.stage != .Serving && g.completes() }
+
+/// The room closes on the last load. Once a game.
+pub fn Game.seal(mut g: Game) {
+    if g.stage == .Serving && g.completes() { g.stage = .Sealed }
+}
+
+/// The blade cuts the way out, and the hunt begins.
+pub fn Game.unseal(mut g: Game) {
+    if g.stage == .Sealed && g.has_blade { g.stage = .Hunting }
+}
+
+/// The blade killed a specter there. Whether it counts: only the hunt's do.
+// Until the last specter is built, the last two kills are as the others. The stages move on all the same.
+pub fn Game.struck_down(mut g: Game, at: Cell) -> bool {
+    match g.stage {
+        .Hunting => {
+            g.kills += 1
+            if g.kills == HUNT_KILLS - 1 {
+                g.stage = .Last
+                g.last_at = if in_world(at.x, at.y, at.z) { at } else { block_containing(spawn_point()) }
+            }
+            true
+        }
+        .Last => {
+            g.kills = HUNT_KILLS
+            g.stage = .Freed
+            g.last_at = Cell {}
+            true
+        }
+        .Serving | .Sealed | .Freed => false
+    }
+}
+
+/// How many the blade has still to kill.
+pub fn Game.remain(g: Game) -> i32 { HUNT_KILLS - g.kills }
+
+/// The debug key's: on to the next moment of the story worth looking at, and from the last one back to the start.
+pub fn Game.debug_step(mut g: Game, at: Cell) {
+    match g.stage {
+        .Serving => {
+            if g.completes() { // outside the room, which closes by itself
+                g.stage = .Hunting
+                g.has_blade = true
+            } else if g.turned_in + DEBUG_TURNED_IN < QUOTA {
+                g.turned_in += DEBUG_TURNED_IN
+            } else { // the last load
+                g.pack_tier = PACK_TIERS - 1
+                g.carried = QUOTA - g.turned_in
+            }
+        }
+        .Sealed => {
+            g.has_blade = true
+            g.unseal()
+        }
+        .Hunting => {
+            g.kills = if g.kills < HUNT_KILLS / 2 { HUNT_KILLS / 2 } else { HUNT_KILLS - 2 }
+            if g.kills == HUNT_KILLS - 2 { let _ = g.struck_down(at) }
+        }
+        .Last => { let _ = g.struck_down(at) }
+        .Freed => {
+            g.stage = .Serving
+            g.kills = 0
+            g.has_blade = false
+            g.turned_in = 0
+            g.carried = 0
+        }
+    }
+}
+
+/// The whole pack, for its wages, while the sentence is served. A load that would complete the quota isn't taken, so that the end
+/// can't come unasked.
 pub fn Game.turn_in(mut g: Game) -> bool {
-    if g.carried <= 0 || g.completes() { return false }
+    if g.stage != .Serving || g.carried <= 0 || g.completes() { return false }
     g.credits = std.i32.saturating_add(g.credits, g.wages())
     g.turned_in += g.carried
     g.carried = 0
