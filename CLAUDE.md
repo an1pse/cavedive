@@ -81,6 +81,9 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - Some blocks exist together with a list entry. Change them only through their functions: `cache_drop` and `cache_take` for `caches`, `ladder_place` and `ladder_take` for `ladders`, `beacon_place` and `beacon_take` for `beacons`. `World.generate` clears none of these lists.
 - A ladder spans up to 8 cells. Take its record with `ladder_at` before `dig_step`, which removes it, and re-mesh what `ladder_affected_chunks` returns.
 - "Solid" has three meanings. `block_solid` is for meshing and light. `World.blocks_player` adds bridges. `World.raycast` also hits lamps, caches, ladders and beacons, where they are drawn.
+- One number drives everything that decays: `Game.corruption`, 0 to 1, worked out from the sentence, the stage and the kills, and never saved. The rules read it directly. What only shows or sounds (the screen's violet, glitches, the hum, the fixtures) reads `Decay.shown` (`decay.blood`), which eases to it. The Blade's row goes by the real one.
+- The machine doesn't know that it is corrupted: no line of its own may mention it. A glitch never touches a number, the selected row or the Blade's (`glitch.blood`), so that the player can always read a price.
+- `Specters.wanted` is how many wild ones the cave should hold, set each frame. `specter_keep_number` gets there one a frame, far from the player.
 - Specters (`specter.blood`) know of the player only what the frame loop passes in, the noise among it, and only give back hits. Digging asks `Specters.guard`. They never change blocks. Captures hold none but that of `CAVEDIVE_SPECTER`.
 - "Claimed" in the rules of play means `territory_claimed` (the whole machine room, or claimed light), never `Light.claimed` alone. The room's nine ceiling lights are sources in `World`, not blocks.
 - Change `game.held` through `Game.select` or `Game.toggle_held`, because a lamp, ladder or beacon can be in hand only while one is in stock.
@@ -100,7 +103,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - The drill's beam (`held_beam_mvp`, `model.blood`) runs from the posed tool's tip to the crosshair, so it needs no target. It is drawn only while `beam_running` (`sound_events.blood`) says so, and it is never a light: it must not burn specters or claim territory. `CAVEDIVE_BEAM=1` shows it in a capture.
 - `assets/sev_blade.png`, the Severance Blade, is TheWiseHedgehog's art under CC BY 4.0: not generated and not in the atlas. Keep its credit in `assets/CREDITS.md`, and list there any change to how the game shows it. `blade_gpu.blood` extrudes it pixel by pixel, and `blade_mvp` stands it up and turns it half round (the owner wants it mirrored), so its tip stays at the picture's top left and its grip at the bottom right.
 - Keep the HUD small. The owner rejected an Infiniminer-style HUD.
-- Green light is the machine's and warm light is the player's, on the machine's screen too. `screen.blood` draws its glass twice, the second time warm and cut off with a scissor at the height of the share served. Only that screen is green: the pause menu and the settings are keys, because the player can be far from the machine.
+- Green light is the machine's, warm light the player's, violet the specters' and the corruption's, and white (`ENTITY_WHITE`) whoever put the Blade on sale. On the machine's screen `screen.blood` draws the glass twice, the second time violet and cut off with a scissor at the height that the corruption has reached. Only that screen is green: the pause menu and the settings are keys, because the player can be far from the machine.
 
 ## Atlas and models
 

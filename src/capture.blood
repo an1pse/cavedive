@@ -34,7 +34,7 @@ priv const SHOT_FRAMES: i32 = 30 // how many frames a capture draws before it is
 ///                                        K  a calm specter 12 steps away, one that the cave's number doesn't include
 ///                                        B  the Severance Blade is owned
 ///                                        C  5,000 CR more
-///                                        T  100 agate more turned in, and back to 0 before the quota is full
+///                                        T  50 agate more turned in, and back to 0 before the quota is full
 /// CAVEDIVE_DARK applies first, then LADDERS and BEACONS, HELD, TOOL, HOT, BLADE and LANTERN change what they name, so they
 /// combine. Runs with CAVEDIVE_SHOT or CAVEDIVE_CAMERA never load or write a save.
 pub struct Capture {

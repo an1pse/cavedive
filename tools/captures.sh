@@ -23,6 +23,9 @@ shot settings CAVEDIVE_MENU=settings
 shot sentence CAVEDIVE_MENU=sentence
 shot machine_served CAVEDIVE_MENU=machine CAVEDIVE_TURNED_IN=185 CAVEDIVE_CARRIED=14 CAVEDIVE_CREDITS=230
 shot machine_most CAVEDIVE_MENU=machine CAVEDIVE_TURNED_IN=499 CAVEDIVE_CARRIED=60 CAVEDIVE_CREDITS=9999999 CAVEDIVE_TOOL=2
+shot machine_glitch CAVEDIVE_MENU=machine CAVEDIVE_TURNED_IN=250 CAVEDIVE_CARRIED=12 CAVEDIVE_TIME=7.11 # two letters of a line swapped
+shot machine_orbs CAVEDIVE_MENU=machine CAVEDIVE_TURNED_IN=450 CAVEDIVE_TIME=3.8 # the specters' orbs in the eyes
+shot machine_no_line CAVEDIVE_MENU=machine CAVEDIVE_TURNED_IN=300 CAVEDIVE_PRESS=7 # the blade's row, which the machine can't see
 shot machine_refused CAVEDIVE_MENU=machine CAVEDIVE_PRESS=1 # the eyes narrow
 shot machine_sold CAVEDIVE_MENU=machine CAVEDIVE_CARRIED=10 CAVEDIVE_PRESS=0 # they widen
 shot pause_confirm CAVEDIVE_MENU=pause CAVEDIVE_PRESS=3
@@ -38,6 +41,7 @@ shot machine_close CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_CAMERA="256,46.6,
 # Close captures, one per model. The held ones look down a tunnel with the lantern lit, past the model.
 tunnel="256,46.12,259,90,0"
 shot room_light_close CAVEDIVE_CAMERA="260,46.12,262,-90,55" # a ceiling fixture, from below
+shot room_light_dark CAVEDIVE_TURNED_IN=450 CAVEDIVE_CAMERA="256,46.12,266,-90,0" # the one beside the machine, on the right
 shot drill_close CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
 shot better_drill_close CAVEDIVE_HELD=tool CAVEDIVE_TOOL=1 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
 shot best_drill_close CAVEDIVE_HELD=tool CAVEDIVE_TOOL=2 CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$tunnel"
