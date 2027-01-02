@@ -177,7 +177,7 @@ test "the blade strikes once a swing, and pays nothing" {
     let at = combat_test_aimed(s)
     assert blade_strike(mut s, at)
     assert s.game.carried == 3
-    assert s.specters.returns.len() == 0 // it won't be back
+    assert s.specters.returns.len() == 0 // not queued to come back
     combat_test_spawn(mut s, 101.5)
     assert !blade_strike(mut s, .Some(1)) // still swinging
     assert s.specters.list[1].mood == .Calm

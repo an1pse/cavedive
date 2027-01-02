@@ -83,6 +83,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - "Solid" has three meanings. `block_solid` is for meshing and light. `World.blocks_player` adds bridges. `World.raycast` also hits lamps, caches, ladders and beacons, where they are drawn.
 - One number drives everything that decays: `Game.corruption`, 0 to 1, worked out from the sentence, the stage and the kills, and never saved. The rules read it directly. What only shows or sounds (the screen's violet, glitches, the hum, the fixtures) reads `Decay.shown` (`decay.blood`), which eases to it. The Blade's row goes by the real one.
 - The machine doesn't know that it is corrupted: no line of its own may mention it. A glitch never touches a number, the selected row or the Blade's (`glitch.blood`), so that the player can always read a price.
+- The machine's face keeps its height (`FACE_H`) and has room for the Blade's row from the start, so that no row moves from under the pointer when it appears.
 - `Specters.wanted` is how many wild ones the cave should hold, set each frame. `specter_keep_number` gets there one a frame, far from the player.
 - Specters (`specter.blood`) know of the player only what the frame loop passes in, the noise among it, and only give back hits. Digging asks `Specters.guard`. They never change blocks. Captures hold none but that of `CAVEDIVE_SPECTER`.
 - "Claimed" in the rules of play means `territory_claimed` (the whole machine room, or claimed light), never `Light.claimed` alone. The room's nine ceiling lights are sources in `World`, not blocks.
@@ -98,6 +99,7 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - `chunk_mesh` must stay fast: one dig re-meshes up to 3 whole chunks in a frame. Time it with idle gaps between calls, as in play. A tight loop reads several times too fast.
 - Each pipeline states its own blending, depth and culling (`pipeline_spec`, `shaders.blood`), so none depends on what was drawn before.
 - A shader's uniforms hold only `float4` and `float4x4`, because Metal gives other types gaps or sizes of their own. `uniforms.blood` packs them.
+- `flicker.y` of the voxel shader dims what glows. Only `room_lights_draw` sets it, for each fixture, and it must put it back to 0. The light itself never changes with it.
 - Every step of the darkness effect must change nothing at 0.
 - Held models: `HeldPose.dy` is never negative, because the screen's bottom edge hides the cut-off grip. The owner wants the drills close, low and to the right, with the corner of the screen cutting off their backs, and all three as small as the first (`model_tests.blood` pins the bounds).
 - The drill's beam (`held_beam_mvp`, `model.blood`) runs from the posed tool's tip to the crosshair, so it needs no target. It is drawn only while `beam_running` (`sound_events.blood`) says so, and it is never a light: it must not burn specters or claim territory. `CAVEDIVE_BEAM=1` shows it in a capture.
@@ -132,5 +134,6 @@ tools/captures.sh build/cavedive.app <output folder> [folder to compare with]
 - `python3 tools/gen_sounds.py` writes every WAV in `assets/sounds/`; `--check` verifies them. Never edit a WAV by hand: regenerate and commit. A file deliberately replaced by a recording must be removed from the generator.
 - How loud each sound is next to the others is set in the volumes table of `sound_events.blood`, not in the files, which are all normalised to the same peak.
 - `sound_events.blood` owns what plays when, and `mixer.blood` how it sounds. Both are GPU-free and tested. Only `audio.blood` touches SDL's audio. Captures and tests never open a device, so their `SoundBank` is empty and the rules must run on without any sound.
+- `Mixer.set_rate` changes a loop's speed and pitch. At 1 a sound plays bit for bit as it is stored, and one-shots always do.
 - A loop is kept on by the rules, not by the mixer's answer, or with no device it would restart every frame.
 - Everything that blocks the frame loop for long (a new game) calls `Audio.fade_out_now` first, so the stream never runs dry at full volume.

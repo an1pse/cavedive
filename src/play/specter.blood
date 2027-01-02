@@ -5,8 +5,8 @@ namespace cave
 priv const DRIFT_SPEED: f32 = 1.0 // blocks/s
 priv const HUNT_SPEED: f32 = 4.9
 priv const HUNT_SPEED_WORST: f32 = 5.3 // each _WORST is the value at the worst of the corruption
-priv const DRILLED_SPEED: f32 = 1.5 // with the drill on it, in place of HUNT_SPEED
-priv const LIGHT_SLOWING: f32 = 0.6 // of HUNT_SPEED, in claimed light
+priv const DRILLED_SPEED: f32 = 1.5 // with the drill on it, in place of its hunting speed
+priv const LIGHT_SLOWING: f32 = 0.6 // of its hunting speed, in claimed light
 priv const SILENCE_TIME: f32 = 3.0 // without hearing anything, before a hunter searches
 priv const SILENCE_TIME_WORST: f32 = 6.0
 priv const SEARCH_TIME: f32 = 8.0 // waiting at the spot
@@ -678,7 +678,7 @@ pub fn specter_kill(mut s: Sim, i: u64, by: KilledBy) {
     let p = s.specters.list[i]
     if !p.wild {
         if cache_at(s, p.home) is .Some(k) && s.caches[k].specters > 0 { s.caches[k].specters -= 1 }
-    } else if by != .Blade { // one that the blade killed doesn't come back
+    } else if by != .Blade { // the blade's aren't queued: in the hunt each one lowers the number wanted
         s.specters.returns.push(s.game.game_time + RETURN_TIME)
     }
     if by != .Drill { return }
