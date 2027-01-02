@@ -82,7 +82,7 @@ pub fn App.edit_update(mut a: App, dt: f32) needs { Sdl, Gpu, std.sys.Stdio } {
         .Beacon => if beacon_can_place(a.sim, hit) { Crosshair.Idle } else { Crosshair.Blocked }
         .Tool | .Lamp => dig_crosshair(a.sim, hit, held)
     }
-    let guarded = if hit is .Some(h) { digs && a.sim.specters.guard(h.block) } else { false }
+    let guarded = if hit is .Some(h) { digs && dig_guarded(a.sim, h.block) } else { false }
     if guarded { crosshair = .Blocked } // a ladder or beacon in hand included
     if fights { crosshair = .Digging }
     if hot || barred { crosshair = .Blocked }

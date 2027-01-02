@@ -328,9 +328,11 @@ pub struct Specters {
 
 pub fn Specters.new() -> Specters { Specters { list: [] } }
 
-/// Whether a living one is within 4 blocks of this block, which keeps it from being dug.
-pub fn Specters.guard(s: Specters, c: Cell) -> bool {
+/// Whether a living one is within 4 blocks of this block, which keeps it from being dug. The last one guards
+/// only rock: she never leaves, so a pack dropped beside her would be lost.
+pub fn Specters.guard(s: Specters, c: Cell, rock: bool = true) -> bool {
     for p in s.list {
+        if p.last && !rock { continue }
         let centre = v3(p.position.x, p.position.y + SPECTER_HEIGHT / 2.0, p.position.z)
         if p.mood != .Dying && centre.distance(c.to_v3()) <= GUARD_RANGE { return true }
     }

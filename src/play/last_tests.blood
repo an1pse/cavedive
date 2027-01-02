@@ -342,3 +342,36 @@ test "after a loss in the quiet she is still there, and the pack lies alone" {
     let i = last_index(s.specters) ?? 99
     assert s.specters.list[i].position == specter_at_cell(at)
 }
+
+test "near her the rock is guarded, and what the player put there isn't" {
+    let s = last_test_tunnel(290)
+    last_test_nineteenth(mut s)
+    let _ = last_test_steps(mut s, 1.0, 0.0)
+    s.game.tool_tier = 2
+    s.game.held = .Tool
+    let c = s.game.last_at
+    let _ = loss_settle(mut s, cell(c.x - 2, c.y, c.z))
+    let pack = s.caches[0].pos
+    assert pack.to_v3().distance(c.to_v3()) < 4.0 && dig_allowed(s, pack)
+    assert s.world.edit(c.x - 1, c.y, 256, LAMP)
+    assert dig_allowed(s, cell(c.x - 1, c.y, 256)) && !dig_allowed(s, c.sub(cell(0, 1, 0)))
+    let _ = specter_add(mut s, specter_at_cell(pack.sub(cell(1, 0, 0))), .Calm) // any other guards all of it
+    assert !dig_allowed(s, pack)
+}
+
+test "she is found with the room's floor dug out, as long as the player can step out of it" {
+    let s = last_test_tunnel(290)
+    for z in s.world.room_min.z..=s.world.room_max.z {
+        for x in s.world.room_min.x..=s.world.room_max.x { let _ = s.world.write(x, 44, z, AIR) }
+    }
+    assert (last_find(mut s) ?? Cell {}).x == 290
+}
+
+test "a loaded game doesn't leave her where the player can't walk" {
+    let s = last_test_tunnel(290)
+    last_test_nineteenth(mut s)
+    for y in 50i32..=52 { let _ = s.world.write(300, y, 300, AIR) }
+    s.game.last_at = cell(300, 50, 300)
+    specters_reset(mut s, 5, s.player.position)
+    assert s.game.last_at.x == 290
+}

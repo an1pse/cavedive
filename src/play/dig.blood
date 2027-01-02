@@ -27,8 +27,11 @@ pub fn dig_hardness(w: World, c: Cell) -> f32 {
     if b == LAMP || b == CACHE || b == BEACON || block_is_ladder(b) { DIG_OBJECT_HARDNESS } else { DIG_UNDIGGABLE }
 }
 
+/// Whether a specter keeps the block there from being dug.
+pub fn dig_guarded(s: Sim, c: Cell) -> bool { s.specters.guard(c, block_rock_tier(s.world.at(c)) >= 0) }
+
 priv fn dig_allowed(s: Sim, c: Cell) -> bool {
-    if dig_hardness(s.world, c) < 0.0 || s.game.tool_tier < dig_required_tier(s.world, c) || s.specters.guard(c)
+    if dig_hardness(s.world, c) < 0.0 || s.game.tool_tier < dig_required_tier(s.world, c) || dig_guarded(s, c)
         || seal_holds(s, c) {
         return false
     }
@@ -82,7 +85,7 @@ pub fn dig_step(mut s: Sim, mut d: Dig, hit: Option<Hit>, held: bool, dt: f32) -
 pub fn dig_crosshair(s: Sim, hit: Option<Hit>, held: bool) -> Crosshair {
     let .Some(h) = hit else { return .Idle }
     if !held { return .Idle }
-    if s.specters.guard(h.block) { return .Blocked } // whatever is in hand
+    if dig_guarded(s, h.block) { return .Blocked } // whatever is in hand
     if dig_allowed(s, h.block) { return .Digging }
     if s.game.held == .Tool { .Blocked } else { .Idle } // red means the tool in hand fails
 }
