@@ -1,0 +1,54 @@
+namespace cave
+
+// The bad ending's picture, over everything else: the strands that close, then the machine's last line.
+
+priv const ENDING_CUBES: i32 = 40 // down the picture's height
+priv const ENDING_SPREAD: f32 = 0.5 // how much later than the first the last strand sets out, of the whole time
+priv const ENDING_SEED: u32 = 4177
+pub const ENDING_SAYS: str = "CELL VACANT. AWAITING THE NEXT PRISONER."
+pub const ENDING_OFFERS: str = "ENTER: NEW GAME   ESC: QUIT"
+
+/// How many cubes of this column the strands cover, from the top and from the bottom. Once closed, all of them.
+pub fn ending_strand(column: i32, rows: i32, closed: f32) -> (i32, i32) {
+    let r = Rng.from_seed(ENDING_SEED + column.to_u32())
+    let late = r.range(0.0, ENDING_SPREAD)
+    let t = clampf((closed - late) / (1.0 - ENDING_SPREAD), 0.0, 1.0)
+    let meet = (r.range(0.35, 0.65) * rows.to_f32()).to_i32() // from the top
+    (std.f32.ceil(t * meet.to_f32()).to_i32(), std.f32.ceil(t * (rows - meet).to_f32()).to_i32())
+}
+
+priv fn ending_cube(mut ui: Ui, column: i32, row: i32, size: i32, colour: f32) {
+    let r = Rng.from_seed(ENDING_SEED + (column * 211 + row).to_u32())
+    let k = r.range(0.0, 1.0)
+    let lit = (0.03 + 0.19 * k * k) * colour
+    ui_int_rect(mut ui, column * size, row * size, size, size, v4(0.8 * lit, 0.62 * lit, 1.15 * lit, 1.0))
+}
+
+priv fn ending_line(mut ui: Ui, y: i32, scale: i32, line: str, ink: V4, px_w: i32) {
+    let x = (px_w - ui_text_width(line, scale.to_f32()).to_i32()) / 2
+    ui.text(x.to_f32(), y.to_f32(), scale.to_f32(), line, ink)
+}
+
+pub fn ending_draw(mut ui: Ui, e: Ending, px_w: i32, px_h: i32) {
+    if !e.on { return }
+    if !e.black() {
+        let size = std.num.max(px_h / ENDING_CUBES, 1)
+        let rows = px_h / size + 1
+        for column in 0i32..=px_w / size {
+            let (down, up) = ending_strand(column, rows, e.closed())
+            for row in 0i32..down { ending_cube(mut ui, column, row, size, e.colour()) }
+            for row in rows - up..rows { ending_cube(mut ui, column, row, size, e.colour()) }
+        }
+        ui.end(false)
+        return
+    }
+    ui_int_rect(mut ui, 0, 0, px_w, px_h, v4(0.0, 0.0, 0.0, 1.0))
+    let s = std.num.max(std.num.min(px_h / 250, px_w / 400), 1)
+    if e.says() { ending_line(mut ui, px_h * 45 / 100, s, ENDING_SAYS, SCREEN_GREEN.light, px_w) }
+    if e.offers() {
+        let ink = SCREEN_GREEN.light
+        ink.w = 0.45
+        ending_line(mut ui, px_h * 62 / 100, std.num.max(s - 1, 1), ENDING_OFFERS, ink, px_w)
+    }
+    ui.end(true)
+}

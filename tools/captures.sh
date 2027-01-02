@@ -83,9 +83,6 @@ shot blade_through CAVEDIVE_BLADE=through CAVEDIVE_HELD=tool CAVEDIVE_TOOL=0 CAV
 shot specter_cut CAVEDIVE_BLADE=1 CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,277,-90,cut"
 shot blade_with_ladder CAVEDIVE_BLADE=1 CAVEDIVE_LADDERS=5 CAVEDIVE_HELD=ladder
 shot blade_full_hud CAVEDIVE_BLADE=1 CAVEDIVE_LANTERN=1 CAVEDIVE_LADDERS=12 CAVEDIVE_BEACONS=12
-[ -n "$original" ] || exit 0
-for f in "$original"/*.ppm; do cmp "$f" "$out/$(basename "$f")"; done
-echo "all captures identical"
 # The seal across a tunnel's mouth: growing, whole, close, with the other mouths, and bursting.
 mouth="257.5,46.12,256,0,-4"
 shot seal_growing CAVEDIVE_STAGE=sealing CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="$mouth"
@@ -93,3 +90,11 @@ shot seal CAVEDIVE_STAGE=sealed CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="$mouth"
 shot seal_close CAVEDIVE_STAGE=sealed CAVEDIVE_BLADE=1 CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="261,46.12,256,0,0"
 shot seal_room CAVEDIVE_STAGE=sealed CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="251.5,47.5,251.5,45,-10"
 shot seal_bursting CAVEDIVE_STAGE=bursting CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="$mouth"
+# The hunt: the nearest specters on the compass, and how many remain. Then the end of the sentence, as it goes.
+shot hunt CAVEDIVE_STAGE=hunting CAVEDIVE_KILLS=7 CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,284,-90,calm"
+for at in 1 2 2.7 4 7; do
+    shot "ending_$at" CAVEDIVE_MENU=complete CAVEDIVE_STAGE=sealed CAVEDIVE_ENDING=$at
+done
+[ -n "$original" ] || exit 0
+for f in "$original"/*.ppm; do cmp "$f" "$out/$(basename "$f")"; done
+echo "all captures identical"

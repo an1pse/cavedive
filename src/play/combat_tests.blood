@@ -293,6 +293,22 @@ test "only the blade's kills count for the hunt, and how many remain shows for 3
     assert s.combat.counted == 0.0
 }
 
+test "the compass gets the 3 nearest living specters, in the hunt only" {
+    let s = Sim.new()
+    combat_test_tunnel(mut s)
+    for x in [108.0f32, 103.0, 106.0, 104.0, 102.0] { combat_test_spawn(mut s, x) }
+    s.specters.list[4].mood = .Dying
+    for stage in [Stage.Serving, Stage.Sealed, Stage.Freed] {
+        s.game.stage = stage
+        assert specters_hunted(s.specters, s.game, CT_EYE).len() == 0
+    }
+    for stage in [Stage.Hunting, Stage.Last] {
+        s.game.stage = stage
+        let near = specters_hunted(s.specters, s.game, CT_EYE)
+        assert near.len() == 3 && near[0].x == 103.0 && near[1].x == 104.0 && near[2].x == 106.0
+    }
+}
+
 @derive(Copy)
 priv struct CombatDrill {
     fight: Fight

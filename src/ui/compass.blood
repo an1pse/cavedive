@@ -1,6 +1,6 @@
 namespace cave
 
-// The compass: where the machine and each beacon lie across the view. North is -z, bearings run clockwise from north.
+// The compass: where the machine, each beacon and, in the hunt, the nearest specters lie across the view. North is -z, bearings run clockwise from north.
 
 pub const COMPASS_SPAN: f32 = 90.0 // degrees either side of the heading
 pub const COMPASS_PIN: f32 = 84.0 // beyond this, a target is pinned at that end
@@ -8,7 +8,7 @@ pub const COMPASS_VERTICAL: f32 = 3.0 // blocks above or below the eye before th
 priv const RAD_TO_DEG: f32 = 57.29577951308232
 
 @derive(Copy, Eq, Show)
-pub enum MarkKind { Machine, Beacon }
+pub enum MarkKind { Machine, Beacon, Specter }
 
 @derive(Copy, Eq, Show)
 pub struct CompassMark {
@@ -42,10 +42,11 @@ priv fn compass_mark_for(kind: MarkKind, colour: i32, eye: V3, at: V3, heading: 
     CompassMark { kind, colour, offset, pinned, vertical }
 }
 
-/// The machine first (if there is one), then the beacons in list order.
-pub fn compass_marks(w: World, beacons: Vec<PlacedBeacon>, eye: V3, yaw: f32) -> Vec<CompassMark> {
+/// In drawing order: the specters, then the machine (if there is one), then the beacons in list order.
+pub fn compass_marks(w: World, beacons: Vec<PlacedBeacon>, hunted: Vec<V3>, eye: V3, yaw: f32) -> Vec<CompassMark> {
     let heading = compass_heading(yaw)
     let out: Vec<CompassMark> = []
+    for at in hunted { out.push(compass_mark_for(.Specter, 0, eye, at, heading)) }
     if w.has_machine { out.push(compass_mark_for(.Machine, 0, eye, w.machine_light.to_v3(), heading)) }
     for b in beacons { out.push(compass_mark_for(.Beacon, b.colour, eye, b.pos.to_v3(), heading)) }
     out

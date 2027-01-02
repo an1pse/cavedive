@@ -15,6 +15,7 @@ priv const ITEM_BLADE: i32 = 7 // listed only from a tenth of the sentence on: r
 priv const ITEM_CLOSE: i32 = 8
 priv const MACHINE_ITEMS: i32 = 9
 
+priv const CONFIRM_AFTER: f32 = 0.6 // seconds the last page is there before it can be confirmed
 priv const SENTENCE_ITEMS: i32 = 1 // CONTINUE, and on the last page CONFIRM
 
 priv const ITEM_RESUME: i32 = 0
@@ -252,7 +253,10 @@ priv fn menu_adjust(m: Menu, mut s: Settings, by: i32) -> Option<MenuSound> {
 priv fn menu_activate(mut m: Menu, mut g: Game, mut s: Settings) -> (MenuAction, Option<MenuSound>) {
     let carried = g.carried
     let item = menu_item_of(m.selected, g)
-    if m.open == .Complete { return (.EndSentence, .Some(.Key)) }
+    if m.open == .Complete {
+        // mood_time counts from the page's opening. Keys pressed in haste to sell must not end the game.
+        return if m.mood_time < CONFIRM_AFTER { (.Nothing, .None) } else { (.EndSentence, .Some(.Key)) }
+    }
     if m.open == .Machine && item == ITEM_TURN_IN && g.last_load() { // it stays in the pack until the end is confirmed
         m = Menu { open: .Complete, time: m.time } // its eyes stay open
         return (.Nothing, .Some(.Key))

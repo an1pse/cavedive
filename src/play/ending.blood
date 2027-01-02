@@ -1,0 +1,44 @@
+namespace cave
+
+// The end of the sentence, from CONFIRM on: violet fills the machine's glass, the strands close over the picture, and it is black.
+// Only then is the save deleted, and a line offers a new game. This file holds the clock. ui/ending_screen.blood draws it.
+
+priv const ENDING_VIOLET: f32 = 1.2 // seconds until the glass is full of it
+priv const ENDING_STRANDS: f32 = 0.5 // the strands set out
+priv const ENDING_MET: f32 = 2.4 // and have closed the picture
+pub const ENDING_BLACK: f32 = 3.0
+priv const ENDING_LINE: f32 = 5.0
+priv const ENDING_OFFER: f32 = 6.0
+
+@derive(Copy)
+pub struct Ending {
+    pub on: bool = false
+    pub time: f32 = 0.0 // seconds since it was confirmed
+}
+
+pub fn Ending.begin(mut e: Ending) { if !e.on { e = Ending { on: true } } }
+
+/// True once: in the frame in which the picture is black.
+pub fn Ending.step(mut e: Ending, dt: f32) -> bool {
+    if !e.on { return false }
+    let before = e.black()
+    e.time += dt
+    e.black() && !before
+}
+
+/// How full of violet the glass is, 0 to 1.
+pub fn Ending.violet(e: Ending) -> f32 { if e.on { clampf(e.time / ENDING_VIOLET, 0.0, 1.0) } else { 0.0 } }
+
+/// How far the strands have closed, 0 to 1.
+pub fn Ending.closed(e: Ending) -> f32 {
+    if e.on { clampf((e.time - ENDING_STRANDS) / (ENDING_MET - ENDING_STRANDS), 0.0, 1.0) } else { 0.0 }
+}
+
+/// What is left of the strands' own colour, 1 to 0, once they have met.
+pub fn Ending.colour(e: Ending) -> f32 { clampf((ENDING_BLACK - e.time) / (ENDING_BLACK - ENDING_MET), 0.0, 1.0) }
+
+pub fn Ending.black(e: Ending) -> bool { e.on && e.time >= ENDING_BLACK }
+pub fn Ending.says(e: Ending) -> bool { e.on && e.time >= ENDING_LINE }
+
+/// Whether Enter and Escape do what the last line says. Before it, no key does anything.
+pub fn Ending.offers(e: Ending) -> bool { e.on && e.time >= ENDING_OFFER }

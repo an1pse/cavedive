@@ -12,7 +12,7 @@ test "the compass marks the machine and the beacons" {
     assert compass_near(compass_heading(-90.0), 0.0, 0.0001)
     assert compass_near(compass_heading(0.0), 90.0, 0.0001)
     assert compass_near(compass_heading(90.0), 180.0, 0.0001)
-    let m = compass_marks(w, beacons, eye, -90.0) // facing north, machine straight ahead
+    let m = compass_marks(w, beacons, [], eye, -90.0) // facing north, machine straight ahead
     assert m.len() == 1
     assert m[0].kind == .Machine
     assert compass_near(m[0].offset, 0.0, 0.0001)
@@ -21,7 +21,7 @@ test "the compass marks the machine and the beacons" {
     beacons.push(PlacedBeacon { pos: cell(262, 46, 253), colour: 0 }) // bearing 45
     beacons.push(PlacedBeacon { pos: cell(266, 46, 259), colour: 1 }) // bearing 90: pinned right
     beacons.push(PlacedBeacon { pos: cell(256, 30, 265), colour: 2 }) // straight behind and 16 below
-    m = compass_marks(w, beacons, eye, -90.0)
+    m = compass_marks(w, beacons, [], eye, -90.0)
     assert m.len() == 4
     assert compass_near(m[1].offset, 0.5, 0.001)
     assert !m[1].pinned
@@ -30,23 +30,35 @@ test "the compass marks the machine and the beacons" {
     assert compass_near(m[2].offset, COMPASS_PIN / COMPASS_SPAN, 0.0001)
     assert m[3].vertical == -1
     // facing east: the machine is 90 degrees left, so pinned left
-    m = compass_marks(w, beacons, eye, 0.0)
+    m = compass_marks(w, beacons, [], eye, 0.0)
     assert m[0].pinned
     assert compass_near(m[0].offset, -COMPASS_PIN / COMPASS_SPAN, 0.0001)
     // above
     beacons[0].pos.y = 60
-    m = compass_marks(w, beacons, eye, -90.0)
+    m = compass_marks(w, beacons, [], eye, -90.0)
     assert m[1].vertical == 1
     // exactly behind: right end, every time
     for _ in 0..3 {
-        m = compass_marks(w, beacons, eye, -90.0)
+        m = compass_marks(w, beacons, [], eye, -90.0)
         assert m[3].pinned
         assert m[3].offset > 0.0
     }
     // same column as the eye: no NaN, centred
     beacons[0].pos.x = 256
     beacons[0].pos.z = 259
-    m = compass_marks(w, beacons, eye, -90.0)
+    m = compass_marks(w, beacons, [], eye, -90.0)
     assert m[1].offset == m[1].offset
     assert compass_near(m[1].offset, 0.0, 0.000001)
+}
+
+test "the hunt's specters are marked under the machine, with the arrows that beacons have" {
+    let w = World.new()
+    let m = compass_marks(w, [], [v3(10.0, 0.0, 0.0), v3(0.0, 9.0, -10.0)], V3 {}, -90.0) // facing north
+    assert m.len() == 2 && m[0].kind == .Specter && m[1].kind == .Specter
+    assert m[0].pinned && m[0].offset > 0.0 && m[0].vertical == 0
+    assert !m[1].pinned && std.f32.abs(m[1].offset) < 0.001 && m[1].vertical == 1
+}
+
+test "how many remain is said in words that fit one and many" {
+    assert hud_remain_text(19) == "19 REMAIN" && hud_remain_text(1) == "1 REMAINS"
 }

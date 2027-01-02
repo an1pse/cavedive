@@ -447,3 +447,16 @@ test "one that was cut is heard to die as it bursts" {
     g.rules.hear_specters(g.bank, mut s, mut f)
     assert g.count(.SpecterDie) == 1
 }
+
+test "the hum swells as the sentence ends" {
+    let g = SoundEventRig.new(3)
+    g.rules.machine_at = .Some(V3 {})
+    let last: f32 = 0.0
+    for i in 0..=10 {
+        g.run(SoundFrame { dt: 0.1, in_menu: true, ending: i.to_f32() / 10.0 })
+        assert g.last_gain(.MachineHum) >= last
+        last = g.last_gain(.MachineHum)
+        if i == 0 { sound_events_near(last, 1.0, 0.001) }
+    }
+    assert last > 3.0
+}

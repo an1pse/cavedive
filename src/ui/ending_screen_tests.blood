@@ -1,0 +1,16 @@
+namespace cave
+
+test "the strands only ever close, and then cover every cube" {
+    for rows in [11i32, 41, 97] {
+        for column in 0i32..200 {
+            assert ending_strand(column, rows, 0.0) == (0, 0)
+            let before: i32 = 0
+            for i in 0i32..=20 {
+                let (down, up) = ending_strand(column, rows, i.to_f32() / 20.0)
+                assert down + up >= before && down + up <= rows
+                before = down + up
+            }
+            assert before == rows
+        }
+    }
+}

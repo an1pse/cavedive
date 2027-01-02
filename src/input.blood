@@ -43,6 +43,23 @@ pub fn App.open_menu(mut a: App, kind: MenuKind) {
     a.rules.menu(a.audio.bank, sound)
 }
 
+priv fn App.start_over(mut a: App) needs { Sdl, Gpu, std.sys.Stdio } {
+    a.session_restart()
+    a.hand_reset()
+    a.upload_world()
+}
+
+// A key after CONFIRM: only the last line's two do anything, and only once it is there.
+priv fn App.ending_key(mut a: App, key: i32) needs { Sdl, Gpu, std.sys.Stdio } {
+    if !a.ending.offers() { return }
+    if key == SDL_SCANCODE_ESCAPE { a.window.request_close() }
+    if key != SDL_SCANCODE_RETURN { return }
+    a.start_over()
+    a.ending = Ending {}
+    a.sim.menu = Menu {}
+    a.sim.camera.drop_motion()
+}
+
 // Everything that the menus ask for, beyond buying and selling.
 priv fn App.menu_act(mut a: App, did: (MenuAction, Option<MenuSound>)) needs { Sdl, Gpu, std.sys.Fs, std.sys.Stdio } {
     let (action, sound) = did
@@ -57,12 +74,11 @@ priv fn App.menu_act(mut a: App, did: (MenuAction, Option<MenuSound>)) needs { S
             a.save_settings()
             return // back on the pause menu
         }
-        .EndSentence => return // the ending comes with its own task
-        .NewGame => {
-            a.session_restart()
-            a.hand_reset()
-            a.upload_world()
+        .EndSentence => {
+            a.ending.begin()
+            return // over the machine's screen
         }
+        .NewGame => a.start_over()
         .Close => if menu_at_machine(a.sim.menu) { a.save_game() }
     }
     menu_shut(mut a.sim.menu)
@@ -99,7 +115,7 @@ priv fn App.debug_key(mut a: App, key: i32) needs { std.sys.Stdio } {
 /// Shows the mouse pointer while a menu is open. It starts on the selected row, so that a hand still on the mouse doesn't
 /// select another before Enter, and goes there again when a key leaves the sentence. Captures must not depend on the mouse, so they never show it.
 pub fn App.pointer_update(mut a: App) needs { Sdl } {
-    let shown = a.sim.menu.open != .Closed
+    let shown = a.sim.menu.open != .Closed && !a.ending.on
     if a.capture.active() || (shown == a.window.pointer_shown() && !a.sim.menu.pointer_astray) { return }
     a.sim.menu.pointer_astray = false
     if shown {
@@ -110,7 +126,9 @@ pub fn App.pointer_update(mut a: App) needs { Sdl } {
 }
 
 priv fn App.on_key_down(mut a: App, key: i32) needs { Sdl, Gpu, std.sys.Fs, std.sys.Stdio } {
-    if a.sim.menu.open != .Closed {
+    if a.ending.on {
+        a.ending_key(key)
+    } else if a.sim.menu.open != .Closed {
         a.menu_act(menu_key(mut a.sim.menu, mut a.sim.game, mut a.sim.settings, menu_key_of(key)))
     } else if key == SDL_SCANCODE_ESCAPE {
         a.open_menu(.Pause)
@@ -143,13 +161,13 @@ pub fn App.on_event(mut a: App, event: WindowEvent) needs { Sdl, Gpu, std.sys.Fs
             a.audio.fade_to(0.0, 0.2) // no cave humming behind other apps
             if a.sim.menu.open == .Closed && !a.capture.active() { a.open_menu(.Pause) }
         }
-        .FocusGained => a.audio.fade_to(1.0, 0.2)
+        .FocusGained => if !a.ending.black() { a.audio.fade_to(1.0, 0.2) }
         .MouseButton { button } => a.on_mouse_button(button)
-        .Clicked { at, again } => {
+        .Clicked { at, again } => if !a.ending.on {
             a.menu_act(menu_click(mut a.sim.menu, mut a.sim.game, mut a.sim.settings, at, again, w, h))
         }
         .Wheel { y: _ } => a.on_wheel()
-        .PointerMoved { at, held } => {
+        .PointerMoved { at, held } => if !a.ending.on {
             let sound = menu_point(mut a.sim.menu, a.sim.game, mut a.sim.settings, at, held, w, h)
             if sound is .Some(heard) { a.rules.menu(a.audio.bank, heard) }
         }

@@ -11,6 +11,7 @@ pub struct Session {
     pub settings_path: Option<str> = .None // the same
     pub saved_settings: Settings = Settings {} // as in the file, or the defaults without one
     pub hurt: f32 = 0.0 // seconds left of HURT_TIME
+    pub over: bool = false // the story has ended and its save is gone: nothing is saved until a new game
 }
 
 priv fn session_seed() -> u32 needs { Sdl } { (Sdl.get_ticks_ns() & 0xFFFF_FFFF).to_u32() }
@@ -51,6 +52,7 @@ priv fn App.save_to(a: App, path: str) -> bool needs { std.sys.Fs, std.sys.Stdio
 }
 
 pub fn App.save_game(mut a: App) needs { Sdl, std.sys.Fs, std.sys.Stdio } {
+    if a.session.over { return }
     let .Some(path) = a.session.save_path.clone() else { return }
     if a.save_to(path) { return }
     a.warn_player("Couldn't save the game to $path. If the disk is full, free some space before you close this message: the game then tries once more.")
@@ -171,12 +173,23 @@ pub fn App.session_start(mut a: App) needs { Sdl, Gpu, std.sys.Fs, std.sys.Stdio
     a.begin_session()
 }
 
-/// Deletes the save and starts a new game. upload_world must follow.
-pub fn App.session_restart(mut a: App) needs { Sdl, Gpu, std.sys.Stdio } {
-    a.audio.fade_out_now(mut a.rules.mixer, a.sim.settings.volume) // the world's rebuild stalls the frame loop
+priv fn App.delete_save(mut a: App) needs { Sdl } {
     if a.session.save_path is .Some(path) {
         if !sdl_remove_path(path) { sdl_log("Couldn't delete the old save: ${sdl_error()}") } // no save to delete is fine
     }
+}
+
+/// The story has ended.
+pub fn App.session_end(mut a: App) needs { Sdl } {
+    a.delete_save()
+    a.session.over = true
+}
+
+/// Deletes the save and starts a new game. upload_world must follow.
+pub fn App.session_restart(mut a: App) needs { Sdl, Gpu, std.sys.Stdio } {
+    a.audio.fade_out_now(mut a.rules.mixer, a.sim.settings.volume) // the world's rebuild stalls the frame loop
+    a.delete_save()
+    a.session.over = false
     a.new_game()
     a.begin_session()
 }

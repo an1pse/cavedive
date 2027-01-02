@@ -271,7 +271,6 @@ priv fn screen_machine_draw(mut ui: Ui, m: Menu, g: Game, shown: f32, l: MenuLay
     screen_hood_draw(mut ui, l.frame, s)
     ui.end(false)
 
-    let shown = if m.open == .Complete { 0.0 } else { shown } // the sentence's end opens in the machine's own green
     let fault = screen_glitch(m, g, shown)
     screen_eyes_draw(mut ui, m, g, shown, l.frame, s)
     screen_glass_draw(mut ui, m, g, l, text, fault, SCREEN_GREEN)
@@ -343,7 +342,7 @@ priv fn screen_keys_draw(mut ui: Ui, m: Menu, settings: Settings, l: MenuLayout,
     ui.end(false)
 }
 
-/// The open menu. Nothing may call it while none is. `shown` is Decay.shown.
+/// The open menu. Nothing may call it while none is. `shown` is Decay.shown, or on the last page Ending.violet.
 pub fn screen_draw(mut ui: Ui, m: Menu, g: Game, settings: Settings, shown: f32, px_w: i32, px_h: i32) {
     let text = menu_lines(m, g, settings)
     let l = menu_layout_for(m, g, settings, px_w, px_h)

@@ -1,0 +1,23 @@
+namespace cave
+
+test "the sentence ends in violet, then strands, then black, and only then offers a new game" {
+    let e = Ending {}
+    assert !e.step(10.0) && !e.black() && e.violet() == 0.0 && e.closed() == 0.0
+    e.begin()
+    let blacks: i32 = 0
+    let black_at: f32 = 0.0
+    for i in 1i32..=700 {
+        if e.step(0.01) {
+            blacks += 1
+            black_at = e.time
+        }
+        e.begin() // confirmed again: it goes on
+        assert e.black() == (blacks == 1)
+        if e.time < 0.4 { assert e.violet() > 0.0 && e.closed() == 0.0 }
+        if e.black() { assert e.violet() == 1.0 && e.closed() == 1.0 && e.colour() == 0.0 }
+        if e.time < 4.9 { assert !e.says() }
+        if e.time < 5.9 { assert !e.offers() }
+    }
+    assert blacks == 1 && black_at > 2.98 && black_at < 3.02
+    assert e.says() && e.offers()
+}

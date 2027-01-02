@@ -406,6 +406,9 @@ test "the last load opens the last page, and stays in the pack until the end is 
             menu_do_open(mut m, .Machine, mut g)
             assert m.open == .Machine
             let _ = menu_press(mut m, mut g, mut s, .Return)
+            menu_frames(mut m, 0.5)
+            assert menu_press(mut m, mut g, mut s, .Return) == .Nothing && m.open == .Complete // pressed twice in haste
+            menu_frames(mut m, 0.2)
             assert menu_press(mut m, mut g, mut s, .Return) == .EndSentence && g == before
         }
     }
@@ -436,6 +439,7 @@ test "a double-click on TURN IN doesn't confirm the end" {
         assert menu_press_at(mut m, mut g, mut s, confirm, true) == .Nothing
         assert m.open == .Complete
     }
+    menu_frames(mut m, 1.0)
     let confirm = menu_spot_of(m, g, 0, MENU_W, MENU_H)
     assert menu_press_at(mut m, mut g, mut s, confirm, false) == .EndSentence
 }

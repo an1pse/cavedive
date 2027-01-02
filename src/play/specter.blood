@@ -16,6 +16,7 @@ priv const CALL_STEPS: u8 = 24 // how far a drill kill is heard; no more than FL
 priv const NOTICE_RANGE: f32 = 1.0 // noticed this near, whatever the noise
 priv const ROCK_HEARING: f32 = 3.0 // through rock a noise is heard within 1/ROCK_HEARING of it in a straight line
 priv const BURN_COOLING: f32 = 0.5 // per second in the dark
+priv const HUNTED_SHOWN: u64 = 3
 priv const ROOM_REACH: f32 = 1.0 // the machine room destroys a body this near its box
 priv const HIT_RANGE: f32 = 1.5 // between the bodies' centres
 priv const LUNGE_TIME: f32 = 0.4
@@ -723,6 +724,29 @@ pub fn specter_kill(mut s: Sim, i: u64, by: KilledBy) {
 }
 
 /// After a loss.
+/// What the compass shows in the hunt: about where the 3 nearest living ones have their middles, nearest first.
+pub fn specters_hunted(s: Specters, g: Game, eye: V3) -> Vec<V3> {
+    let out: Vec<V3> = []
+    if g.stage != .Hunting && g.stage != .Last { return out }
+    let past: f32 = -1.0 // how far the last one found is
+    while out.len() < HUNTED_SHOWN {
+        let best = std.f32.INFINITY
+        let found: Option<V3> = .None
+        for p in s.list {
+            if p.mood == .Dying { continue }
+            let at = p.position.add(v3(0.0, 1.0, 0.0))
+            let d = at.distance(eye)
+            if d <= past || d >= best { continue }
+            best = d
+            found = .Some(at)
+        }
+        let .Some(at) = found else { break }
+        out.push(at)
+        past = best
+    }
+    out
+}
+
 pub fn specters_calm(mut s: Specters) {
     for p in mut s.list {
         if p.mood == .Dying { continue }

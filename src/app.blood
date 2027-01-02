@@ -10,6 +10,7 @@ pub struct App {
     pub edit: Edit = Edit {}
     pub decay: Decay = Decay {} // the corruption that shows
     pub session: Session = Session {}
+    pub ending: Ending = Ending {}
     pub capture: Capture
     pub hand: HeldAnim // the model of what the player holds
     pub rules: SoundRules
@@ -100,6 +101,7 @@ priv fn App.sound_step(mut a: App, walked: f32, dt: f32) {
         refused: r.refused
         dark: a.sim.game.dark
         corruption: a.decay.shown()
+        ending: a.ending.closed()
         listener: eye
         nearest_lamp: lamp_near(a.sim.world, eye)
     }
@@ -149,12 +151,17 @@ priv fn App.carry_lamp(mut a: App) {
 priv fn App.overlay_record(mut a: App, w: i32, h: i32) {
     a.ui.frame_begin(w, h)
     if a.sim.menu.open != .Closed {
-        if !a.capture.hides_ui { screen_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, a.decay.shown(), w, h) }
+        if a.capture.hides_ui { return }
+        // The sentence's end opens in the machine's own green, whatever the corruption.
+        let shown = if a.sim.menu.open == .Complete { a.ending.violet() } else { a.decay.shown() }
+        screen_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, shown, w, h)
+        ending_draw(mut a.ui, a.ending, w, h)
         return
     }
     if !a.capture.hides_ui {
         let progress = a.edit.progress(a.sim.combat)
-        hud_draw(mut a.ui, a.sim.game, a.sim.world, a.sim.beacons, a.sim.camera, a.edit.crosshair, progress, w, h)
+        let hunted = specters_hunted(a.sim.specters, a.sim.game, a.sim.camera.position)
+        hud_draw(mut a.ui, a.sim.game, a.sim.world, a.sim.beacons, hunted, a.sim.combat.counted, a.sim.camera, a.edit.crosshair, progress, w, h)
     }
     if a.sim.menu.shutting > 0.0 { screen_shut_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, a.decay.shown(), w, h) }
 }
@@ -187,6 +194,10 @@ priv fn App.frame(mut a: App, picture: Option<GpuFrame>, dt: f32) -> f32 needs {
         a.survival_update(dt)
     }
     menu_step(mut a.sim.menu, dt)
+    if !a.capture.active() && a.ending.step(dt) { // captures hold it still
+        a.session_end()
+        a.audio.fade_to(0.0, 0.05)
+    }
     a.decay.step(a.sim.game.corruption(), dt) // in menus too
     a.carry_lamp() // after a loss may have moved the player
     if !a.light_texture.sync(a.window.gpu, mut a.sim.light) { a.failed = true }
