@@ -266,16 +266,14 @@ priv fn modeltest_outline(aspect: f32) -> [f32; 256] {
     top
 }
 
-// From 4:3 to 21:9 the blade at rest stands in the lower left, mirrored from the picture, and its swing goes towards the middle
-// and comes back, the grip cut off and never meeting the right hand. It clears the HUD's counts at their widest in the default
-// 1366x768 window only: in 16:10 and 4:3 windows of that height, and at larger HUD scales, it covers the last of them.
-test "the blade stands clear of the hand and the HUD, and swings towards the crosshair" {
+// From 4:3 to 21:9 the blade at rest stands in the lower left, mirrored from the picture, the grip cut off. It clears the HUD's
+// counts at their widest in the default 1366x768 window only: in 16:10 and 4:3 windows of that height, and at larger HUD scales,
+// it covers the last of them. The cut passes through the crosshair, and the blade is out of view before it comes back.
+test "the blade stands clear of the hand and the HUD, and cuts through the crosshair" {
     provide { std.sys.Host } {
         let picture = png_decode(std.sys.Fs.read("assets/sev_blade.png")?)?
-        let w = picture.width
-        let h = picture.height
         let mesh = Mesh { items: [] }
-        let n = sprite_extrude(mut mesh, picture.rgba, w, h).to_u64()
+        let n = sprite_extrude(mut mesh, picture.rgba, picture.width, picture.height).to_u64()
         assert n > 0
         let aspects: [f32; 3] = [4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0]
         for i in 0..3 {
@@ -288,40 +286,49 @@ test "the blade stands clear of the hand and the HUD, and swings towards the cro
             assert (tip.x - end.x).abs() * aspect < 0.15 // upright; x in half heights, like y
             assert modeltest_project(rest, 0.5, 1.0, 0.0).x < tip.x && modeltest_project(rest, -0.5, 0.0, 0.0).x > tip.x // mirrored
             // The row in the default window, where the HUD's scale is 2.
-            let hud = i == 1
             let row_right = -1.0 + 2.0 * 2.0 * MODELTEST_HUD_ROW_W / 1366.0
             let row_top = -1.0 + 2.0 * 2.0 * MODELTEST_HUD_ROW_H / 768.0
             let on_hud: i32 = 0
             let on_hand: i32 = 0
             let hand = modeltest_outline(aspect)
-            let grip_top: f32 = -1.0e9
-            let mid_tip: f32 = -1.0e9
-            for step in 0..=20 {
-                let swing = step.to_f32() / 20.0
+            for step in 0..=60 {
+                let clock = step.to_f32() / 100.0
                 for bob in 0..2 {
-                    let mvp = blade_mvp(aspect, 0.0, bob.to_f32() * 1.5, swing)
-                    grip_top = std.f32.max(grip_top, modeltest_project(mvp, BLADE_END.x, BLADE_END.y, 0.0).y)
+                    let mvp = blade_mvp(aspect, 0.0, bob.to_f32() * 1.5, clock)
+                    // No hand is drawn, so the grip's end shows only as the cut runs out.
+                    if clock <= SWING_CONTACT || clock >= SWING_OUT {
+                        assert modeltest_project(mvp, BLADE_END.x, BLADE_END.y, 0.0).y < -1.0
+                    }
+                    let seen: i32 = 0
                     for k in 0..n {
                         let at = k * VERTEX_FLOATS
                         let p = modeltest_project(mvp, mesh.items[at], mesh.items[at + 1], mesh.items[at + 2])
-                        assert p.w > 0.05
-                        if hud && step == 0 && p.x < row_right && p.y < row_top { on_hud += 1 }
-                        if p.y < hand[modeltest_column(p.x)] { on_hand += 1 }
+                        assert p.w > 0.05 // in front of the eye
+                        if i == 1 && step == 0 && p.x < row_right && p.y < row_top { on_hud += 1 }
+                        if step == 0 && p.y < hand[modeltest_column(p.x)] { on_hand += 1 }
+                        if p.x.abs() < 1.0 && p.y.abs() < 1.0 { seen += 1 }
                     }
+                    if clock >= SWING_OUT && clock <= SWING_BACK { assert seen == 0 }
                 }
-                if step == 10 { mid_tip = modeltest_project(blade_mvp(aspect, 0.0, 0.0, swing), BLADE_TIP.x, BLADE_TIP.y, 0.0).x }
             }
             assert on_hud == 0
             assert on_hand == 0
-            assert grip_top < -1.0
-            assert mid_tip - tip.x > 0.15 && mid_tip < 0.1 // towards the crosshair
-            let done = blade_mvp(aspect, 0.0, 0.0, 1.0)
-            for c in 0..4 {
-                check_modeltest_near(done.col[c].x, rest.col[c].x, 1.0e-5)
-                check_modeltest_near(done.col[c].y, rest.col[c].y, 1.0e-5)
-                check_modeltest_near(done.col[c].z, rest.col[c].z, 1.0e-5)
-                check_modeltest_near(done.col[c].w, rest.col[c].w, 1.0e-5)
-            }
+
+            // At contact the blade lies across the cut: from the grip at the lower left, past the crosshair, to the upper right.
+            let contact = blade_mvp(aspect, 0.0, 0.0, SWING_CONTACT)
+            let t = modeltest_project(contact, BLADE_TIP.x, BLADE_TIP.y, 0.0)
+            let e = modeltest_project(contact, BLADE_END.x, BLADE_END.y, 0.0)
+            assert t.x > 0.0 && t.y > 0.0 && e.x < 0.0 && e.y < 0.0
+            let (dx, dy) = ((t.x - e.x) * aspect, t.y - e.y)
+            assert (dx * t.y - dy * t.x * aspect).abs() / std.f32.hypot(dx, dy) < 0.1 // half heights from the crosshair
+            // Before it, the tip is up and to the left; after it, down and to the right.
+            let before = modeltest_project(blade_mvp(aspect, 0.0, 0.0, SWING_WINDUP), BLADE_TIP.x, BLADE_TIP.y, 0.0)
+            let after = modeltest_project(blade_mvp(aspect, 0.0, 0.0, SWING_CUT_END), BLADE_TIP.x, BLADE_TIP.y, 0.0)
+            assert before.x < -0.4 && before.y > 0.2
+            assert after.x > 0.6 && after.y < -0.5
+
+            let done = blade_mvp(aspect, 0.0, 0.0, SWING_TIME)
+            for c in 0..4 { assert done.col[c] == rest.col[c] }
         }
     }
 }

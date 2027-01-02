@@ -2,6 +2,11 @@ namespace cave
 
 // The Severance Blade in the left hand: the owner's picture, extruded. Where it stands is blade_mvp in model.blood.
 
+// The trail behind its edge: the blade where it was a moment ago, several times over, each fainter.
+priv const TRAIL_BLADES: i32 = 28
+priv const TRAIL_STEP: f32 = 0.00125 // seconds between two
+priv const TRAIL_TINT: V3 = V3 { x: 0.06, y: 0.065, z: 0.08 }
+
 @derive(Copy)
 pub struct Blade {
     mesh: GpuMesh
@@ -19,16 +24,25 @@ pub fn Blade.init(d: GpuDevice) -> Option<Blade> needs { Sdl, Gpu, std.sys.Fs, s
     })
 }
 
-/// In a pass of its own, so that what the right hand holds doesn't cut into it. depth has the picture's size; dx, dy and swing
+/// In a pass of its own, so that what the right hand holds doesn't cut into it. depth has the picture's size; dx, dy and clock
 /// are blade_mvp's. False, said on stderr, on failure.
-pub fn Blade.draw(b: Blade, m: Models, f: GpuFrame, depth: GpuTexture, dx: f32, dy: f32, swing: f32, tint: V3) -> bool
+pub fn Blade.draw(b: Blade, m: Models, f: GpuFrame, depth: GpuTexture, dx: f32, dy: f32, clock: f32, tint: V3) -> bool
     needs { Gpu, std.sys.Stdio } {
     // For the shading alone: the half turn of the pose, then y and z swapped, so that the face that looks at the player is the
     // one lit in full.
     let front_lit = Mat3 { col: [v3(-1.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), v3(0.0, -1.0, 0.0)] }
     let .Some(pass) = m.held_pass_begin(f, depth, b.picture) else { return false }
-    let mvp = blade_mvp(f.w.to_f32() / f.h.to_f32(), dx, dy, swing)
-    held_part_draw(f.commands, pass, b.mesh, mvp, front_lit, uniform_tint(tint, 0.0))
+    let aspect = f.w.to_f32() / f.h.to_f32()
+    held_part_draw(f.commands, pass, b.mesh, blade_mvp(aspect, dx, dy, clock), front_lit, uniform_tint(tint, 0.0))
+    if clock > SWING_WINDUP && clock < SWING_CUT_END + TRAIL_BLADES.to_f32() * TRAIL_STEP {
+        Gpu.bind_pipeline(pass, m.beam_glow)
+        for i in 1..=TRAIL_BLADES {
+            let then = clock - i.to_f32() * TRAIL_STEP
+            if then <= SWING_WINDUP || then > SWING_CUT_END { continue }
+            let faint = 1.0 - i.to_f32() / (TRAIL_BLADES + 1).to_f32()
+            held_part_draw(f.commands, pass, b.mesh, blade_mvp(aspect, dx, dy, then), front_lit, uniform_tint(TRAIL_TINT.scale(faint), 0.0))
+        }
+    }
     Gpu.end_pass(pass)
     true
 }

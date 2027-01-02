@@ -19,6 +19,7 @@ priv const SWITCH_DROP: f32 = 40.0 // out of sight, whatever else moves the mode
 priv const BOB_HEIGHT: f32 = 1.5
 priv const SWAY_SIZE: f32 = 1.0
 priv const SWAY_SPEED: f32 = 1.7 // radians per second
+priv const DIP_DROP: f32 = 12.0 // while the blade cuts across
 
 /// Where the held model is drawn, in units of HELD_OFFSET_NDC from its rest. dy is never negative: down is positive.
 /// `sprite` is the model: 0 to 2 the drills by tier, 3 the lamp, 4 the ladder, 5 the beacon.
@@ -71,3 +72,6 @@ pub fn HeldAnim.step(mut a: HeldAnim, g: Game, walked: f32, dt: f32) -> HeldPose
     if a.shown >= TOOL_TIERS { p.dx += SWAY_SIZE * sin(g.game_time * SWAY_SPEED) } // a drill is held still
     p
 }
+
+/// The same, lowered out of the blade's way: dip is Combat.swing_dip.
+pub fn HeldPose.dipped(p: HeldPose, dip: f32) -> HeldPose { HeldPose { dy: p.dy + DIP_DROP * dip, ..p } }

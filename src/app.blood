@@ -45,9 +45,8 @@ priv fn App.hand_draw(a: App, f: GpuFrame, pose: HeldPose) -> bool needs { Gpu, 
     let beam = drill && (a.capture.beam || a.edit.report.beams(a.sim.game))
     if !a.gfx.models.held_model_draw(f, a.post.depth, pose, tint, heat, beam) { return false }
     if !a.sim.game.has_blade { return true }
-    let swing = if a.sim.combat.swing > 0.0 { 1.0 - a.sim.combat.swing / SWING_TIME } else { 0.0 }
     // It walks with the right hand, but has no part in that hand's switches and sway.
-    a.gfx.blade.draw(a.gfx.models, f, a.post.depth, 0.0, a.hand.bob(), swing, tint)
+    a.gfx.blade.draw(a.gfx.models, f, a.post.depth, 0.0, a.hand.bob(), a.sim.combat.swing_clock(), tint)
 }
 
 // Moves the player, and returns how many metres over the ground.
@@ -145,7 +144,7 @@ priv fn App.overlay_record(mut a: App, w: i32, h: i32) {
 priv fn App.picture_draw(mut a: App, f: GpuFrame, pose: Option<HeldPose>) -> bool needs { Gpu, std.sys.Stdio } {
     if !a.post.fit(a.window.gpu, f.w, f.h) { return false }
     let .Some(pass) = a.post.begin(f.commands) else { return false }
-    world_draw(f.commands, pass, a.gfx, a.light_texture, a.chunks, a.sim.world, a.sim.specters, a.sim.camera,
+    world_draw(f.commands, pass, a.gfx, a.light_texture, a.chunks, a.sim.world, a.sim.specters, a.sim.camera.thrown(a.sim.combat.swing_kick()),
         a.sim.settings.fov, f.w.to_f32() / f.h.to_f32(), a.sim.game.game_time, a.decay.shown())
     Gpu.end_pass(pass)
     if !a.post.end(f, std.f32.min(1.0 - a.sim.game.dark + a.session.flinch(), 1.0)) { return false }
@@ -170,7 +169,11 @@ priv fn App.frame(mut a: App, picture: Option<GpuFrame>, dt: f32) -> f32 needs {
     a.decay.step(a.sim.game.corruption(), dt) // in menus too
     a.carry_lamp() // after a loss may have moved the player
     if !a.light_texture.sync(a.window.gpu, mut a.sim.light) { a.failed = true }
-    let pose: Option<HeldPose> = if a.sim.menu.open == .Closed { .Some(a.hand.step(a.sim.game, walked, dt)) } else { .None }
+    let pose: Option<HeldPose> = if a.sim.menu.open == .Closed {
+        .Some(a.hand.step(a.sim.game, walked, dt).dipped(a.sim.combat.swing_dip()))
+    } else {
+        .None
+    }
     if picture is .Some(f) {
         a.overlay_record(f.w, f.h)
         if !a.ui.upload(a.window.gpu) || !a.picture_draw(f, pose) { a.failed = true }

@@ -94,6 +94,7 @@ priv fn App.lose(mut a: App) needs { Gpu, std.sys.Stdio } {
     let fell = block_containing(a.sim.player.position)
     for changed in loss_settle(mut a.sim, fell) { a.rebuild_around(changed) }
     a.edit.cancel(mut a.sim.combat)
+    a.sim.combat.cancel_swing() // its blow would count for a player who is no longer there
     specters_calm(mut a.sim.specters)
     a.session.hurt = 0.0
     a.respawn()

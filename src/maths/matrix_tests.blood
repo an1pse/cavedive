@@ -26,7 +26,7 @@ test "projections and the blade's matrices are pinned, to the bit" {
     for i in 0..8 {
         let a = MATRIXTEST_ASPECTS[i]
         for k in 0..21 {
-            let m = blade_mvp(a, -0.4, k.to_f32() * 0.11, k.to_f32() / 20.0)
+            let m = blade_mvp(a, -0.4, k.to_f32() * 0.11, k.to_f32() * SWING_TIME / 20.0)
             blade = matrixtest_mix(blade, m)
             blade_shown = matrixtest_mix_shown(blade_shown, m)
         }
@@ -35,8 +35,8 @@ test "projections and the blade's matrices are pinned, to the bit" {
         }
     }
     assert persp == 0xbc276034983e5adc
-    assert blade == 0x7f6a8ca87b8f7caf
-    assert blade_shown == 0x5ba83970146c97bf
+    assert blade == 0x77aaa94f5a4f8ce2
+    assert blade_shown == 0x79ccf6383150f062
 }
 
 test "a matrix times its inverse is the identity" {

@@ -446,17 +446,24 @@ def overheat(rng):
 
 
 def blade_swing(rng):
-    n = secs(0.2)
-    low, high = unit(bandpass(noise(rng, n), 2500, 2.5)), unit(bandpass(noise(rng, n), 5500, 2.5))
-    env = [math.sin(math.pi * i / n) ** 3 for i in range(n)]
-    return [(a * (1 - i / n) + b * i / n) * env[i] for i, (a, b) in enumerate(zip(low, high))]
+    n = secs(0.42)                   # from the press: the blade winds up first, and is fastest at 0.16 s
+    low, high = unit(bandpass(noise(rng, n), 700, 1.6)), unit(bandpass(noise(rng, n), 2600, 1.8))
+    out = []
+    for i in range(n):
+        t = i / RATE
+        near = math.exp(-((t - 0.16) / (0.035 if t < 0.16 else 0.07)) ** 2)
+        out.append((low[i] + 0.7 * high[i] * near) * near)
+    return out
 
 
 def blade_kill(rng):
-    n = secs(0.45)
-    air = unit(bandpass(noise(rng, n), 7000, 2.0))
-    env = [min(1.0, i / secs(0.04)) * math.exp(-i / (0.09 * RATE)) for i in range(n)]
-    return times(air, env)
+    n = secs(0.95)
+    thump = sweep(n, 120, 38, 0.13, rise=0.002)
+    body = times(lowpass(noise(rng, n), 380, 2), decay(n, 0.05))
+    bite = times(bandpass(noise(rng, n), 2200, 1.2), decay(n, 0.018))
+    edge = [sum(g * math.exp(-i / (tau * RATE)) * math.sin(2 * math.pi * f * i / RATE)
+                for f, g, tau in ((1870, 1.0, 0.16), (2963, 0.7, 0.2), (4417, 0.45, 0.13), (6230, 0.25, 0.08))) for i in range(n)]
+    return mix(n, (thump, 1.0), (unit(body), 0.7), (unit(bite), 0.45), (unit(edge), 0.28))
 
 
 # ---- registry --------------------------------------------------------------

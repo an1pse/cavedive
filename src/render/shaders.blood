@@ -177,6 +177,8 @@ struct Specter {
     float4 clock; // time, flicker
     float4 orb_centre; // xyz
     float4 orbs[13]; // in the shroud's space, and the radius
+    float4 cut; // the normal of the blade's cut, toward the upper right; how far its line is open, 0 for one that wasn't cut
+    float4 blow; // the look of the player who cut it; how far the halves are apart, 0-1
 };
 struct Inside {
     float4 position [[position]];
@@ -186,6 +188,7 @@ struct Inside {
 
 constant int LEFT_ARM = 1, RIGHT_ARM = 2, HEM = 3, STRAND = 4;
 constant float3 VIOLET = float3(0.74f, 0.52f, 1.0f);
+constant float3 CUT_WHITE = float3(0.96f, 0.97f, 1.0f);
 // of the built shape, so that the hood stays under a ceiling 2 up
 constant float SIZE = 0.9f, SINK = 0.1f;
 // of burn (0-1) past a cube's threshold, over which it breaks loose
@@ -220,6 +223,19 @@ float3 pose(float3 p, int limb, float along, constant Specter &s) {
     return s.foot.xyz + float3(sin(yaw), 0.0f, -cos(yaw)) * p.x + float3(0.0f, p.y, 0.0f) + float3(cos(yaw), 0.0f, sin(yaw)) * p.z;
 }
 
+// Where a point is from the middle of the cut: across it, and along it from the upper left.
+float2 by_cut(float3 at, constant Specter &s) {
+    float3 from = at - s.foot.xyz - float3(0.0f, 1.05f, 0.0f);
+    return float2(dot(from, s.cut.xyz), dot(from, cross(s.blow.xyz, s.cut.xyz)));
+}
+
+// How far the half that holds this point has slid: the upper one down along the cut, the lower one a little the other way.
+float3 parted(float3 at, constant Specter &s) {
+    if (s.cut.w == 0.0f) return float3(0.0f);
+    float3 along = cross(s.blow.xyz, s.cut.xyz);
+    return s.blow.w * (by_cut(at, s).x > 0.0f ? 0.1f * s.cut.xyz + 0.26f * along : -0.08f * s.cut.xyz - 0.08f * along);
+}
+
 vertex Inside vertex_main(Cube cube [[stage_in]], uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
         constant View &camera [[buffer(0)]], constant Specter &s [[buffer(1)]],
         constant float4 &mode_is [[buffer(2)]], // x
@@ -238,7 +254,8 @@ vertex Inside vertex_main(Cube cube [[stage_in]], uint vertex_id [[vertex_id]], 
     float3 glow = VIOLET * (0.62f + 0.38f * anger);
     if (mode == 2) {
         float4 orb = s.orbs[instance];
-        float4 seen = camera.view * float4(pose(orb.xyz, 0, 0.0f, s), 1.0f);
+        float3 centre = pose(orb.xyz, 0, 0.0f, s);
+        float4 seen = camera.view * float4(centre + parted(centre, s), 1.0f);
         out.local = float3(corner, 0.0f);
         seen.xy += corner * orb.w * (6.0f + 3.0f * anger);
         // in front of its own orb
@@ -252,7 +269,8 @@ vertex Inside vertex_main(Cube cube [[stage_in]], uint vertex_id [[vertex_id]], 
         float4 orb = s.orbs[instance / 3];
         float3 size = float3(1.2f);
         size[instance % 3] = 2.0f;
-        world = pose(orb.xyz, 0, 0.0f, s) + local * size * orb.w;
+        float3 centre = pose(orb.xyz, 0, 0.0f, s);
+        world = centre + parted(centre, s) + local * size * orb.w;
         out.color = glow;
     } else {
         int part = int(cube.part + 0.5f);
@@ -307,6 +325,13 @@ vertex Inside vertex_main(Cube cube [[stage_in]], uint vertex_id [[vertex_id]], 
         float3 to_orbs = centre - pose(s.orb_centre.xyz, 0, 0.0f, s);
         float shine = (0.8f + 1.2f * anger) * (1.0f - dying) * (0.35f + 0.65f * shade) * 0.16f / (1.0f + 7.0f * dot(to_orbs, to_orbs));
         out.color = base * shade * light * SOAK + VIOLET * shine;
+        if (s.cut.w > 0.0f) {
+            // where it was before it burst
+            float3 whole = pose(cube.at.xyz, limb, along, s);
+            float2 at = by_cut(whole, s);
+            if (abs(at.x) < 0.045f && at.y < mix(-1.4f, 1.4f, s.cut.w)) out.color = CUT_WHITE * (1.0f - dying);
+            world += parted(whole, s) + s.blow.xyz * (1.0f - (1.0f - dying) * (1.0f - dying)) * (0.5f + 0.9f * h);
+        }
     }
     out.local = local;
     out.position = camera.projection * camera.view * float4(world, 1.0f);

@@ -258,7 +258,13 @@ pub const DYING_SHOWN: f32 = 0.8 // seconds an entry stays after it died
 pub const BURNT_SHOWN: f32 = 1.6 // the same after burning away, which is slower
 pub const COMBAT_REACH: f32 = 3.0
 pub const OVERHEAT_TIME: f32 = 20.0 // seconds an overheated drill neither digs nor kills
-pub const SWING_TIME: f32 = 0.35 // seconds of one swing of the blade
+// The blade's swing, in seconds from the press. The owner judges its feel: these, and the poses in model.blood, are what to tune.
+pub const SWING_WINDUP: f32 = 0.12 // drawn up and back until here
+pub const SWING_CONTACT: f32 = 0.16 // the kill
+pub const SWING_CUT_END: f32 = 0.20
+pub const SWING_TIME: f32 = 0.6
+pub const SWING_BITE: f32 = 0.08 // blade and target stand still this long after a hit, which then takes longer
+pub const CUT_TIME: f32 = 0.33 // from the blow until the two halves burst, the bite included
 priv const GUARD_RANGE: f32 = 4.0
 
 @derive(Copy, Eq, Show)
@@ -282,6 +288,7 @@ pub struct Specter {
     pub seed: u32 = 0 // its own look, and no other's
     pub held: bool = false // a capture's: stays just as it was put
     pub death_heard: bool = false // its death has been played, or passed over
+    pub cut: V3 = V3 {} // the look of the player whose blade killed it; zero for any other
     // Only specter.blood uses what follows.
     pub to: Cell = Cell {} // the cell it is making for
     pub from: Cell = Cell {} // the one it drifted out of
@@ -330,11 +337,19 @@ pub struct Combat {
     pub off_target: f32 = 0.0
     pub hot: f32 = 0.0 // seconds of overheating left
     pub since_kill: f32 = 0.0
-    pub swing: f32 = 0.0 // seconds of the blade's swing left
+    pub swinging: bool = false // the blade
+    pub swing: f32 = 0.0 // seconds since the press
+    pub struck: u32 = 0 // the seed of the one that the press picked, 0 for none
+    pub at_seal: bool = false // the press picked the seal
+    pub bit: bool = false // the blow landed on something
     pub streak: i32 = 0
     pub tier: i32 = 0
     pub swing_held: bool = false // the swing stands still, for captures
 }
+
+/// What the blade hit in a frame.
+@derive(Copy, Eq, Show)
+pub enum Blow { Nothing, Specter, Seal }
 
 @derive(Copy, Eq, Show)
 pub enum Fight { Nothing, Drilling, Killed, Overheated }

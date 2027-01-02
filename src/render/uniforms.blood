@@ -46,17 +46,19 @@ pub fn uniform_tint(tint: V3, heat: f32) -> [f32; 4] {
     [std.f32.min(tint.x, 1.0), std.f32.min(tint.y, 1.0), std.f32.min(tint.z, 1.0), heat]
 }
 
-// How far through its death, 0..1.
-priv fn specter_dissolved(s: Specter) -> f32 {
-    if s.mood != .Dying { return 0.0 }
-    std.f32.min(s.dying / (if s.burn >= BURN_TIME { BURNT_SHOWN } else { DYING_SHOWN }), 1.0)
+// How far the blade's line is open across one that was cut, and its two halves apart, each 0 to 1. They stay whole in the bite.
+priv fn specter_parted(s: Specter) -> (f32, f32) {
+    if s.cut == (V3 {}) { return (0.0, 0.0) }
+    let t = clampf((s.dying - SWING_BITE) / (CUT_TIME - SWING_BITE), 0.0, 1.0)
+    (clampf(s.dying / (SWING_BITE / 2.0), 0.01, 1.0), t * t * (3.0 - 2.0 * t))
 }
 
-/// foot.xyz, yaw; anger, burn, lunge, dying; time, flicker, 0, 0; orb_centre.xyz, 0; then xyz and radius of the 13 orbs.
-pub fn uniform_specter(s: Specter, game_time: f32) -> [f32; 68] {
+/// foot.xyz, yaw; anger, burn, lunge, dying; time, flicker, 0, 0; orb_centre.xyz, 0; then xyz and radius of the 13 orbs;
+/// the normal of the blade's cut, how far its line is open; the look at the blow, how far the halves are apart.
+pub fn uniform_specter(s: Specter, game_time: f32) -> [f32; 76] {
     let orbs = shroud_orbs(game_time, s.anger, s.seed)
-    let gone = specter_dissolved(s)
-    let out: [f32; 68] = [0.0; 68]
+    let gone = s.dissolved()
+    let out: [f32; 76] = [0.0; 76]
     out[0] = s.position.x
     out[1] = s.position.y
     out[2] = s.position.z
@@ -80,5 +82,19 @@ pub fn uniform_specter(s: Specter, game_time: f32) -> [f32; 68] {
     out[12] = mean.x
     out[13] = mean.y
     out[14] = mean.z
+    let (open, apart) = specter_parted(s)
+    if open > 0.0 {
+        // The blade's plane holds the look, and the way from the upper left to the lower right.
+        let right = s.cut.cross(v3(0.0, 1.0, 0.0)).normalize()
+        let normal = right.add(right.cross(s.cut)).normalize()
+        out[68] = normal.x
+        out[69] = normal.y
+        out[70] = normal.z
+        out[71] = open
+        out[72] = s.cut.x
+        out[73] = s.cut.y
+        out[74] = s.cut.z
+        out[75] = apart
+    }
     out
 }

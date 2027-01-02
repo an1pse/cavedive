@@ -36,8 +36,8 @@ priv fn sound_event_volume(s: Sound) -> f32 {
         .SpecterHit => 0.9
         .SpecterDie => 1.2
         .Overheat => 0.7
-        .BladeSwing => 0.35
-        .BladeKill => 0.12
+        .BladeSwing => 0.45
+        .BladeKill => 1.3
     }
 }
 
@@ -57,6 +57,8 @@ priv const CLIMB_RUNG: f32 = 0.7 // blocks climbed between two sounds
 priv const CROUCH_STEP_GAIN: f32 = 0.3 // what steps and rungs keep of their level crouched
 priv const HUM_WORST: f32 = 0.78 // times the hum's own speed, at the worst corruption
 priv const BEAM_RELEASE: f32 = 0.15 // seconds the beam's hum takes to fade out
+priv const HUSH_TIME: f32 = 1.3 // seconds the cave's tone is gone after a blow of the blade
+priv const HUSH_EASE: f32 = 0.3 // at the end of which it comes back
 priv const LOST_HOLD: f32 = 2.0 // seconds of silence after losing: the thud, then about a second of nothing
 
 pub const SPECTER_VOICES: u64 = 3 // specters that have a voice at once
@@ -134,6 +136,7 @@ pub struct SoundRules {
     priv step_acc: f32 = 0.0
     priv climb_acc: f32 = 0.0
     priv lost_hold: f32 = 0.0
+    priv hush: f32 = 0.0 // seconds until the cave's tone is back
     priv machine_at: Option<V3> = .None
 }
 
@@ -215,6 +218,7 @@ pub fn SoundRules.reset(mut r: SoundRules, w: World, seed: u32) {
     r.step_acc = 0.0
     r.climb_acc = 0.0
     r.lost_hold = 0.0
+    r.hush = 0.0
     r.next_distant = fma(DISTANT_MAX_WAIT - DISTANT_MIN_WAIT, r.random(), DISTANT_MIN_WAIT)
     r.machine_at = if w.has_machine { .Some(w.machine_light.to_v3()) } else { .None }
 }
@@ -325,7 +329,7 @@ pub fn SoundRules.hear_specters(mut r: SoundRules, bank: SoundBank, mut s: Spect
         let heard = SoundHeard { away: d, near: NearSpecter { at, anger: p.anger, seed: p.seed } }
         if p.mood != .Dying {
             if d < MAX_HUNT { sound_keep_nearest(mut live, move heard) }
-        } else if !p.death_heard {
+        } else if !p.death_heard && p.dying >= p.whole_for() {
             p.death_heard = true
             if d < MAX_HUNT { sound_keep_nearest(mut dead, move heard) }
         }
@@ -347,7 +351,9 @@ pub fn SoundRules.update(mut r: SoundRules, bank: SoundBank, f: SoundFrame) {
     let faint = fma(1.0 - DARK_FLOOR, dark, DARK_FLOOR)
 
     let cave = r.cave
-    r.keep_loop(bank, mut cave, .CaveTone, faint * q, .None)
+    r.hush = std.f32.max(r.hush - f.dt, 0.0)
+    let tone = clampf(1.0 - r.hush / HUSH_EASE, 0.0, 1.0)
+    r.keep_loop(bank, mut cave, .CaveTone, faint * q * tone, .None)
     r.cave = cave
     let breath = r.breath
     if 1.0 - dark > 0.01 { r.keep_loop(bank, mut breath, .Breath, (1.0 - dark) * q, .None) } else { r.stop_loop(mut breath) }
@@ -431,9 +437,13 @@ pub fn SoundRules.specter_died(mut r: SoundRules, bank: SoundBank, at: V3) {
 
 pub fn SoundRules.overheated(mut r: SoundRules, bank: SoundBank) { r.one_shot(bank, .Overheat, .Some(0), 1.0, .None) }
 
-/// One swing.
-pub fn SoundRules.blade(mut r: SoundRules, bank: SoundBank, killed: bool) {
-    r.one_shot(bank, if killed { .BladeKill } else { .BladeSwing }, .Some(0), 1.0, .None)
+/// The start of a swing: the air it cuts is heard as it crosses the view.
+pub fn SoundRules.blade_swung(mut r: SoundRules, bank: SoundBank) { r.one_shot(bank, .BladeSwing, .Some(0), 1.0, .None) }
+
+/// The blow landed. The cave falls silent for a moment.
+pub fn SoundRules.blade_struck(mut r: SoundRules, bank: SoundBank) {
+    r.one_shot(bank, .BladeKill, .Some(0), 1.0, .None)
+    r.hush = HUSH_TIME
 }
 
 /// The thud, then about a second with all else silent.

@@ -42,3 +42,16 @@ test "a specter's uniforms: its place, its mood, its clock, then its orbs" {
     assert gone[7] == 1.0
     for i in 0..SHROUD_ORBS { assert gone[19 + 4 * i] == 0.0 }
 }
+
+test "one that was cut has the blade's plane behind its orbs, and any other has zeros" {
+    let s = Specter { position: V3 {}, mood: .Dying, dying: 0.2 }
+    let packed = uniform_specter(s, 0.0)
+    for i in 68..76 { assert packed[i] == 0.0 }
+    s.cut = v3(0.0, 0.0, -1.0) // a look to the north: right is +x
+    packed = uniform_specter(s, 0.0)
+    assert std.f32.abs(packed[68] - 0.7071) < 0.001 && std.f32.abs(packed[69] - 0.7071) < 0.001 && packed[70] == 0.0
+    assert packed[71] == 1.0 && packed[74] == -1.0
+    assert packed[75] > 0.3 && packed[75] < 0.6 && packed[7] == 0.0 // sliding apart, not yet bursting
+    s.dying = 0.04
+    assert uniform_specter(s, 0.0)[75] == 0.0 // whole in the bite
+}

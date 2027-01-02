@@ -398,8 +398,8 @@ test "the fight's sounds: the beam, the overheating, the blade and a hit" {
     g.rules.trace.clear()
     g.run(f)
     sound_events_near(g.last_gain(.Beam), -1.0, 1e-5)
-    g.rules.blade(g.bank, false)
-    g.rules.blade(g.bank, true)
+    g.rules.blade_swung(g.bank)
+    g.rules.blade_struck(g.bank)
     g.rules.specter_hit(g.bank)
     assert g.count(.BladeSwing) == 1
     assert g.count(.BladeKill) == 1
@@ -416,4 +416,34 @@ test "the hum sinks and wavers as the machine fails" {
         high = std.f32.max(high, r)
     }
     assert low >= 0.7 && high <= 0.85 && high - low >= 0.04
+}
+
+test "the cave's tone is gone for a second after the blade's blow, and only then" {
+    let g = SoundEventRig.new(3)
+    let f = SoundFrame { dt: 0.1, dark: 1.0 }
+    g.frames(f, 3)
+    sound_events_near(g.last_gain(.CaveTone), 1.0, 0.001)
+    g.rules.blade_swung(g.bank)
+    g.run(f)
+    sound_events_near(g.last_gain(.CaveTone), 1.0, 0.001)
+    g.rules.blade_struck(g.bank)
+    for _ in 0..9 {
+        g.run(f)
+        assert g.last_gain(.CaveTone) == 0.0
+    }
+    g.frames(f, 5)
+    sound_events_near(g.last_gain(.CaveTone), 1.0, 0.001)
+}
+
+test "one that was cut is heard to die as it bursts" {
+    let g = SoundEventRig.new(3)
+    let s = Specters.new()
+    s.list.push(Specter { position: V3 {}, mood: .Dying, seed: 1, cut: v3(1.0, 0.0, 0.0) })
+    let f = SoundFrame { dt: 0.1 }
+    g.rules.hear_specters(g.bank, mut s, mut f)
+    assert g.count(.SpecterDie) == 0
+    s.list[0].dying = CUT_TIME
+    g.rules.hear_specters(g.bank, mut s, mut f)
+    g.rules.hear_specters(g.bank, mut s, mut f)
+    assert g.count(.SpecterDie) == 1
 }

@@ -271,29 +271,70 @@ pub fn held_beam_mvp(id: ModelId, aspect: f32, dx: f32, dy: f32, half_width: f32
 }
 
 // The blade stands upright in the lower left, mirrored from the picture so that its edge faces the middle, its grip cut off by
-// the screen's bottom edge. It is anchored at its grip's end and turns about that: the hand, which stays below the screen. A
-// swing carries the tip towards the crosshair and away, and is short enough to stay off the right hand. The anchor is as far
-// left as clears the HUD's bottom row at its widest in the default 1366x768 window. In 16:10 and 4:3 windows, and at larger
-// HUD scales, it covers the last counts of a full row: the owner prefers that to a blade near the middle.
+// the screen's bottom edge. It is anchored at its grip's end and turns about that: the hand. The anchor is as far left as clears
+// the HUD's bottom row at its widest in the default 1366x768 window. In 16:10 and 4:3 windows, and at larger HUD scales, it covers
+// the last counts of a full row: the owner prefers that to a blade near the middle.
 priv const BLADE_SIZE: f32 = 0.5 // blocks: a side of the picture, so some 1.4 times that from grip to tip
 priv const BLADE_TURN: f32 = -45.0 // degrees in the screen's plane, anticlockwise: stands the picture's diagonal up
 priv const BLADE_YAW: f32 = -20.0 // shows the thickness of the pixels
-priv const BLADE_AT: V3 = V3 { x: -0.48, y: -0.68, z: -1.0 }
-// At the middle of a swing, on top of the rest pose.
-priv const SWING_ROLL: f32 = -15.0
-priv const SWING_PITCH: f32 = -35.0
+
+/// Where the blade is: the grip's end in blocks from the eye, how far it is turned in the screen's plane, anticlockwise, and
+/// how far its tip is tilted back toward the eye, in degrees.
+@derive(Copy)
+priv struct BladePose {
+    at: V3
+    roll: f32 = 0.0
+    pitch: f32 = 0.0
+}
+
+// The swing's poses: a cut from the upper left through the crosshair to the lower right. Nearer the eye than at rest, the blade is
+// larger and the screen's edge still hides the grip.
+priv const BLADE_REST: BladePose = BladePose { at: V3 { x: -0.48, y: -0.68, z: -1.0 } }
+priv const BLADE_WOUND: BladePose = BladePose { at: V3 { x: -0.46, y: -0.47, z: -0.8 }, roll: 15.0, pitch: 20.0 }
+priv const BLADE_CONTACT: BladePose = BladePose { at: V3 { x: -0.30, y: -0.37, z: -0.6 }, roll: -42.0, pitch: -6.0 }
+priv const BLADE_THROUGH: BladePose = BladePose { at: V3 { x: 0.02, y: -0.37, z: -0.6 }, roll: -77.0, pitch: -10.0 }
+priv const BLADE_OUT: BladePose = BladePose { at: V3 { x: 0.5, y: -1.1, z: -0.7 }, roll: -135.0, pitch: -14.0 }
+priv const BLADE_BELOW: BladePose = BladePose { at: V3 { x: -0.48, y: -1.6, z: -1.0 }, roll: 10.0, pitch: 0.0 }
+priv const SWING_OUT: f32 = 0.3 // on the swing's clock: out of view from here
+priv const SWING_BACK: f32 = 0.36 // to here, where it starts to come up again
 
 // Corners of the blade's picture, which lies across it: the tip at the top left, the grip's end at the bottom right.
 pub const BLADE_TIP: V3 = V3 { x: -0.5, y: 1.0, z: 0.0 }
 pub const BLADE_END: V3 = V3 { x: 0.5, y: 0.0, z: 0.0 }
 
-/// As held_mvp, for the blade's mesh. swing: 0 at rest .. 1 at the end of the arc, both the rest pose.
-pub fn blade_mvp(aspect: f32, dx: f32, dy: f32, swing: f32) -> Mat4 {
-    let s = sin(PI * swing) // out and back
+priv fn blade_between(a: BladePose, b: BladePose, t: f32) -> BladePose {
+    BladePose { at: a.at.add(b.at.sub(a.at).scale(t)), roll: fma(b.roll - a.roll, t, a.roll), pitch: fma(b.pitch - a.pitch, t, a.pitch) }
+}
+
+// Fast at first and slowing down, 0 to 1.
+priv fn blade_slowing(t: f32) -> f32 { 1.0 - (1.0 - t) * (1.0 - t) }
+
+priv fn blade_pose(aspect: f32, clock: f32) -> BladePose {
+    // Those on the left keep to the window's left. The cut is about the crosshair, in every window.
+    let rest = BladePose { at: held_anchor(BLADE_REST.at, aspect), ..BLADE_REST }
+    let wound = BladePose { at: held_anchor(BLADE_WOUND.at, aspect), ..BLADE_WOUND }
+    let below = BladePose { at: held_anchor(BLADE_BELOW.at, aspect), ..BLADE_BELOW }
+    if !(clock > 0.0) || clock >= SWING_TIME { return rest }
+    if clock < SWING_WINDUP { return blade_between(rest, wound, blade_slowing(clock / SWING_WINDUP)) }
+    if clock < SWING_CONTACT {
+        let t = (clock - SWING_WINDUP) / (SWING_CONTACT - SWING_WINDUP)
+        return blade_between(wound, BLADE_CONTACT, t * t) // fastest at the crosshair
+    }
+    if clock < SWING_CUT_END {
+        return blade_between(BLADE_CONTACT, BLADE_THROUGH, blade_slowing((clock - SWING_CONTACT) / (SWING_CUT_END - SWING_CONTACT)))
+    }
+    if clock < SWING_OUT { return blade_between(BLADE_THROUGH, BLADE_OUT, (clock - SWING_CUT_END) / (SWING_OUT - SWING_CUT_END)) }
+    if clock < SWING_BACK { return below }
+    blade_between(below, rest, blade_slowing((clock - SWING_BACK) / (SWING_TIME - SWING_BACK)))
+}
+
+/// As held_mvp, for the blade's mesh. clock: Combat.swing_clock.
+pub fn blade_mvp(aspect: f32, dx: f32, dy: f32, clock: f32) -> Mat4 {
+    let pose = blade_pose(aspect, clock)
     let model = Mat4.identity()
-        .translate(held_anchor(BLADE_AT, aspect))
-        .rotate(radians(SWING_ROLL) * s, v3(0.0, 0.0, 1.0))
-        .rotate(radians(SWING_PITCH) * s, v3(1.0, 0.0, 0.0))
+        .translate(pose.at)
+        .rotate(radians(pose.roll), v3(0.0, 0.0, 1.0))
+        .rotate(radians(pose.pitch), v3(1.0, 0.0, 0.0))
         .rotate(radians(BLADE_YAW), v3(0.0, 1.0, 0.0))
         .scale(v3(BLADE_SIZE, BLADE_SIZE, BLADE_SIZE))
         .rotate(PI, v3(0.0, 1.0, 0.0)) // half round, which mirrors the flat picture and keeps its winding

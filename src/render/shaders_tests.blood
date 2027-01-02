@@ -5,7 +5,7 @@ test "every shader source is pinned, byte for byte" {
     assert shader_text_hash(voxel_fragment_source()) == 0x41ac3c87e846693f
     assert shader_text_hash(held_vertex_source()) == 0x63a2acac72573517
     assert shader_text_hash(held_fragment_source()) == 0x1d3e27b243fec8b1
-    assert shader_text_hash(specter_vertex_source()) == 0xa85a96b5063c458
+    assert shader_text_hash(specter_vertex_source()) == 0x5efa32b5acf57e3c
     assert shader_text_hash(specter_fragment_source()) == 0x3c06c8d743f8a364
     assert shader_text_hash(ui_vertex_source()) == 0x9078579605814382
     assert shader_text_hash(ui_fragment_source()) == 0x3f1f50288aa70a80

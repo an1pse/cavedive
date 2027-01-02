@@ -18,11 +18,11 @@ priv const SHOT_FRAMES: i32 = 30 // how many frames a capture draws before it is
 ///   CAVEDIVE_BEACON_DEMO=1             with CAVEDIVE_SHOT: three beacons, colours 0 to 2, on the floor of the machine's room
 ///   CAVEDIVE_OBJECT_DEMO=1             with CAVEDIVE_SHOT: a lamp, a cache of 3 units and a beacon on the floor of the machine's room
 ///   CAVEDIVE_MENU=machine|sentence|pause|settings  with CAVEDIVE_SHOT: start with that screen open
-///   CAVEDIVE_SPECTER="x,y,z,yaw,calm|hunting|burning|dying"  with CAVEDIVE_SHOT: one specter with its foot there, held still
+///   CAVEDIVE_SPECTER="x,y,z,yaw,calm|hunting|burning|dying|cut"  with CAVEDIVE_SHOT: one specter with its foot there, held still
 ///                                      in that state. A capture holds no other.
 ///   CAVEDIVE_HOT=<0..1>                with CAVEDIVE_SHOT: the drill overheated, with this much of its cooling left
 ///   CAVEDIVE_BEAM=1                    with CAVEDIVE_SHOT: the drill's beam is on, as if it dug what is under the crosshair
-///   CAVEDIVE_BLADE=1|swing             with CAVEDIVE_SHOT: the Severance Blade is owned; swing: held halfway through a swing
+///   CAVEDIVE_BLADE=1|windup|contact|through  with CAVEDIVE_SHOT: the Severance Blade is owned, and its swing held there
 ///   CAVEDIVE_TURNED_IN=<0..499>        with CAVEDIVE_SHOT: agate turned in, of the quota of 500
 ///   CAVEDIVE_CREDITS=<0..9999999>      with CAVEDIVE_SHOT
 ///   CAVEDIVE_CARRIED=<0..60>           with CAVEDIVE_SHOT: agate in the pack, which is the smallest that holds it
@@ -167,7 +167,7 @@ priv fn capture_specter(mut s: Sim, text: str) -> bool {
         "calm" => .Some((Mood.Calm, 0.0, 0.0, 0.0))
         "hunting" => .Some((Mood.Hunting, 1.0, 0.0, 0.0))
         "burning" => .Some((Mood.Hunting, 1.0, 2.0, 0.0))
-        "dying" => .Some((Mood.Dying, 1.0, 0.0, 0.3))
+        "dying" | "cut" => .Some((Mood.Dying, 1.0, 0.0, 0.3))
         _ => .None
     }
     let .Some((mood, anger, burn, dying)) = state else { return false }
@@ -177,6 +177,7 @@ priv fn capture_specter(mut s: Sim, text: str) -> bool {
     s.specters.list[i].burn = burn
     s.specters.list[i].dying = dying
     s.specters.list[i].held = true
+    if parts[4] == "cut" { s.specters.list[i].cut = v3(-cos(radians(n[3])), 0.0, -sin(radians(n[3]))) } // by someone it faces
     true
 }
 
@@ -222,11 +223,17 @@ priv fn App.capture_aids(mut a: App) needs { std.sys.Env } fails { CaptureRefuse
         a.sim.combat.hot = hot * OVERHEAT_TIME
     }
     if std.sys.Env.var("CAVEDIVE_BLADE") is .Some(blade) {
-        if blade == "swing" {
-            a.sim.combat.swing = SWING_TIME / 2.0
+        let at: Option<f32> = match blade {
+            "1" => .None
+            "windup" => .Some(SWING_WINDUP)
+            "contact" => .Some(SWING_CONTACT)
+            "through" => .Some(SWING_CUT_END)
+            _ => fail CaptureRefused { why: "CAVEDIVE_BLADE must be 1, windup, contact or through" }
+        }
+        if at is .Some(clock) {
+            a.sim.combat.swinging = true
+            a.sim.combat.swing = clock
             a.sim.combat.swing_held = true
-        } else if blade != "1" {
-            fail CaptureRefused { why: "CAVEDIVE_BLADE must be 1 or swing" }
         }
         a.sim.game.has_blade = true
     }
@@ -241,7 +248,7 @@ priv fn App.capture_aids(mut a: App) needs { std.sys.Env } fails { CaptureRefuse
     while a.sim.game.carried > a.sim.game.capacity() { a.sim.game.pack_tier += 1 }
     if std.sys.Env.var("CAVEDIVE_SPECTER") is .Some(text) {
         if !capture_specter(mut a.sim, text) {
-            fail CaptureRefused { why: "CAVEDIVE_SPECTER must be \"x,y,z,yaw,calm|hunting|burning|dying\"" }
+            fail CaptureRefused { why: "CAVEDIVE_SPECTER must be \"x,y,z,yaw,calm|hunting|burning|dying|cut\"" }
         }
     }
     a.capture_menu()?

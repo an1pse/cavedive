@@ -62,6 +62,7 @@ pub fn App.edit_update(mut a: App, dt: f32) needs { Sdl, Gpu, std.sys.Stdio } {
     if !pressed { a.edit.dig_ready = true }
     let held = pressed && a.edit.dig_ready
     a.sim.combat.step(a.sim.game, dt)
+    if blade_step(mut a.sim, dt) != .Nothing { a.rules.blade_struck(a.audio.bank) }
     let eye = a.sim.camera.position
     let front = a.sim.camera.front
     let drill = a.sim.game.held == .Tool
@@ -113,9 +114,7 @@ pub fn App.on_mouse_button(mut a: App, button: u8) needs { Gpu, std.sys.Stdio } 
     if right && a.sim.game.has_blade {
         let aimed = specter_aimed(a.sim, a.sim.camera.position, a.sim.camera.front, COMBAT_REACH, 0)
         if aimed.is_some() || a.sim.game.held == .Tool {
-            let swings = a.sim.combat.swing <= 0.0 // none starts while one is under way
-            let struck = blade_strike(mut a.sim, aimed)
-            if swings { a.rules.blade(a.audio.bank, struck) }
+            if blade_press(mut a.sim, aimed, false) { a.rules.blade_swung(a.audio.bank) }
             return
         }
     }

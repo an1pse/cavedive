@@ -5,6 +5,10 @@ namespace cave
 priv const DRILL_KILL_TIME: f32 = 1.5 // on target, at every tier
 priv const OFF_TARGET_TIME: f32 = 0.3 // looking away this long keeps the progress
 priv const STREAK_TIME: f32 = 20.0 // kills this close together are in a row
+priv const KICK_RISE: f32 = 0.03 // seconds: a hit throws the view within this
+priv const KICK_SETTLE: f32 = 0.32 // and it comes back over this
+priv const DIP_END: f32 = 0.52 // on the swing's clock: the right hand is up again
+priv const DIP_RISE: f32 = 0.2 // having come up over this
 
 /// The living specter under the look within `reach`, the one with seed `keep` before any nearer one.
 pub fn specter_aimed(s: Sim, eye: V3, front: V3, reach: f32, keep: u32) -> Option<u64> {
@@ -38,10 +42,9 @@ pub fn specter_aimed(s: Sim, eye: V3, front: V3, reach: f32, keep: u32) -> Optio
 
 pub fn Combat.reset(mut c: Combat) { c = Combat {} }
 
-/// Time passing: heat, streak, swing; a new tool tier cools it.
+/// Time passing: heat and streak; a new tool tier cools it.
 pub fn Combat.step(mut c: Combat, g: Game, dt: f32) {
     c.since_kill += dt
-    if !c.swing_held { c.swing = std.f32.max(c.swing - dt, 0.0) }
     if c.tier != g.tool_tier { // a new drill comes cool
         c.tier = g.tool_tier
         c.hot = 0.0
@@ -96,12 +99,68 @@ pub fn drill_fight(mut s: Sim, aimed: Option<u64>, held: bool, dt: f32) -> Fight
     .Overheated // overheating kills too
 }
 
-/// Whether it struck one; starts the swing unless one is under way.
-pub fn blade_strike(mut s: Sim, aimed: Option<u64>) -> bool {
-    if s.combat.swing > 0.0 { return false }
-    s.combat.swing = SWING_TIME
-    let .Some(i) = aimed else { return false }
-    if s.specters.list[i].mood == .Dying { return false }
-    specter_kill(mut s, i, .Blade)
+/// Starts a swing, unless one is under way. The blow falls at SWING_CONTACT, on what is aimed at now, wherever it is by then.
+pub fn blade_press(mut s: Sim, aimed: Option<u64>, at_seal: bool) -> bool {
+    if s.combat.swinging { return false }
+    s.combat.cancel_swing()
+    s.combat.swinging = true
+    if aimed is .Some(i) { s.combat.struck = s.specters.list[i].seed } else { s.combat.at_seal = at_seal }
     true
+}
+
+/// The blade comes to rest, and a blow still to fall never does.
+pub fn Combat.cancel_swing(mut c: Combat) {
+    c.swinging = false
+    c.swing = 0.0
+    c.struck = 0
+    c.at_seal = false
+    c.bit = false
+}
+
+priv fn blade_land(mut s: Sim) -> Blow {
+    if s.combat.at_seal { return .Seal }
+    for i in 0..s.specters.list.len() {
+        let p = s.specters.list[i]
+        if p.seed != s.combat.struck || p.mood == .Dying { continue } // something else may have killed it since
+        specter_kill(mut s, i, .Blade)
+        s.specters.list[i].cut = s.camera.front
+        return .Specter
+    }
+    .Nothing
+}
+
+/// Once a frame. The kill is made here. What a blow on the seal does is the caller's.
+pub fn blade_step(mut s: Sim, dt: f32) -> Blow {
+    if !s.combat.swinging || s.combat.swing_held { return .Nothing }
+    let before = s.combat.swing
+    s.combat.swing += dt
+    let blow: Blow = .Nothing
+    if before < SWING_CONTACT && s.combat.swing >= SWING_CONTACT {
+        blow = blade_land(mut s)
+        s.combat.bit = blow != .Nothing
+    }
+    if s.combat.swing >= SWING_TIME + (if s.combat.bit { SWING_BITE } else { 0.0 }) { s.combat.cancel_swing() }
+    blow
+}
+
+/// Where in the swing the blade shows, 0 to SWING_TIME. It stands still while it bites.
+pub fn Combat.swing_clock(c: Combat) -> f32 {
+    if !c.bit || c.swing <= SWING_CONTACT { return c.swing }
+    std.f32.max(c.swing - SWING_BITE, SWING_CONTACT)
+}
+
+/// How far a hit has the view thrown along the cut, 0 to 1.
+pub fn Combat.swing_kick(c: Combat) -> f32 {
+    if !c.bit { return 0.0 }
+    let since = c.swing - SWING_CONTACT
+    if since < KICK_RISE { return since / KICK_RISE }
+    let left = std.f32.max(1.0 - (since - KICK_RISE) / KICK_SETTLE, 0.0)
+    left * left
+}
+
+/// How far down the right hand is, out of the blade's way, 0 to 1.
+pub fn Combat.swing_dip(c: Combat) -> f32 {
+    let at = c.swing_clock()
+    let t = clampf(std.f32.min(at / SWING_WINDUP, (DIP_END - at) / DIP_RISE), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
 }

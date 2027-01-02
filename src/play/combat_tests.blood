@@ -160,7 +160,7 @@ test "a drill kill calls the others, a blade kill doesn't" {
         combat_test_spawn(mut s, 122.0)
         combat_test_spawn(mut s, 132.0)
         if blade == 1 {
-            assert blade_strike(mut s, .Some(0))
+            assert combat_test_blade(mut s, .Some(0)) == .Specter
         } else {
             assert combat_test_fight(mut s, .Some(0), 1.6) == .Overheated
         }
@@ -169,23 +169,112 @@ test "a drill kill calls the others, a blade kill doesn't" {
     }
 }
 
-test "the blade strikes once a swing, and pays nothing" {
+// A press at what is aimed at, and the swing up to just after the blow.
+priv fn combat_test_blade(mut s: Sim, aimed: Option<u64>) -> Blow {
+    assert blade_press(mut s, aimed, false)
+    combat_test_swing(mut s, 0.2)
+}
+
+// The last blow in these seconds.
+priv fn combat_test_swing(mut s: Sim, seconds: f32) -> Blow {
+    let last: Blow = .Nothing
+    for _ in 0..std.f32.round(seconds / CT_DT).to_i32() {
+        let blow = blade_step(mut s, CT_DT)
+        if blow != .Nothing { last = blow }
+    }
+    last
+}
+
+test "the blow falls at the contact, on the one that the press picked, and pays nothing" {
     let s = Sim.new()
     combat_test_tunnel(mut s)
+    s.camera.front = CT_AHEAD
     combat_test_spawn(mut s, 102.5)
+    combat_test_spawn(mut s, 102.9)
     s.game.carried = 3
-    let at = combat_test_aimed(s)
-    assert blade_strike(mut s, at)
+    assert blade_press(mut s, combat_test_aimed(s), false)
+    assert combat_test_swing(mut s, 0.15) == .Nothing // wound up
+    assert s.specters.list[0].mood == .Calm
+    s.specters.list[0].position = v3(109.0, 29.55, 100.0) // out of reach, behind the other
+    assert combat_test_swing(mut s, 0.05) == .Specter
+    assert s.specters.list[0].mood == .Dying && s.specters.list[0].cut == CT_AHEAD
+    assert s.specters.list[1].mood == .Calm
     assert s.game.carried == 3
     assert s.specters.returns.len() == 0 // not queued to come back
+}
+
+test "one blow a swing, and none for what comes into its way later" {
+    let s = Sim.new()
+    combat_test_tunnel(mut s)
+    assert blade_press(mut s, .None, false)
     combat_test_spawn(mut s, 101.5)
-    assert !blade_strike(mut s, .Some(1)) // still swinging
-    assert s.specters.list[1].mood == .Calm
-    combat_test_rest(mut s, 0.4)
-    assert !blade_strike(mut s, .None)
-    assert s.combat.swing > 0.0
-    combat_test_rest(mut s, 0.4)
-    assert blade_strike(mut s, .Some(1))
+    assert !blade_press(mut s, .Some(0), false) // still swinging
+    assert combat_test_swing(mut s, 0.58) == .Nothing
+    assert s.combat.swinging && s.specters.list[0].mood == .Calm
+    let _ = combat_test_swing(mut s, 0.04)
+    assert !s.combat.swinging
+    // A blow that never falls: the player was lost in the wind-up.
+    assert blade_press(mut s, .Some(0), false)
+    let _ = combat_test_swing(mut s, 0.1)
+    s.combat.cancel_swing()
+    assert combat_test_swing(mut s, 0.5) == .Nothing && s.specters.list[0].mood == .Calm
+    // Nor on one that something else has killed.
+    assert blade_press(mut s, .Some(0), false)
+    specter_kill(mut s, 0, .Light)
+    assert combat_test_swing(mut s, 0.2) == .Nothing && !s.combat.bit
+    assert s.specters.list[0].cut == V3 {}
+}
+
+test "a hit bites: blade still, view thrown, hand out of the way; a miss only sweeps" {
+    for hit in [false, true] {
+        let s = Sim.new()
+        combat_test_tunnel(mut s)
+        combat_test_spawn(mut s, 102.5)
+        assert blade_press(mut s, if hit { .Some(0) } else { .None }, false)
+        let still: i32 = 0
+        let frames: i32 = 0
+        let thrown: f32 = 0.0
+        let dipped: f32 = 0.0
+        let before: f32 = -1.0
+        while s.combat.swinging {
+            frames += 1
+            assert frames < 100
+            if s.combat.swing_clock() == before { still += 1 }
+            before = s.combat.swing_clock()
+            assert before <= SWING_TIME && s.combat.swing_kick() >= 0.0 && s.combat.swing_kick() <= 1.0
+            if before < SWING_CONTACT { assert s.combat.swing_kick() == 0.0 }
+            if before > 0.55 { assert s.combat.swing_kick() < 0.02 && s.combat.swing_dip() == 0.0 }
+            thrown = std.f32.max(thrown, s.combat.swing_kick())
+            dipped = std.f32.max(dipped, s.combat.swing_dip())
+            let _ = blade_step(mut s, 0.01)
+        }
+        assert dipped == 1.0
+        assert s.combat.swing_kick() == 0.0 && s.combat.swing_dip() == 0.0 && s.combat.swing_clock() == 0.0
+        if hit {
+            assert still >= 6 && still <= 8 && thrown > 0.7
+            assert frames >= 67 && frames <= 69
+        } else {
+            assert still == 0 && thrown == 0.0
+            assert frames >= 59 && frames <= 61
+        }
+    }
+}
+
+test "one that was cut falls apart before it bursts, and stays as much longer" {
+    let s = Sim.new()
+    combat_test_tunnel(mut s)
+    s.camera.front = CT_AHEAD
+    combat_test_spawn(mut s, 102.5)
+    assert combat_test_blade(mut s, .Some(0)) == .Specter
+    let f = SpecterFrame { dt: 0.01, feet: CT_STAND }
+    for _ in 0..30 { let _ = specters_update(mut s, f) }
+    assert s.specters.list[0].dissolved() == 0.0
+    for _ in 0..43 { let _ = specters_update(mut s, f) }
+    combat_test_near(s.specters.list[0].dissolved(), 0.5, 0.03)
+    for _ in 0..38 { let _ = specters_update(mut s, f) }
+    assert s.specters.list.len() == 1
+    for _ in 0..5 { let _ = specters_update(mut s, f) }
+    assert s.specters.list.len() == 0
 }
 
 @derive(Copy)

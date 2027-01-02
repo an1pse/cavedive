@@ -440,6 +440,15 @@ priv fn specter_live(mut s: Sim, mut p: Specter, i: u64, f: SpecterFrame, temper
     SpecterStep {}
 }
 
+/// Seconds from its death until it bursts: only one that was cut in two waits.
+pub fn Specter.whole_for(p: Specter) -> f32 { if p.cut == (V3 {}) { 0.0 } else { CUT_TIME } }
+
+/// How far through its bursting, 0 to 1.
+pub fn Specter.dissolved(p: Specter) -> f32 {
+    if p.mood != .Dying { return 0.0 }
+    clampf((p.dying - p.whole_for()) / (if p.burn >= BURN_TIME { BURNT_SHOWN } else { DYING_SHOWN }), 0.0, 1.0)
+}
+
 /// A wild one, for tests and captures; its index in the list, until the next update.
 pub fn specter_add(mut s: Sim, at: V3, mood: Mood) -> u64 {
     s.specters.next_seed = s.specters.next_seed.wrapping_add(1)
@@ -571,7 +580,7 @@ priv fn specter_sweep(mut s: Sim, player_feet: V3) {
         let p = s.specters.list[i]
         if p.held { continue }
         let done = if p.mood == .Dying {
-            p.dying >= (if p.burn >= BURN_TIME { BURNT_SHOWN } else { DYING_SHOWN })
+            p.dissolved() >= 1.0
         } else {
             !p.wild && p.mood == .Calm && cache_at(s, p.home).is_none()
                 && p.position.distance(player_feet) >= ORPHAN_RANGE

@@ -3,6 +3,7 @@ namespace cave
 // The eye's direction, from the mouse.
 
 priv const MOUSE_SENSITIVITY: f32 = 0.1
+priv const KICK_DEGREES: f32 = 1.5 // of a blow that lands
 
 priv fn camera_update_vectors(mut c: Camera) {
     let front = v3(
@@ -33,4 +34,15 @@ pub fn Camera.turn(mut c: Camera) {
     if c.pitch < -89.0 { c.pitch = -89.0 }
 
     camera_update_vectors(mut c)
+}
+
+/// As the world shows for a moment after the blade hits: turned to the lower right, along the cut. The aim stays where it is.
+pub fn Camera.thrown(c: Camera, kick: f32) -> Camera {
+    if !(kick > 0.0) { return c }
+    let side = tan(radians(KICK_DEGREES) * kick) / std.f32.sqrt(2.0)
+    let out = c
+    out.front = c.front.add(c.right.scale(side)).add(c.up.scale(-side)).normalize()
+    out.right = out.front.cross(v3(0.0, 1.0, 0.0)).normalize()
+    out.up = out.right.cross(out.front).normalize()
+    out
 }
