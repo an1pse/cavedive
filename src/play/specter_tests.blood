@@ -23,7 +23,7 @@ priv fn specter_test_rock(mut s: Sim) {
 priv fn specter_test_ready(mut s: Sim) {
     s.light.init()
     light_rebuild_all(mut s.light, s.world)
-    s.flood.reach_fill(s.world, cell(0, 0, 0))
+    s.flood.forget()
 }
 
 // A tunnel 1 wide and 2 high along x from 100 to x1, at y 30, z 100.
@@ -93,32 +93,60 @@ priv fn specter_test_cache(mut s: Sim, at: Cell, units: i32) {
     specter_test_put(mut s, at.x, at.y, at.z, CACHE)
 }
 
-test "the wild ones are placed in the dark, apart, the same for a seed; a cleared list stays clear" {
-    let s = Sim.new()
+// Where one may come: in the dark, 32 to 56 steps from the player, out of view, and not by the room.
+priv fn specter_test_well_placed(s: Sim, p: Specter, feet: V3) -> bool {
+    let c = block_containing(v3(p.position.x, p.position.y + 0.45, p.position.z))
+    let eye = v3(feet.x, feet.y + EYE_HEIGHT, feet.z)
+    let to = v3(p.position.x, p.position.y + SPECTER_HEIGHT / 2.0, p.position.z).sub(eye)
+    let steps = s.flood.reach_steps(c) ?? 0
+    p.wild && p.mood == .Calm && steps >= 32 && steps <= 56 && !territory_claimed(s.light, s.world, c.x, c.y, c.z)
+        && specter_test_to_room(s.world, p.position) >= 24.0
+        && s.world.raycast_solid(eye, to.normalize(), to.norm()).is_some()
+}
+
+// The real cave, and the player at the spawn point.
+priv fn specter_test_cave(mut s: Sim) -> V3 {
     s.world.generate(WORLD_SEED)
     s.light.init()
     light_rebuild_all(mut s.light, s.world)
     s.game = Game.fresh()
-    let spawn_at = spawn_point()
-    specters_reset(mut s, 7, spawn_at)
-    assert s.specters.list.len() == SPECTERS_WILD.to_u64()
-    let first: Vec<V3> = []
-    for i in 0..s.specters.list.len() {
-        let p = s.specters.list[i]
-        let x = block_coord(p.position.x)
-        let y = block_coord(p.position.y + 0.45)
-        let z = block_coord(p.position.z)
-        assert s.flood.reach_has(cell(x, y, z))
-        assert !territory_claimed(s.light, s.world, x, y, z)
-        assert specter_test_to_room(s.world, p.position) >= 24.0
-        assert p.position.distance(spawn_at) >= 24.0
-        assert p.wild && p.mood == .Calm
-        for j in 0..i { assert p.seed != s.specters.list[j].seed }
-        first.push(p.position)
+    spawn_point()
+}
+
+// Where the feet are `legs` times 64 steps on, each time as far from the room as that leads.
+priv fn specter_test_far_off(mut s: Sim, legs: i32) -> V3 {
+    let at = block_containing(spawn_point())
+    for _ in 0..legs {
+        s.flood.reach_fill(s.world, at)
+        let best: f32 = 0.0
+        for i in s.flood.cells {
+            let c = cell_from_index(i.to_u64())
+            let d = c.to_v3().distance(spawn_point())
+            if d > best && s.world.blocks_player(c.x, c.y - 1, c.z) { best = d; at = c }
+        }
     }
-    specters_reset(mut s, 7, spawn_at)
-    assert s.specters.list.len() == SPECTERS_WILD.to_u64()
-    for i in 0..s.specters.list.len() { specter_test_near(s.specters.list[i].position.distance(first[i]), 0.0, 0.0) }
+    specter_test_feet(at.x, at.y, at.z)
+}
+
+test "the wild ones are placed around the player, the same for a seed; a cleared list stays clear" {
+    let s = Sim.new()
+    let spawn_at = specter_test_cave(mut s)
+    for legs in 0i32..4 {
+        let feet = if legs == 0 { spawn_at } else { specter_test_far_off(mut s, legs) }
+        s.specters.wanted = SPECTERS_WORST
+        specters_reset(mut s, 7, feet)
+        assert s.specters.list.len() == SPECTERS_WORST.to_u64()
+        let first: Vec<V3> = []
+        for i in 0..s.specters.list.len() {
+            let p = s.specters.list[i]
+            assert specter_test_well_placed(s, p, feet)
+            for j in 0..i { assert p.seed != s.specters.list[j].seed }
+            first.push(p.position)
+        }
+        specters_reset(mut s, 7, feet)
+        assert s.specters.list.len() == SPECTERS_WORST.to_u64()
+        for i in 0..s.specters.list.len() { specter_test_near(s.specters.list[i].position.distance(first[i]), 0.0, 0.0) }
+    }
     s.specters.clear_all()
     let _ = specter_test_run(mut s, spawn_at, 0.0, 2.0)
     assert s.specters.list.len() == 0
@@ -360,7 +388,8 @@ test "claimed light slows it and burns it away, and pays nothing" {
 test "a wild one comes back later and far off, and a drill kill calls the near" {
     let s = Sim.new()
     specter_test_rock(mut s)
-    specter_test_air_box(mut s.world, 250, 45, 256, 310, 46, 256) // joined to the spawn point
+    specter_test_air_box(mut s.world, 250, 45, 256, 280, 46, 256)
+    specter_test_air_box(mut s.world, 280, 45, 256, 280, 46, 310) // round a corner, out of view
     specter_test_ready(mut s)
     s.specters.wanted = 1
     specters_reset(mut s, 3, specter_test_feet(252, 45, 256))
@@ -373,8 +402,8 @@ test "a wild one comes back later and far off, and a drill kill calls the near" 
     s.game.game_time = 300.0
     let _ = specter_test_run(mut s, specter_test_feet(252, 45, 256), 0.0, 0.5)
     assert s.specters.list.len() == 1
-    assert s.specters.list[0].wild && s.specters.list[0].position.x >= 252.0 + 32.0
-    // No cell is free while the player is in the middle: it tries again.
+    assert specter_test_well_placed(s, s.specters.list[0], specter_test_feet(252, 45, 256))
+    // None is out of view while the player is at the corner: it tries again.
     specter_kill(mut s, 0, .Drill)
     s.game.game_time += 400.0
     let _ = specter_test_run(mut s, specter_test_feet(280, 45, 256), 0.0, 3.0)
@@ -575,65 +604,44 @@ test "the debug aid places one 12 steps off" {
     assert s.specters.list.len() == 0
 }
 
-test "the cave fills up to the number wanted, far from the player, and empties out of sight" {
+test "the number around the player is kept, and those left behind are replaced" {
     let s = Sim.new()
-    s.world.generate(WORLD_SEED)
-    s.light.init()
-    light_rebuild_all(mut s.light, s.world)
-    s.game = Game.fresh()
-    let feet = spawn_point()
+    let feet = specter_test_cave(mut s)
     specters_reset(mut s, 7, feet)
-    assert specter_test_living(s) == 60
-    let last = s.specters.next_seed
+    assert specter_test_living(s) == SPECTERS_WILD.to_u64()
 
-    s.specters.wanted = 75
-    let _ = specter_test_run(mut s, feet, 0.0, 1.0)
-    assert specter_test_living(s) == 75
-    for p in s.specters.list {
-        if p.seed <= last { continue }
-        assert p.wild && p.mood == .Calm && p.position.distance(feet) >= 31.0 // it may have drifted a little
+    s.specters.wanted = 12
+    for _ in 0..30 {
+        let last = s.specters.next_seed
+        let _ = specter_test_step(mut s, feet, 0.0, ST_DT)
+        for p in s.specters.list { assert p.seed <= last || specter_test_well_placed(s, p, feet) }
     }
+    assert specter_test_living(s) == 12
 
     // One killed by the drill counts as present until it is due back.
     specter_kill(mut s, 0, .Drill)
     let _ = specter_test_run(mut s, feet, 0.0, 2.0)
-    assert specter_test_living(s) == 74 && s.specters.returns.len() == 1
+    assert specter_test_living(s) == 11 && s.specters.returns.len() == 1
 
-    // Fewer wanted: first the one that is due back, then the farthest calm ones.
-    let near: Vec<u32> = []
-    let hunter = s.specters.list[0].seed
-    s.specters.list[0].mood = .Searching
-    for p in s.specters.list {
-        if p.position.distance(feet) < 60.0 { near.push(p.seed) }
-    }
-    s.specters.wanted = 60
+    // Fewer wanted: the one due back stays away, and none that is there goes.
+    s.specters.wanted = 4
     let _ = specter_test_run(mut s, feet, 0.0, 1.0)
-    assert s.specters.returns.len() == 0
-    assert specter_test_living(s) == std.num.max(60, near.len())
-    near.push(hunter)
-    for seed in near {
-        let found = false
-        for p in s.specters.list { found = found || p.seed == seed }
-        assert found
-    }
+    assert specter_test_living(s) == 11 && s.specters.returns.len() == 0
 
-    // None leaves within 64 blocks, however few are wanted.
-    let kept = s.specters.list[1]
-    let beside = v3(kept.position.x + 40.0, kept.position.y, kept.position.z)
-    s.specters.wanted = 0
-    let _ = specter_test_run(mut s, beside, 0.0, 2.0)
-    let found = false
-    for p in s.specters.list {
-        found = found || p.seed == kept.seed
-        assert p.mood != .Calm || p.position.distance(beside) < 65.0
-    }
-    assert found
+    // Far off, those left behind are gone, one that was hunting among them, and as many as are wanted are near.
+    s.specters.list[0].mood = .Searching
+    let last = s.specters.next_seed
+    let far = specter_test_far_off(mut s, 3)
+    assert far.distance(feet) > 100.0
+    let _ = specter_test_run(mut s, far, 0.0, 2.0)
+    assert specter_test_living(s) == 4
+    for p in s.specters.list { assert p.seed > last && p.position.distance(far) < 64.0 }
 }
 
 test "with no dark cell free, more are asked for once a second" {
     let s = Sim.new()
     specter_test_rock(mut s)
-    specter_test_air_box(mut s.world, 250, 45, 256, 270, 46, 256) // too short to be 32 from the player
+    specter_test_air_box(mut s.world, 250, 45, 256, 270, 46, 256) // too short to be 32 steps from the player
     specter_test_ready(mut s)
     s.specters.wanted = 0
     specters_reset(mut s, 3, specter_test_feet(256, 45, 256))

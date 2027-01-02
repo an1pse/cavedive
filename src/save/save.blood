@@ -20,6 +20,7 @@ priv const SAVE_MAGIC: [u8; 4] = b"CDSV"
 priv const SAVE_VERSION: u32 = 6
 priv const SAVE_OLDEST_VERSION: u32 = 2
 priv const OLD_TURNED_IN_MOST: i32 = 100 // so that the blade can still be earned
+priv const OLD_SPECTERS_MOST: i32 = 60 // left, in version 5
 priv const SAVE_EDIT_BYTES: u64 = 5
 priv const SAVE_CACHE_BYTES: u64 = 17
 priv const SAVE_OLD_CACHE_BYTES: u64 = 16 // before version 5
@@ -224,7 +225,7 @@ priv fn save_take_old_rest(bytes: [u8], mut at: u64, version: u32, mut g: Game, 
     if version < 5 { return .Some(()) }
     let blade = save_take_bool(bytes, mut at)?
     let left = save_take_i32(bytes, mut at)?
-    if left < 0 || left > SPECTERS_WILD { return .None }
+    if left < 0 || left > OLD_SPECTERS_MOST { return .None }
     if blade && g.credits >= 0 { g.credits = std.i32.saturating_add(g.credits, BLADE_COST) }
     .Some(())
 }

@@ -73,6 +73,7 @@ pub fn Light.new() -> Light {
 
 pub const FLOOD_RADIUS: i32 = 24
 pub const FLOOD_NONE: u8 = 255
+pub const REACH_STEPS: i32 = 64
 pub const FLOOD_POOL: u64 = 8
 
 /// Distances from one goal, up to FLOOD_RADIUS steps, in a cube around where the body fits.
@@ -87,8 +88,8 @@ pub struct FloodField {
 pub struct Flood {
     pub pool: Vec<FloodField>
     pub asks: u64 = 0
-    pub reached: Vec<u8> // a byte per cell of the world; empty until the first reach_fill
-    pub cells: Vec<u32> // the reached cells
+    pub reached: Vec<u8> // steps for each cell of the world, or FLOOD_NONE; empty until the first reach_fill
+    pub cells: Vec<u32> // the reached cells, nearest first
 }
 
 pub fn Flood.new() -> Flood {
@@ -145,8 +146,8 @@ pub struct Camera {
 pub const TOOL_TIERS: i32 = 3
 pub const PACK_TIERS: i32 = 4
 pub const QUOTA: i32 = 500 // agate to turn in, the whole sentence
-pub const SPECTERS_WILD: i32 = 60 // without corruption
-pub const SPECTERS_WORST: i32 = 140 // at its worst
+pub const SPECTERS_WILD: i32 = 4 // around the player, without corruption
+pub const SPECTERS_WORST: i32 = 12 // at its worst
 pub const SPECTERS_PER_CACHE_MAX: i32 = 5
 
 @derive(Copy, Eq, Show)
@@ -301,7 +302,7 @@ pub struct Specter {
 
 pub struct Specters {
     pub list: Vec<Specter>
-    pub wanted: i32 = SPECTERS_WILD // how many wild ones the cave should hold
+    pub wanted: i32 = SPECTERS_WILD // how many wild ones the tunnels around the player should hold
     pub rng: Rng = Rng { state: 1 }
     pub next_seed: u32 = 0
     pub gather_wait: f32 = 0.0

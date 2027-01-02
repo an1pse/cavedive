@@ -632,6 +632,7 @@ test "an old save keeps at most a fifth of the sentence" {
         savt_put32(mut f, SAVT_AT_CREDITS, std.i32.MAX.to_u32())
         savt_put32(mut f, SAVT_AT_PACK, 3)
         savt_put32(mut f, SAVT_AT_CARRIED, 60)
+        savt_put32(mut f, SAVT_V5_AT_SPECTERS, 60) // the most that version had
         savt_write(path, f)
         assert save_read(mut s, path).is_some()
         assert s.game.turned_in == 100

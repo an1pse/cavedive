@@ -50,7 +50,7 @@ test "corruption by the share served, the kills and the stage" {
 }
 
 test "specters by the level" {
-    let cases: [(i32, i32, i32); 4] = [(0, 60, 1), (150, 80, 2), (250, 100, 3), (450, 140, 5)]
+    let cases: [(i32, i32, i32); 4] = [(0, 4, 1), (150, 6, 2), (250, 8, 3), (450, 12, 5)]
     for i in 0..4 {
         let (turned_in, wanted, at_cache) = cases[i]
         let g = Game { turned_in, ..Game.fresh() }

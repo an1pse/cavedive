@@ -88,7 +88,7 @@ test "a jump is heard unless crouched, and so is its landing" {
             player_test_reset(mut s)
             s.light.init()
             light_rebuild_all(mut s.light, s.world)
-            s.flood.reach_fill(s.world, cell(0, 0, 0))
+            s.flood.forget()
             let quiet = crouch == 1
             let loud: f32 = if quiet { 0.0 } else { 14.0 }
             let input = PlayerInput { crouch: quiet }

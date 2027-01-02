@@ -134,38 +134,42 @@ pub fn Flood.next(f: Flood, slot: u64, at: Cell) -> Option<Cell> {
     .None
 }
 
+/// Empties the pool: generating and loading write blocks without logging edits, so call it after either.
+pub fn Flood.forget(mut f: Flood) {
+    for i in 0..FLOOD_POOL { f.pool[i].used = 0 }
+}
+
 // body_fits first: it rejects cells outside the world.
-priv fn flood_reach(mut f: Flood, w: World, c: Cell) {
+priv fn flood_reach(mut f: Flood, w: World, c: Cell, steps: u8) {
     if !body_fits(w, c) { return }
     let i = cell_index(c.x, c.y, c.z)
-    if f.reached[i] != 0 { return }
-    f.reached[i] = 1
+    if f.reached[i] != FLOOD_NONE { return }
+    f.reached[i] = steps
     f.cells.push(i.to_u32())
 }
 
-/// Which bodies are joined to `from`, over the whole world. Also empties the flood pool: generating and loading write blocks
-/// without logging edits, so call it after either. Digging only joins more cells.
+/// Every cell up to REACH_STEPS from `from`, by the way through: further than the pool's floods go, and only one at a time.
 pub fn Flood.reach_fill(mut f: Flood, w: World, from: Cell) {
-    for i in 0..FLOOD_POOL { f.pool[i].used = 0 }
-    if f.reached.len() == 0 {
-        f.reached = Vec.filled(WORLD_VOLUME, 0)
-    } else {
-        std.slice.fill(mut f.reached, 0)
-    }
+    if f.reached.len() == 0 { f.reached = Vec.filled(WORLD_VOLUME, FLOOD_NONE) }
+    for i in f.cells { f.reached[i.to_u64()] = FLOOD_NONE }
     f.cells.clear()
     let .Some(start) = flood_nearest_fit(w, from) else { return }
-    flood_reach(mut f, w, start)
+    flood_reach(mut f, w, start, 0)
     let head: u64 = 0
-    while head < f.cells.len() { // every reached cell stays listed, for reach_pick
-        let c = cell_from_index(f.cells[head].to_u64())
+    while head < f.cells.len() {
+        let i = f.cells[head].to_u64()
         head += 1
-        for s in 0..6 { flood_reach(mut f, w, c.add(FLOOD_STEPS[s])) }
+        let steps = f.reached[i]
+        if steps.to_i32() == REACH_STEPS { break } // nearest first: the rest are as far
+        for s in 0..6 { flood_reach(mut f, w, cell_from_index(i).add(FLOOD_STEPS[s]), steps + 1) }
     }
 }
 
-/// As of the last reach_fill.
-pub fn Flood.reach_has(f: Flood, c: Cell) -> bool {
-    f.reached.len() > 0 && in_world(c.x, c.y, c.z) && f.reached[cell_index(c.x, c.y, c.z)] != 0
+/// As of the last reach_fill; None if further or cut off.
+pub fn Flood.reach_steps(f: Flood, c: Cell) -> Option<i32> {
+    if f.reached.len() == 0 || !in_world(c.x, c.y, c.z) { return .None }
+    let steps = f.reached[cell_index(c.x, c.y, c.z)]
+    if steps == FLOOD_NONE { .None } else { .Some(steps.to_i32()) }
 }
 
 /// The r'th of the reached cells, counting around; None if there are none.

@@ -25,7 +25,7 @@ priv fn combat_test_tunnel(mut s: Sim) {
     combat_test_air_box(mut s.world, 100, 30, 100, 200, 31, 100)
     s.light.init()
     light_rebuild_all(mut s.light, s.world)
-    s.flood.reach_fill(s.world, cell(0, 0, 0))
+    s.flood.forget()
 }
 
 priv fn combat_test_spawn(mut s: Sim, x: f32) { let _ = specter_add(mut s, v3(x, 29.55, 100.0), .Calm) }

@@ -84,7 +84,7 @@ pub fn Game.corruption(g: Game) -> f32 {
 /// Whether the machine's screen has the row that it can't see.
 pub fn Game.blade_listed(g: Game) -> bool { g.turned_in >= QUOTA / 10 }
 
-/// How many wild specters the cave should hold.
+/// How many wild specters the tunnels around the player should hold.
 pub fn Game.specters_wanted(g: Game) -> i32 {
     std.f32.round(by_level(SPECTERS_WILD.to_f32(), SPECTERS_WORST.to_f32(), g.corruption())).to_i32()
 }
