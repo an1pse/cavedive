@@ -33,7 +33,7 @@ priv const SHOT_FRAMES: i32 = 30 // how many frames a capture draws before it is
 ///   CAVEDIVE_PRESS=<0..8>              with CAVEDIVE_MENU: Enter is pressed on this item, counted from the top
 ///   CAVEDIVE_TIME=<0..600>             with CAVEDIVE_SHOT: seconds already on the open menu's clock, or else on the game's. The
 ///                                      picture is taken half a second later.
-///   CAVEDIVE_ENDING=<0..600>           with CAVEDIVE_MENU=complete: confirmed so many seconds ago
+///   CAVEDIVE_ENDING=<0..600>           with CAVEDIVE_MENU=complete, or =machine and CAVEDIVE_STAGE=freed: confirmed so many seconds ago
 ///   CAVEDIVE_NO_UI=1                   with CAVEDIVE_SHOT: no HUD and no menu, to compare the world alone
 ///   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone, and with no menu open:
 ///                                        K  a calm specter 12 steps away, one that the cave's number doesn't include
@@ -299,12 +299,12 @@ priv fn App.capture_menu(mut a: App) needs { std.sys.Env } fails { CaptureRefuse
         "complete" => {
             a.open_menu(.Machine)
             a.sim.menu = Menu { open: .Complete, time: a.sim.menu.time }
-            if capture_seconds("CAVEDIVE_ENDING")? is .Some(time) { a.ending = Ending { on: true, time } }
         }
         "pause" => a.open_menu(.Pause)
         "settings" => a.open_menu(.Settings)
         _ => fail CaptureRefused { why: "CAVEDIVE_MENU must be machine, sentence, complete, pause or settings" }
     }
+    if capture_seconds("CAVEDIVE_ENDING")? is .Some(time) { a.ending = Ending { on: true, ascends: a.sim.menu.open == .Ascension, time } }
     let .Some(press) = capture_number("CAVEDIVE_PRESS", 8)? else { return }
     for _ in 0..press { let _ = menu_key(mut a.sim.menu, mut a.sim.game, mut a.sim.settings, .S) }
     let _ = menu_key(mut a.sim.menu, mut a.sim.game, mut a.sim.settings, .Return)

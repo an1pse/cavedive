@@ -154,8 +154,12 @@ priv fn App.overlay_record(mut a: App, w: i32, h: i32) {
     a.ui.frame_begin(w, h)
     if a.sim.menu.open != .Closed {
         if a.capture.hides_ui { return }
-        // The sentence's end opens in the machine's own green, whatever the corruption.
-        let shown = if a.sim.menu.open == .Complete { a.ending.violet() } else { a.decay.shown() }
+        // The last pages open on a clean screen, whatever the corruption.
+        let shown = match a.sim.menu.open {
+            .Complete => a.ending.violet()
+            .Ascension => 0.0
+            _ => a.decay.shown()
+        }
         screen_draw(mut a.ui, a.sim.menu, a.sim.game, a.sim.settings, shown, w, h)
         ending_draw(mut a.ui, a.ending, w, h)
         return

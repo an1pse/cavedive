@@ -382,7 +382,7 @@ pub enum Fight { Nothing, Drilling, Killed, Overheated }
 // --- Menus (menu.blood)
 
 @derive(Copy, Eq, Show)
-pub enum MenuKind { Closed, Machine, Sentence, Complete, Pause, Settings }
+pub enum MenuKind { Closed, Machine, Sentence, Complete, Ascension, Pause, Settings }
 
 @derive(Copy, Eq, Show)
 pub enum MenuMood { Nothing, Refused, Sold }

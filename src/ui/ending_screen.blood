@@ -1,10 +1,11 @@
 namespace cave
 
-// The bad ending's picture, over everything else: the strands that close, then the machine's last line.
+// The endings' pictures, over everything else: the strands that close, then the machine's last line; or white.
 
 priv const ENDING_CUBES: i32 = 40 // down the picture's height
 priv const ENDING_SPREAD: f32 = 0.5 // how much later than the first the last strand sets out, of the whole time
 priv const ENDING_SEED: u32 = 4177
+priv const ENDING_GREY: V4 = V4 { x: 0.45, y: 0.46, z: 0.52, w: 1.0 } // on the white
 pub const ENDING_SAYS: str = "CELL VACANT. AWAITING THE NEXT PRISONER."
 pub const ENDING_OFFERS: str = "ENTER: NEW GAME   ESC: QUIT"
 
@@ -31,7 +32,14 @@ priv fn ending_line(mut ui: Ui, y: i32, scale: i32, line: str, ink: V4, px_w: i3
 
 pub fn ending_draw(mut ui: Ui, e: Ending, px_w: i32, px_h: i32) {
     if !e.on { return }
-    if !e.black() {
+    let s = std.num.max(std.num.min(px_h / 250, px_w / 400), 1)
+    if e.ascends {
+        ui_int_rect(mut ui, 0, 0, px_w, px_h, v4(1.0, 1.0, 1.0, e.white()))
+        if e.offers() { ending_line(mut ui, px_h * 62 / 100, std.num.max(s - 1, 1), ENDING_OFFERS, ENDING_GREY, px_w) }
+        ui.end(false)
+        return
+    }
+    if !e.done() {
         let size = std.num.max(px_h / ENDING_CUBES, 1)
         let rows = px_h / size + 1
         for column in 0i32..=px_w / size {
@@ -43,7 +51,6 @@ pub fn ending_draw(mut ui: Ui, e: Ending, px_w: i32, px_h: i32) {
         return
     }
     ui_int_rect(mut ui, 0, 0, px_w, px_h, v4(0.0, 0.0, 0.0, 1.0))
-    let s = std.num.max(std.num.min(px_h / 250, px_w / 400), 1)
     if e.says() { ending_line(mut ui, px_h * 45 / 100, s, ENDING_SAYS, SCREEN_GREEN.light, px_w) }
     if e.offers() {
         let ink = SCREEN_GREEN.light

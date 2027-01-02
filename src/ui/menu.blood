@@ -16,7 +16,7 @@ priv const ITEM_CLOSE: i32 = 8
 priv const MACHINE_ITEMS: i32 = 9
 
 priv const CONFIRM_AFTER: f32 = 0.6 // seconds the last page is there before it can be confirmed
-priv const SENTENCE_ITEMS: i32 = 1 // CONTINUE, and on the last page CONFIRM
+priv const SENTENCE_ITEMS: i32 = 1 // CONTINUE, and on the last pages CONFIRM
 
 priv const ITEM_RESUME: i32 = 0
 priv const ITEM_SETTINGS: i32 = 1
@@ -91,7 +91,7 @@ priv const MENU_DOTS: str = "..............................................."
 
 /// What a key or a click leaves the caller to do.
 @derive(Copy, Eq, Show)
-pub enum MenuAction { Nothing, Close, SaveQuit, NewGame, SaveSettings, EndSentence }
+pub enum MenuAction { Nothing, Close, SaveQuit, NewGame, SaveSettings, EndSentence, Ascend }
 
 /// The keys the menus know.
 @derive(Copy, Eq, Show)
@@ -130,7 +130,7 @@ pub struct MenuLayout {
 priv fn menu_item_count(k: MenuKind, g: Game) -> i32 {
     match k {
         .Machine => if g.blade_listed() { MACHINE_ITEMS } else { MACHINE_ITEMS - 1 }
-        .Sentence | .Complete => SENTENCE_ITEMS
+        .Sentence | .Complete | .Ascension => SENTENCE_ITEMS
         .Pause => PAUSE_ITEMS
         .Settings => SETTINGS_ITEMS
         .Closed => 0
@@ -168,7 +168,7 @@ priv fn blade_name(level: f32, time: f32) -> str {
 pub fn menu_at_machine(m: Menu) -> bool { m.open == .Machine || menu_is_page(m) }
 
 /// A page of the machine's with nothing but its words and one way on: the sentence, and its end.
-pub fn menu_is_page(m: Menu) -> bool { m.open == .Sentence || m.open == .Complete }
+pub fn menu_is_page(m: Menu) -> bool { m.open == .Sentence || m.open == .Complete || m.open == .Ascension }
 
 /// The machine also refills the fuel and may spare a lamp, and until its sentence has been read, that comes first.
 pub fn menu_open(mut m: Menu, kind: MenuKind, mut g: Game) -> MenuSound {
@@ -177,6 +177,7 @@ pub fn menu_open(mut m: Menu, kind: MenuKind, mut g: Game) -> MenuSound {
         g.fuel = g.fuel_max()
         m.spared = g.lifeline()
         if !g.told { m.open = .Sentence }
+        if g.stage == .Freed { m.open = .Ascension } // and there is nothing else on it any more
     }
     .Key
 }
@@ -253,9 +254,9 @@ priv fn menu_adjust(m: Menu, mut s: Settings, by: i32) -> Option<MenuSound> {
 priv fn menu_activate(mut m: Menu, mut g: Game, mut s: Settings) -> (MenuAction, Option<MenuSound>) {
     let carried = g.carried
     let item = menu_item_of(m.selected, g)
-    if m.open == .Complete {
+    if m.open == .Complete || m.open == .Ascension {
         // mood_time counts from the page's opening. Keys pressed in haste to sell must not end the game.
-        return if m.mood_time < CONFIRM_AFTER { (.Nothing, .None) } else { (.EndSentence, .Some(.Key)) }
+        return if m.mood_time < CONFIRM_AFTER { (.Nothing, .None) } else { (if m.open == .Complete { .EndSentence } else { .Ascend }, .Some(.Key)) }
     }
     if m.open == .Machine && item == ITEM_TURN_IN && g.last_load() { // it stays in the pack until the end is confirmed
         m = Menu { open: .Complete, time: m.time } // its eyes stay open
@@ -410,7 +411,7 @@ priv fn machine_speech(m: Menu, g: Game) -> str {
     else if m.spared { "THE MACHINE SPARES YOU A LAMP" }
     else if g.stage == .Last { "IT IS VERY QUIET. YOUR LOAD IS STILL DUE." }
     else if g.stage == .Hunting && g.kills >= HUNT_KILLS / 2 { "MY SCREEN SEEMS BRIGHTER. YOUR LOAD IS DUE." }
-    else if g.stage == .Hunting || g.stage == .Freed { "YOUR LOAD IS DUE. I WILL WAIT FOR YOU." } // Freed: until the good ending is built
+    else if g.stage == .Hunting { "YOUR LOAD IS DUE. I WILL WAIT FOR YOU." }
     else if g.stage == .Sealed { "THE DOORS ARE OPEN. TURN IN YOUR LAST LOAD." }
     else if served >= 80 { "THE LOAD THAT ENDS YOUR SENTENCE PAYS NO WAGE" }
     else if served >= 75 { "I LOOK FORWARD TO YOUR RELEASE." }
@@ -445,6 +446,11 @@ priv fn menu_complete_lines() -> Vec<str> {
     ]
 }
 
+// The entity's words, on the machine's screen.
+priv fn menu_ascension_lines() -> Vec<str> {
+    ["YOU ARE CLEANSED OF YOUR SINS.", "YOU ARE NOW GRANTED YOUR ASCENSION.", "", "PRESS ENTER TO CONFIRM"]
+}
+
 /// For what goes wrong on the machine's screen: the menu's own clock starts at 0 each time, and would bring the same again.
 pub fn menu_clock(m: Menu, g: Game) -> f32 { g.game_time + m.time }
 
@@ -455,7 +461,11 @@ pub fn menu_lines(m: Menu, g: Game, s: Settings) -> MenuLines {
     let machine = m.open == .Machine
     if items == 0 { return MenuLines { lines } }
     if menu_is_page(m) {
-        lines = if m.open == .Sentence { menu_sentence_lines() } else { menu_complete_lines() }
+        lines = match m.open {
+            .Sentence => menu_sentence_lines()
+            .Complete => menu_complete_lines()
+            _ => menu_ascension_lines()
+        }
         let last = lines.len().to_i32() - 1
         return MenuLines { lines, highlight: last }
     }

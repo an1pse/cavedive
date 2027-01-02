@@ -333,13 +333,12 @@ test "what the machine says" {
 
     // From the last load on, each before what the sentence served says.
     m.mood = .Nothing
-    for i in 0..5 {
-        let stages: [Stage; 5] = [Stage.Sealed, Stage.Hunting, Stage.Hunting, Stage.Last, Stage.Freed]
-        let kills: [i32; 5] = [0, 9, 10, 19, 20]
-        let lines: [str; 5] = [
+    for i in 0..4 {
+        let stages: [Stage; 4] = [Stage.Sealed, Stage.Hunting, Stage.Hunting, Stage.Last]
+        let kills: [i32; 4] = [0, 9, 10, 19]
+        let lines: [str; 4] = [
             "THE DOORS ARE OPEN. TURN IN YOUR LAST LOAD.", "YOUR LOAD IS DUE. I WILL WAIT FOR YOU."
             "MY SCREEN SEEMS BRIGHTER. YOUR LOAD IS DUE.", "IT IS VERY QUIET. YOUR LOAD IS STILL DUE."
-            "YOUR LOAD IS DUE. I WILL WAIT FOR YOU."
         ]
         g.stage = stages[i]
         g.kills = kills[i]
@@ -414,6 +413,32 @@ test "the last load opens the last page, and stays in the pack until the end is 
             assert menu_press(mut m, mut g, mut s, .Return) == .Nothing && m.open == .Complete // pressed twice in haste
             menu_frames(mut m, 0.2)
             assert menu_press(mut m, mut g, mut s, .Return) == .EndSentence && g == before
+        }
+    }
+}
+
+test "once freed, the machine shows the ascension and nothing else, whatever the pack holds" {
+    for carried in [0i32, 7, 50] {
+        for leave in [MenuKey.Escape, MenuKey.E] {
+            let g = menu_last_game(.Freed)
+            g.kills = 20
+            g.has_blade = true
+            g.carried = carried
+            let m = Menu {}
+            let s = Settings {}
+            menu_do_open(mut m, .Machine, mut g)
+            let before = g
+            let text = menu_lines(m, g, s)
+            assert m.open == .Ascension && menu_at_machine(m) && text.lines.len() == 4 && text.highlight == 3
+            assert text.lines[0] == "YOU ARE CLEANSED OF YOUR SINS." && text.lines[1] == "YOU ARE NOW GRANTED YOUR ASCENSION."
+            assert text.lines[2] == "" && text.lines[3] == "PRESS ENTER TO CONFIRM"
+            check_menu_lines(m, g, s)
+            menu_frames(mut m, 0.5)
+            assert menu_press(mut m, mut g, mut s, .Return) == .Nothing // pressed in haste
+            assert menu_press(mut m, mut g, mut s, leave) == .Close && g == before
+            menu_do_open(mut m, .Machine, mut g)
+            menu_frames(mut m, 0.7)
+            assert menu_press(mut m, mut g, mut s, .Return) == .Ascend && g == before && m.open == .Ascension
         }
     }
 }
@@ -798,8 +823,8 @@ test "turning in pays exactly what its line says" {
 }
 
 test "each row is found where it is drawn" {
-    let kinds: [MenuKind; 5] = [MenuKind.Machine, MenuKind.Pause, MenuKind.Settings, MenuKind.Sentence, MenuKind.Complete]
-    let rows: [i32; 5] = [8, 4, 4, 1, 1]
+    let kinds: [MenuKind; 6] = [MenuKind.Machine, MenuKind.Pause, MenuKind.Settings, MenuKind.Sentence, MenuKind.Complete, MenuKind.Ascension]
+    let rows: [i32; 6] = [8, 4, 4, 1, 1, 1]
     let widths: [i32; 5] = [1920, 2560, 800, 300, 1280]
     let heights: [i32; 5] = [1080, 1440, 600, 200, 720]
     let g = menu_told_game()
@@ -808,7 +833,7 @@ test "each row is found where it is drawn" {
     assert menu_press_at(mut m, mut g, mut s, v2(5.0, 5.0), false) == .Nothing // none is open
     // At any size, and whatever the machine says.
     for late in 0..2 {
-        for k in 0..4 {
+        for k in 0..6 {
             for z in 0..5 {
                 let n = if late == 1 && k == 0 { 9 } else { rows[k] }
                 for item in 0..n {

@@ -75,8 +75,13 @@ priv fn App.menu_act(mut a: App, did: (MenuAction, Option<MenuSound>)) needs { S
             return // back on the pause menu
         }
         .EndSentence => {
-            a.ending.begin()
+            a.ending.begin(false)
             return // over the machine's screen
+        }
+        .Ascend => {
+            a.ending.begin(true)
+            a.audio.fade_to(0.0, ENDING_WHITE)
+            return
         }
         .NewGame => a.start_over()
         .Close => if menu_at_machine(a.sim.menu) { a.save_game() }
@@ -164,7 +169,7 @@ pub fn App.on_event(mut a: App, event: WindowEvent) needs { Sdl, Gpu, std.sys.Fs
             a.audio.fade_to(0.0, 0.2) // no cave humming behind other apps
             if a.sim.menu.open == .Closed && !a.capture.active() { a.open_menu(.Pause) }
         }
-        .FocusGained => if !a.ending.black() { a.audio.fade_to(1.0, 0.2) }
+        .FocusGained => if a.ending.heard() { a.audio.fade_to(1.0, 0.2) }
         .MouseButton { button } => a.on_mouse_button(button)
         .Clicked { at, again } => if !a.ending.on {
             a.menu_act(menu_click(mut a.sim.menu, mut a.sim.game, mut a.sim.settings, at, again, w, h))

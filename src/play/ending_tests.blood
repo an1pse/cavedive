@@ -2,22 +2,44 @@ namespace cave
 
 test "the sentence ends in violet, then strands, then black, and only then offers a new game" {
     let e = Ending {}
-    assert !e.step(10.0) && !e.black() && e.violet() == 0.0 && e.closed() == 0.0
-    e.begin()
+    assert !e.step(10.0) && !e.done() && e.violet() == 0.0 && e.closed() == 0.0
     let blacks: i32 = 0
     let black_at: f32 = 0.0
+    e.begin(false)
     for i in 1i32..=700 {
         if e.step(0.01) {
             blacks += 1
             black_at = e.time
         }
-        e.begin() // confirmed again: it goes on
-        assert e.black() == (blacks == 1)
+        e.begin(i % 2 == 0) // confirmed again: it goes on
+        assert e.white() == 0.0 && e.heard() == !e.done()
+        assert e.done() == (blacks == 1)
         if e.time < 0.4 { assert e.violet() > 0.0 && e.closed() == 0.0 }
-        if e.black() { assert e.violet() == 1.0 && e.closed() == 1.0 && e.colour() == 0.0 }
+        if e.done() { assert e.violet() == 1.0 && e.closed() == 1.0 && e.colour() == 0.0 }
         if e.time < 4.9 { assert !e.says() }
         if e.time < 5.9 { assert !e.offers() }
     }
     assert blacks == 1 && black_at > 2.98 && black_at < 3.02
     assert e.says() && e.offers()
+}
+
+test "the ascension turns the picture white in 4 seconds, and offers a new game 3 later" {
+    let e = Ending {}
+    assert e.white() == 0.0 && e.heard()
+    e.begin(true)
+    let times: i32 = 0
+    let last: f32 = 0.0
+    for _ in 0..800 {
+        if e.step(0.01) {
+            times += 1
+            assert e.time > 3.98 && e.time < 4.02
+        }
+        e.begin(false)
+        assert e.ascends && e.white() >= last && e.white() - last < 0.005 && !e.heard()
+        last = e.white()
+        assert e.done() == (times == 1) && (!e.done() || last == 1.0)
+        assert e.violet() == 0.0 && e.closed() == 0.0 && !e.says()
+        if e.time < 6.98 { assert !e.offers() }
+    }
+    assert times == 1 && e.offers()
 }

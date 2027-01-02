@@ -103,6 +103,11 @@ shot hunt CAVEDIVE_STAGE=hunting CAVEDIVE_KILLS=7 CAVEDIVE_HELD=tool CAVEDIVE_LA
 for at in 1 2 2.7 4 7; do
     shot "ending_$at" CAVEDIVE_MENU=complete CAVEDIVE_STAGE=sealed CAVEDIVE_ENDING=$at
 done
+# The good one: the machine's page once she is freed, and the white.
+shot ascension CAVEDIVE_MENU=machine CAVEDIVE_STAGE=freed
+for at in 1.5 3 8; do
+    shot "ascension_$at" CAVEDIVE_MENU=machine CAVEDIVE_STAGE=freed CAVEDIVE_ENDING=$at
+done
 [ -n "$original" ] || exit 0
 for f in "$original"/*.ppm; do cmp "$f" "$out/$(basename "$f")"; done
 echo "all captures identical"

@@ -273,7 +273,7 @@ priv fn screen_machine_draw(mut ui: Ui, m: Menu, g: Game, shown: f32, l: MenuLay
 
     let fault = screen_glitch(m, g, shown)
     screen_eyes_draw(mut ui, m, g, shown, l.frame, s)
-    screen_glass_draw(mut ui, m, g, l, text, fault, SCREEN_GREEN)
+    screen_glass_draw(mut ui, m, g, l, text, fault, if m.open == .Ascension { SCREEN_WHITE } else { SCREEN_GREEN })
     ui.end(true)
 
     // The corruption, from the bottom up: the same glass again in the specters' violet. It is measured on the text, so that the
