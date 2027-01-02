@@ -468,3 +468,17 @@ test "the one not drilled hits, and the target moves with the look" {
     assert s.combat.target == s.specters.list[1].seed
     combat_test_near(s.combat.progress, 0.5 / 1.5, 1e-3)
 }
+
+test "a hit throws the view by a degree and a half, and never rolls it" {
+    for pitch in [-89.0f32, -70.0, 0.0, 45.0, 89.0] {
+        let c = Camera {}
+        c.init()
+        c.pitch = pitch
+        c.turn()
+        let t = c.thrown(1.0)
+        assert c.thrown(0.0).front == c.front
+        combat_test_near(t.front.dot(c.front), cos(radians(1.5)), 0.0001)
+        assert t.right.dot(c.right) > 0.999 && t.up.dot(c.up) > 0.999
+        combat_test_near(t.right.dot(t.front), 0.0, 0.0001)
+    }
+}

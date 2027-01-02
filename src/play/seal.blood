@@ -80,32 +80,6 @@ pub fn seal_step(mut s: Sim, dt: f32) -> SealEvent {
 /// Whether the seal keeps this cell as it is: while sealed, all but the room's own.
 pub fn seal_holds(s: Sim, c: Cell) -> bool { s.game.stage == .Sealed && !s.world.in_room(c.x, c.y, c.z) }
 
-/// Keeps the player's body in the room while sealed. They can stand on the seal, as over a hole that they dug.
-pub fn seal_keep_in(mut s: Sim) {
-    if s.game.stage != .Sealed || !s.world.has_machine || s.player.flying { return }
-    let (lo, hi) = seal_box(s.world)
-    let p = s.player
-    let (feet, head) = player_bounds(p.position)
-    for a in 0..3 {
-        let least = lo.at(a) + PLAYER_SKIN + (p.position.at(a) - feet.at(a))
-        let most = hi.at(a) - PLAYER_SKIN - (head.at(a) - p.position.at(a))
-        let at = p.position.at(a)
-        if at <= least {
-            p.position = p.position.with(a, least)
-            p.velocity = p.velocity.with(a, std.f32.max(p.velocity.at(a), 0.0))
-            if a == 1 && p.velocity.y == 0.0 {
-                p.on_ground = true
-                p.peak = least // no fall to land from
-            }
-        } else if at >= most {
-            p.position = p.position.with(a, most)
-            p.velocity = p.velocity.with(a, std.f32.min(p.velocity.at(a), 0.0))
-        }
-    }
-    s.player = p
-    player_sync_camera(p, mut s.camera)
-}
-
 // The open cell beyond that side of the box, if the cell is one.
 priv fn seal_open_at(w: World, c: Cell, axis: u64, side: i32) -> bool {
     if c.at(axis) != (if side > 0 { w.room_max.at(axis) + 1 } else { w.room_min.at(axis) - 1 }) { return false }

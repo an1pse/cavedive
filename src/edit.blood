@@ -114,8 +114,10 @@ pub fn App.on_mouse_button(mut a: App, button: u8) needs { Gpu, std.sys.Stdio } 
     if a.sim.menu.open != .Closed { return }
     let right = button == SDL_BUTTON_RIGHT
     if right && a.sim.game.has_blade {
-        let aimed = specter_aimed(a.sim, a.sim.camera.position, a.sim.camera.front, COMBAT_REACH, 0)
-        let at_seal = aimed.is_none() && seal_aimed(a.sim, a.sim.camera.position, a.sim.camera.front, COMBAT_REACH)
+        let eye = a.sim.camera.position
+        let front = a.sim.camera.front
+        let at_seal = seal_aimed(a.sim, eye, front, COMBAT_REACH) // before any specter behind it
+        let aimed: Option<u64> = if at_seal { .None } else { specter_aimed(a.sim, eye, front, COMBAT_REACH, 0) }
         if aimed.is_some() || at_seal || a.sim.game.held == .Tool {
             if blade_press(mut a.sim, aimed, at_seal) { a.rules.blade_swung(a.audio.bank) }
             return

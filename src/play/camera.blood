@@ -42,7 +42,7 @@ pub fn Camera.thrown(c: Camera, kick: f32) -> Camera {
     let side = tan(radians(KICK_DEGREES) * kick) / std.f32.sqrt(2.0)
     let out = c
     out.front = c.front.add(c.right.scale(side)).add(c.up.scale(-side)).normalize()
-    out.right = out.front.cross(v3(0.0, 1.0, 0.0)).normalize()
+    out.right = c.right.sub(out.front.scale(c.right.dot(out.front))).normalize() // not from the world's up: a steep look would roll
     out.up = out.right.cross(out.front).normalize()
     out
 }

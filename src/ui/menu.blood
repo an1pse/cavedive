@@ -263,6 +263,7 @@ priv fn menu_activate(mut m: Menu, mut g: Game, mut s: Settings) -> (MenuAction,
     }
     let credits = g.credits // turning in raises them, a purchase lowers them, and what can't be afforded leaves them be
     let blade = m.open == .Machine && item == ITEM_BLADE
+    if blade && m.bought { return (.Nothing, .None) } // the rest of a double-click: what it said of the sale stays
     m.bought = blade && g.buy(.Blade)
     m.no_line = blade && !m.bought
     let refused = m.no_line || (m.open == .Machine && match menu_econ(item) {
@@ -348,7 +349,7 @@ priv fn menu_priced_line(label: str, cost: Option<i32>) -> str {
 // The line of a tool or pack names the tier on sale, or the one owned once it is maxed.
 priv fn menu_machine_item_line(item: i32, g: Game, time: f32) -> str {
     if item == ITEM_TURN_IN {
-        "TURN IN ${g.carried} $MINERAL_NAME = ${if g.completes() { 0 } else { g.wages() }}CR" // the last load pays no wage
+        "TURN IN ${g.carried} $MINERAL_NAME = ${if g.completes() || g.stage != .Serving { 0 } else { g.wages() }}CR" // nor does less, once the last is due
     } else if item == ITEM_TOOL {
         let cost = g.next_cost(.Tool)
         let tier = g.tool_tier + (if cost.is_some() { 1 } else { 0 })

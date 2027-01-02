@@ -48,12 +48,17 @@ priv fn player_bounds(position: V3) -> (V3, V3) {
     )
 }
 
-priv fn player_solid_in_box(w: World, lo: V3, hi: V3) -> bool {
+// What stops the player: blocks, and the seal while it holds.
+priv fn player_blocked(p: Player, w: World, x: i32, y: i32, z: i32) -> bool {
+    w.blocks_player(x, y, z) || (p.sealed_in && !w.in_room(x, y, z))
+}
+
+priv fn player_solid_in_box(p: Player, w: World, lo: V3, hi: V3) -> bool {
     let (first, last) = player_block_range(lo, hi)
     for x in first.x..=last.x {
         for y in first.y..=last.y {
             for z in first.z..=last.z {
-                if w.blocks_player(x, y, z) { return true }
+                if player_blocked(p, w, x, y, z) { return true }
             }
         }
     }
@@ -63,7 +68,7 @@ priv fn player_solid_in_box(w: World, lo: V3, hi: V3) -> bool {
 // Standing means a solid block within two skins below the feet.
 priv fn player_standing(p: Player, w: World) -> bool {
     let (lo, hi) = player_bounds(p.position)
-    player_solid_in_box(w, v3(lo.x, lo.y - 2.0 * PLAYER_SKIN, lo.z), v3(hi.x, lo.y, hi.z))
+    player_solid_in_box(p, w, v3(lo.x, lo.y - 2.0 * PLAYER_SKIN, lo.z), v3(hi.x, lo.y, hi.z))
 }
 
 /// In a wall ladder's cell, or with the feet right on top of one. The top counts by the same two skins as standing, so that
@@ -99,7 +104,7 @@ priv fn player_move_axis(mut p: Player, w: World, axis: u64, delta: f32) {
     for x in first.x..=last.x {
         for y in first.y..=last.y {
             for z in first.z..=last.z {
-                if !w.blocks_player(x, y, z) { continue }
+                if !player_blocked(p, w, x, y, z) { continue }
                 let c = cell(x, y, z).at(axis)
                 let near = limit ?? c
                 limit = .Some(if delta > 0.0 { std.num.min(c, near) } else { std.num.max(c, near) })
@@ -194,6 +199,7 @@ priv fn player_key_axis(plus: bool, minus: bool) -> f32 {
 /// One frame of play from the keys. jump_ready is the caller's to keep between frames, starting true.
 pub fn player_update(mut s: Sim, keys: Keys, mut jump_ready: bool, dt: f32) {
     if !s.settings.toggle_crouch { s.player.crouch_on = false }
+    s.player.sealed_in = s.game.stage == .Sealed
     let in_menu = s.menu.open != .Closed
     let key = if in_menu { Keys {} } else { keys }
     // Space also selects menu items, so the press that closed a menu must not become a jump.
@@ -218,7 +224,6 @@ pub fn player_update(mut s: Sim, keys: Keys, mut jump_ready: bool, dt: f32) {
         if jump && player_ladder_holds(s.player, s.world) { jump_ready = false }
         let crouch = s.player.crouch_on || (!s.settings.toggle_crouch && key.crouch)
         player_drive(mut s.player, mut s.camera, s.world, PlayerInput { forward, strafe, jump, crouch }, dt)
-        seal_keep_in(mut s)
     }
 }
 

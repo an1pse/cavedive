@@ -118,6 +118,7 @@ pub struct Player {
     pub jumped: bool = false // in the last player_drive
     pub landed: bool = false // in the last player_drive
     pub fell: f32 = 0.0 // blocks from the top of the last fall or jump to where it landed; valid when landed
+    pub sealed_in: bool = false // all that is outside the machine room is solid to the player: player_update sets it
     pub peak: f32 = 0.0 // the highest the feet have been since something last held them
 }
 

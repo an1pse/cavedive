@@ -379,8 +379,12 @@ test "once sealed, the blade is sold, and its row counts the hunt" {
     check_every_row(mut m, g, s, 9)
     m.selected = 7
     let owned = g
+    let _ = menu_press_row(mut m, mut g, mut s, 7, true) // the rest of a double-click leaves what was said
+    assert g == owned && m.mood != .Refused
+    assert menu_lines(m, g, s).lines[1] == "3000CR ARE MISSING. I WILL NOTE AN ERROR."
+    let _ = menu_press_row(mut m, mut g, mut s, 4, false)
     let _ = menu_press_row(mut m, mut g, mut s, 7, false)
-    assert g == owned && m.mood == .Refused
+    assert g.credits == 1 && m.mood == .Refused
     assert menu_lines(m, g, s).lines[1] == "THERE IS NOTHING ON THAT LINE"
     g.stage = .Hunting
     g.kills = 13
@@ -423,6 +427,7 @@ test "less than the last load is refused once the room has closed" {
     let before = g
     assert menu_press(mut m, mut g, mut s, .Return) == .Nothing
     assert g == before && m.open == .Machine && m.mood == .Refused
+    assert menu_line_at(m, g, 0) == "TURN IN 49 AGATE = 0CR" // and no wage is promised for it
 }
 
 test "a double-click on TURN IN doesn't confirm the end" {

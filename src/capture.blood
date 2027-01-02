@@ -211,7 +211,7 @@ priv fn capture_demos(mut s: Sim) needs { std.sys.Env } fails { CaptureRefused }
 }
 
 priv fn capture_stage(mut s: Sim) needs { std.sys.Env } fails { CaptureRefused } {
-    let .Some(name) = std.sys.Env.var("CAVEDIVE_STAGE") else { return }
+    let .Some(name) = std.sys.Env.var("CAVEDIVE_STAGE") else { return } // without it, the sentence is being served
     if name == "sealing" || name == "bursting" { s.seal = Seal { present: true, bursting: name == "bursting" } }
     s.game.stage = match name {
         "sealed" | "sealing" => .Sealed

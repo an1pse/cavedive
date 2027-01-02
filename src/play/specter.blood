@@ -723,7 +723,6 @@ pub fn specter_kill(mut s: Sim, i: u64, by: KilledBy) {
     }
 }
 
-/// After a loss.
 /// What the compass shows in the hunt: about where the 3 nearest living ones have their middles, nearest first.
 pub fn specters_hunted(s: Specters, g: Game, eye: V3) -> Vec<V3> {
     let out: Vec<V3> = []
@@ -747,6 +746,7 @@ pub fn specters_hunted(s: Specters, g: Game, eye: V3) -> Vec<V3> {
     out
 }
 
+/// After a loss, and behind the seal.
 pub fn specters_calm(mut s: Specters) {
     for p in mut s.list {
         if p.mood == .Dying { continue }
