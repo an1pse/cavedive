@@ -8,6 +8,7 @@ priv const LAMP_HEARD: i32 = 6 // blocks: a lamp's flame is heard from this far
 pub struct App {
     pub sim: Sim
     pub edit: Edit = Edit {}
+    pub decay: Decay = Decay {} // the corruption that shows
     pub session: Session = Session {}
     pub capture: Capture
     pub hand: HeldAnim // the model of what the player holds
@@ -164,6 +165,7 @@ priv fn App.frame(mut a: App, picture: Option<GpuFrame>, dt: f32) -> f32 needs {
         a.survival_update(dt)
     }
     menu_step(mut a.sim.menu, dt)
+    a.decay.step(a.sim.game.corruption(), dt) // in menus too
     a.carry_lamp() // after a loss may have moved the player
     if !a.light_texture.sync(a.window.gpu, mut a.sim.light) { a.failed = true }
     let pose: Option<HeldPose> = if a.sim.menu.open == .Closed { .Some(a.hand.step(a.sim.game, walked, dt)) } else { .None }

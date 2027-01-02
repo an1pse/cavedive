@@ -1,0 +1,32 @@
+namespace cave
+
+// The corruption as it shows: what the machine and its room make of Game.corruption. The rules read that one itself.
+
+priv const DECAY_EASE: f32 = 2.0 // seconds that what shows takes to a new level
+
+/// The straight line between two values: calm at level 0 and worst at 1, both exactly.
+pub fn by_level(calm: f32, worst: f32, level: f32) -> f32 { calm * (1.0 - level) + worst * level }
+
+/// The level of corruption that shows, on its way to the real one.
+@derive(Copy)
+pub struct Decay {
+    priv from: f32 = 0.0
+    priv to: f32 = 0.0
+    priv since: f32 = DECAY_EASE // seconds since it set out
+}
+
+/// At this level at once: a session's start.
+pub fn Decay.at(level: f32) -> Decay { Decay { from: level, to: level } }
+
+pub fn Decay.shown(d: Decay) -> f32 {
+    if d.since >= DECAY_EASE { return d.to }
+    let t = d.since / DECAY_EASE
+    by_level(d.from, d.to, t * t * (3.0 - 2.0 * t))
+}
+
+/// Once a frame, with the real level. It runs on in menus.
+pub fn Decay.step(mut d: Decay, level: f32, dt: f32) {
+    if !(dt > 0.0) { return }
+    if level != d.to { d = Decay { from: d.shown(), to: level, since: 0.0 } }
+    d.since = std.f32.min(d.since + dt, DECAY_EASE)
+}

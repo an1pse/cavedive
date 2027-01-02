@@ -257,6 +257,7 @@ pub fn App.capture_setup(mut a: App) needs { std.sys.Env } fails { CaptureRefuse
     if a.capture.active() {
         a.sim.specters.clear_all() // only the one a capture asks for
         a.capture_aids()?
+        a.decay = Decay.at(a.sim.game.corruption()) // they changed it after the session began
     }
     let .Some(text) = std.sys.Env.var("CAVEDIVE_CAMERA") else { return }
     let parts = text.split(",")

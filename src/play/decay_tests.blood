@@ -1,0 +1,27 @@
+namespace cave
+
+test "what shows eases to a new level over 2 seconds, and starts on it" {
+    let d = Decay.at(0.25)
+    assert d.shown() == 0.25
+    for _ in 0..60 { d.step(0.75, 1.0 / 60.0) }
+    assert d.shown() > 0.45 && d.shown() < 0.55 // halfway after one second
+    for _ in 0..61 { d.step(0.75, 1.0 / 60.0) }
+    assert d.shown() == 0.75
+    d.step(0.5, 0.0) // no time, no change
+    assert d.shown() == 0.75
+}
+
+test "a level that changes on the way is eased to from where it was" {
+    let d = Decay.at(0.0)
+    for _ in 0..60 { d.step(1.0, 1.0 / 60.0) }
+    let before = d.shown()
+    d.step(0.2, 1.0 / 60.0)
+    assert std.f32.abs(d.shown() - before) < 0.02 // no jump
+    for _ in 0..121 { d.step(0.2, 1.0 / 60.0) }
+    assert d.shown() == 0.2
+}
+
+test "a value by the level is the calm one at 0, exactly" {
+    assert by_level(4.9, 5.3, 0.0) == 4.9 && by_level(4.9, 5.3, 1.0) == 5.3
+    assert by_level(10.0, 20.0, 0.5) == 15.0
+}

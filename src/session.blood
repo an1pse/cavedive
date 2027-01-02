@@ -124,6 +124,7 @@ pub fn Session.flinch(s: Session) -> f32 {
 // What every session starts with, once its world is in place.
 priv fn App.begin_session(mut a: App) needs { Sdl } {
     a.session.hurt = 0.0
+    a.decay = Decay.at(a.sim.game.corruption())
     a.sim.combat.reset()
     a.sim.specters.left = SPECTERS_WILD // as full after a load as in a new game
     specters_reset(mut a.sim, session_seed(), a.sim.player.position)

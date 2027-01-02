@@ -33,10 +33,29 @@ test "the load that completes the quota is never taken" {
     assert g.turned_in == 499
 }
 
-test "a cache gathers by the share served" {
-    let served: [i32; 4] = [0, 124, 125, 499]
-    let gather: [i32; 4] = [1, 1, 2, 4]
-    for i in 0..4 { assert Game { turned_in: served[i] }.cache_specters() == gather[i] }
+test "corruption by the share served, the kills and the stage" {
+    let served: [(i32, f32); 7] = [(0, 0.0), (50, 0.0), (51, 0.0025), (150, 0.25), (250, 0.5), (450, 1.0), (499, 1.0)]
+    for i in 0..7 {
+        let (turned_in, level) = served[i]
+        assert game_near(Game { turned_in, ..Game.fresh() }.corruption(), level, 0.00001)
+    }
+    let g = Game { turned_in: 480, has_blade: true, ..Game.fresh() }
+    let later: [(Stage, i32, f32); 5] = [
+        (Stage.Sealed, 0, 1.0), (Stage.Hunting, 0, 1.0), (Stage.Hunting, 5, 0.75), (Stage.Last, 19, 0.05), (Stage.Freed, 20, 0.0)
+    ]
+    for i in 0..5 {
+        let (stage, kills, level) = later[i]
+        assert game_near(Game { stage, kills, ..g }.corruption(), level, 0.00001)
+    }
+}
+
+test "specters by the level" {
+    let cases: [(i32, i32, i32); 4] = [(0, 60, 1), (150, 80, 2), (250, 100, 3), (450, 140, 5)]
+    for i in 0..4 {
+        let (turned_in, wanted, at_cache) = cases[i]
+        let g = Game { turned_in, ..Game.fresh() }
+        assert g.specters_wanted() == wanted && g.cache_specters() == at_cache
+    }
 }
 
 test "a new game and the tool and lamp purchases" {

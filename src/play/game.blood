@@ -15,7 +15,8 @@ priv const BLADE_COST: i32 = 3000
 priv const LANTERN_FUEL: f32 = 300.0 // seconds
 pub const WAGE: i32 = 10 // credits for each agate turned in
 priv const LOSS_FEE_DIVISOR: i32 = 10 // the machine keeps credits / 10
-priv const SERVED_PER_SPECTER: i32 = 25 // percent served for each more specter at a cache
+priv const CORRUPT_FROM: i32 = QUOTA / 10 // agate turned in: until then there is no corruption
+priv const CORRUPT_OVER: i32 = QUOTA / 10 * 8 // and from there on it grows over this much
 
 priv const FUEL_DRAIN: f32 = 1.0 // per second, unclaimed, while the lantern burns
 priv const DARK_DRAIN: f32 = 1.0 / 30.0 // per second, unclaimed with no light of your own
@@ -70,8 +71,25 @@ pub fn Game.served(g: Game) -> i32 { std.i32.saturating_mul(g.turned_in, 100) / 
 /// Whether the pack holds all that the quota still needs.
 pub fn Game.completes(g: Game) -> bool { g.carried >= std.i32.saturating_sub(QUOTA, g.turned_in) }
 
+/// How far the cave and the machine are corrupted, 0 to 1. Always worked out, never saved.
+pub fn Game.corruption(g: Game) -> f32 {
+    match g.stage {
+        .Serving => clampf((g.turned_in - CORRUPT_FROM).to_f32() / CORRUPT_OVER.to_f32(), 0.0, 1.0)
+        .Sealed => 1.0
+        .Hunting | .Last => clampf(1.0 - g.kills.to_f32() / HUNT_KILLS.to_f32(), 0.0, 1.0)
+        .Freed => 0.0
+    }
+}
+
+/// How many wild specters the cave should hold.
+pub fn Game.specters_wanted(g: Game) -> i32 {
+    std.f32.round(by_level(SPECTERS_WILD.to_f32(), SPECTERS_WORST.to_f32(), g.corruption())).to_i32()
+}
+
 /// The specters that gather at a cache dropped now.
-pub fn Game.cache_specters(g: Game) -> i32 { 1 + g.served() / SERVED_PER_SPECTER }
+pub fn Game.cache_specters(g: Game) -> i32 {
+    std.f32.round(by_level(1.0, SPECTERS_PER_CACHE_MAX.to_f32(), g.corruption())).to_i32()
+}
 
 /// None when maxed.
 pub fn Game.next_cost(g: Game, kind: Econ) -> Option<i32> {
