@@ -460,3 +460,39 @@ test "the hum swells as the sentence ends" {
     }
     assert last > 3.0
 }
+
+test "the last specter has one voice of her own, until the blow, and then the cave is empty" {
+    let g = SoundEventRig.new(3)
+    let s = Specters.new()
+    s.list.push(Specter { position: V3 {}, seed: 1, last: true })
+    let f = SoundFrame { dt: 0.1, dark: 1.0 }
+    g.rules.hear_specters(g.bank, mut s, mut f)
+    g.run(f)
+    assert f.near.is_empty() && g.count(.LastPresence) == 1 && g.count(.SpecterWhisper) == 0
+    sound_events_near(g.last_gain(.LastPresence), 1.0, 0.001)
+    let away = SoundFrame { dt: 0.1, listener: v3(30.0, 0.0, 0.0) }
+    g.rules.hear_specters(g.bank, mut s, mut away)
+    assert away.last.is_none()
+
+    g.rules.last_struck()
+    s.list[0].mood = .Dying
+    s.list[0].cut = v3(1.0, 0.0, 0.0)
+    f = SoundFrame { dt: 0.05, dark: 1.0, freed: true, corruption: 0.0 }
+    g.rules.trace.clear()
+    for _ in 0..5 { // the bite
+        g.rules.hear_specters(g.bank, mut s, mut f)
+        g.run(f)
+        s.list[0].dying += 0.05
+        for t in g.rules.trace { assert t.gain == 0.0 }
+    }
+    assert f.last.is_none() && g.count(.LastFreed) == 0
+    for _ in 0..10 {
+        g.rules.hear_specters(g.bank, mut s, mut f)
+        g.run(f)
+        s.list[0].dying += 0.05
+    }
+    assert g.count(.LastFreed) == 1 && g.count(.SpecterDie) == 0
+    g.frames(SoundFrame { dt: 0.1, dark: 1.0, freed: true, walked: 0.3, on_ground: true }, 1000)
+    assert g.last_gain(.CaveTone) == 0.0 && g.count(.StepStone) + g.count(.StepSoft) > 20
+    assert g.count(.Drip) == 0 && g.count(.Settle) == 0 && g.count(.Gust) == 0
+}

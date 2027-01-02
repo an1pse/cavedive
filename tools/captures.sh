@@ -90,6 +90,14 @@ shot seal CAVEDIVE_STAGE=sealed CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="$mouth"
 shot seal_close CAVEDIVE_STAGE=sealed CAVEDIVE_BLADE=1 CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="261,46.12,256,0,0"
 shot seal_room CAVEDIVE_STAGE=sealed CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="251.5,47.5,251.5,45,-10"
 shot seal_bursting CAVEDIVE_STAGE=bursting CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="$mouth"
+# The last specter: near by the lantern, from the side, in the dark, as she speaks, as the blade opens her, and as she goes.
+her="253,43.55,277,-90"
+shot last CAVEDIVE_STAGE=last CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="$her,last"
+shot last_side CAVEDIVE_STAGE=last CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,277,-30,last"
+shot last_far CAVEDIVE_STAGE=last CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,284,-90,last"
+shot last_speaks CAVEDIVE_STAGE=last CAVEDIVE_SPEECH=4 CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="$her,last"
+shot last_cut CAVEDIVE_BLADE=1 CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="$her,last_cut"
+shot last_freed CAVEDIVE_BLADE=1 CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="$her,last_freed"
 # The hunt: the nearest specters on the compass, and how many remain. Then the end of the sentence, as it goes.
 shot hunt CAVEDIVE_STAGE=hunting CAVEDIVE_KILLS=7 CAVEDIVE_HELD=tool CAVEDIVE_LANTERN=1 CAVEDIVE_CAMERA="$look" CAVEDIVE_SPECTER="253,43.55,284,-90,calm"
 for at in 1 2 2.7 4 7; do

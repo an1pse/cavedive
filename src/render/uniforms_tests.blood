@@ -55,3 +55,15 @@ test "one that was cut has the blade's plane behind its orbs, and any other has 
     s.dying = 0.04
     assert uniform_specter(s, 0.0)[75] == 0.0 // whole in the bite
 }
+
+test "the last specter's head, and how the blade opens her" {
+    let s = Specter { position: V3 {}, last: true, look: 75.0, mood: .Dying, cut: v3(1.0, 0.0, 0.0) }
+    let u = uniform_specter(s, 3.0)
+    assert u[10] == radians(75.0) && u[11] == 1.0 && u[71] > 0.0
+    s.dying = 1.5
+    u = uniform_specter(s, 3.0)
+    assert u[71] == 1.0 && u[75] == 0.0 && u[7] > 0.0 // the line is open, and the halves stay together
+    s.last = false
+    u = uniform_specter(s, 3.0)
+    assert u[10] == 0.0 && u[11] == 0.0 && u[75] == 1.0
+}

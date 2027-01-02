@@ -1,0 +1,232 @@
+namespace cave
+
+// The last specter: an armless statue of cracked marble in a specter's shroud, white light in its cracks. Its cubes are about
+// the foot of the body, y up and the front towards +z. The head's are as it looks straight ahead: the vertex shader turns them
+// about LAST_HEAD_AT. Most of the numbers are judged by eye, from the captures `last_*`.
+
+pub const LAST_STONE: u8 = 5 // ShroudCube.edge is its shade
+pub const LAST_CLOTH: u8 = 6 // k is how light its fold is; edge and h as the shroud's
+pub const LAST_LIGHT: u8 = 7
+pub const LAST_HEAD: u8 = 8 // as LAST_STONE, and turns
+pub const LAST_HEAD_LIGHT: u8 = 9
+
+pub const LAST_HEAD_AT: V3 = V3 { x: -0.125, y: 1.955, z: 0.03 }
+
+priv const STONE_STEP: f32 = 0.034 // the lattices, and about the cubes' sizes
+priv const HEAD_STEP: f32 = 0.027
+priv const CLOTH_STEP: f32 = 0.05
+priv const LAST_SEED: u32 = 77
+priv const CRACK_SEED: u32 = 4242
+priv const CRACK_PIECES: u64 = 26
+priv const LAST_RING_SPEED: f32 = 0.25 // half a calm specter's
+priv const LAST_RING_RADIUS: f32 = 0.58
+
+// The distances of solids, negative inside. Two of them joined, rounded over k.
+priv fn last_join(a: f32, b: f32, k: f32) -> f32 {
+    let h = std.f32.max(k - std.f32.abs(a - b), 0.0) / k
+    std.f32.min(a, b) - h * h * k * 0.25
+}
+
+priv fn last_ball(p: V3, c: V3, r: V3) -> f32 {
+    let q = p.sub(c)
+    let n = v3(q.x / r.x, q.y / r.y, q.z / r.z).norm()
+    let m = v3(q.x / (r.x * r.x), q.y / (r.y * r.y), q.z / (r.z * r.z)).norm()
+    if m < 0.0001 { return -r.x }
+    n * (n - 1.0) / m
+}
+
+priv fn last_rod(p: V3, a: V3, b: V3, ra: f32, rb: f32) -> f32 {
+    let d = b.sub(a)
+    let q = p.sub(a)
+    let t = clampf(q.dot(d) / d.norm2(), 0.0, 1.0)
+    q.distance(d.scale(t)) - (ra + (rb - ra) * t)
+}
+
+@derive(Copy)
+priv struct LastSurface {
+    dist: f32
+    shade: f32
+}
+
+// About LAST_HEAD_AT. The shade draws the eyes, the mouth and the waves of the hair.
+priv fn last_head(q: V3) -> LastSurface {
+    let skull = last_ball(q, V3 {}, v3(0.086, 0.125, 0.105))
+    let chin = last_rod(q, v3(0.0, -0.07, 0.05), v3(0.0, -0.085, 0.06), 0.05, 0.035)
+    let nose = last_rod(q, v3(0.0, 0.025, 0.1), v3(0.0, -0.025, 0.122), 0.012, 0.018)
+    let face = std.f32.min(last_join(skull, chin, 0.05), nose)
+    let aside = std.f32.abs(q.x)
+    let shade: f32 = 1.0
+    if q.z > 0.04 {
+        if aside > 0.02 && aside < 0.06 && q.y > -0.002 && q.y < 0.025 { shade = 0.62 }
+        if aside > 0.02 && aside < 0.066 && q.y >= 0.025 && q.y < 0.05 { shade = 0.86 }
+        if aside < 0.022 && q.y > -0.068 && q.y < -0.043 { shade = 0.76 }
+    }
+    // Drawn back from a parting to a knot.
+    if q.z > 0.02 && q.y < 0.075 - 0.5 * aside { return LastSurface { dist: face, shade } }
+    let knot = last_ball(q, v3(0.0, 0.015, -0.15), v3(0.055, 0.055, 0.055))
+    let hair = last_join(last_ball(q, v3(0.0, 0.03, -0.02), v3(0.108, 0.122, 0.118)), knot, 0.04)
+    if hair >= face { return LastSurface { dist: face, shade } }
+    LastSurface { dist: hair, shade: 0.82 + 0.17 * sin(q.y * 95.0 + aside * 60.0 + q.z * 40.0) }
+}
+
+priv fn last_torso(p: V3) -> f32 {
+    let chest = last_ball(p, v3(-0.045, 1.56, 0.0), v3(0.17, 0.19, 0.115))
+    let shoulders = last_rod(p, v3(-0.19, 1.665, 0.0), v3(0.085, 1.725, 0.0), 0.062, 0.062)
+    let waist = last_ball(p, v3(0.0, 1.33, 0.0), v3(0.125, 0.22, 0.095))
+    let hips = last_ball(p, v3(-0.055, 1.09, 0.0), v3(0.225, 0.18, 0.15))
+    last_join(last_join(last_join(chest, shoulders, 0.08), waist, 0.1), hips, 0.12)
+}
+
+// What is left of the arms: one broken above the elbow, the other at the shoulder.
+priv fn last_arms(p: V3) -> f32 {
+    let right = last_rod(p, v3(-0.225, 1.655, 0.0), v3(-0.265, 1.40, 0.015), 0.064, 0.056)
+    let left = last_rod(p, v3(0.1, 1.72, 0.0), v3(0.2, 1.63, 0.0), 0.064, 0.06)
+    std.f32.min(std.f32.max(right, 1.455 - p.y - (p.x + 0.26) * 0.25), std.f32.max(left, p.x * 0.9 + (1.7 - p.y) * 0.3 - 0.165))
+}
+
+// The weight on one, the other's knee forward.
+priv fn last_legs(p: V3) -> f32 {
+    let thigh = last_rod(p, v3(-0.11, 1.05, 0.0), v3(-0.09, 0.6, 0.0), 0.115, 0.075)
+    let shin = last_rod(p, v3(-0.09, 0.6, 0.0), v3(-0.08, 0.16, -0.02), 0.075, 0.045)
+    let free_thigh = last_rod(p, v3(0.07, 1.03, 0.03), v3(0.13, 0.64, 0.17), 0.115, 0.078)
+    let free_shin = last_rod(p, v3(0.13, 0.64, 0.17), v3(0.15, 0.16, 0.06), 0.075, 0.045)
+    let foot = last_rod(p, v3(-0.08, 0.14, -0.02), v3(-0.1, 0.125, 0.12), 0.04, 0.03)
+    let free_foot = last_rod(p, v3(0.15, 0.14, 0.06), v3(0.19, 0.125, 0.19), 0.04, 0.03)
+    let legs = last_join(last_join(thigh, shin, 0.04), last_join(free_thigh, free_shin, 0.04), 0.05)
+    std.f32.min(legs, std.f32.min(foot, free_foot))
+}
+
+// All of the stone but the head.
+priv fn last_body(p: V3) -> f32 {
+    let neck = last_rod(p, v3(-0.12, 1.86, 0.0), v3(-0.085, 1.72, -0.01), 0.05, 0.06)
+    last_join(last_join(last_join(last_torso(p), last_legs(p), 0.1), neck, 0.06), last_arms(p), 0.03)
+}
+
+/// The cloth: a band wound over the chest, a roll about the hips, and a skirt from it that widens. The shade is the fold's light.
+priv fn last_cloth(p: V3) -> LastSurface {
+    if p.y > 1.63 + 0.22 * (p.x + 0.05) || p.y < 0.1 { return LastSurface { dist: 1.0, shade: 0.0 } }
+    let a = atan2(p.z, p.x)
+    let wind = sin((p.y + 0.55 * p.x) * 58.0 + sin(a * 2.0) * 0.8)
+    let out = LastSurface { dist: last_torso(p) - 0.036 - 0.008 * wind, shade: 0.3 + 0.3 * wind }
+    // Under the band it hangs down one side only.
+    if p.y < 1.43 - 0.35 * (p.x + 0.05) + 0.03 * sin(a * 7.0) && p.x <= 0.05 + 0.03 * sin(p.y * 30.0) { out.dist = 1.0 }
+    let line = 1.1 + 0.22 * p.x
+    let roll = std.f32.max(std.f32.abs(p.y - line) - 0.085, last_ball(p, v3(-0.05, line, 0.01), v3(0.29, 0.36, 0.215)))
+    if roll < out.dist { out = LastSurface { dist: roll, shade: 0.55 + 0.4 * sin((p.y - 0.22 * p.x) * 75.0 + a * 2.0) } }
+    if p.y < 1.1 {
+        let down = (1.1 - p.y) / 0.95
+        let fold = sin(a * 9.0 + down * 4.2 + sin(a * 3.0))
+        let radius = 0.225 + 0.16 * down * down + 0.035 * fold * (0.4 + down)
+        let off = std.f32.hypot(p.x + 0.04 - 0.11 * down, (p.z - 0.02 - 0.03 * down) * 1.25) - radius
+        let skirt = std.f32.min(off, last_legs(p) - 0.03)
+        if skirt < out.dist { out = LastSurface { dist: skirt, shade: 0.4 + 0.45 * fold } }
+    }
+    out.shade = clampf(out.shade, 0.0, 1.0)
+    out
+}
+
+// Where the pieces that the stone has cracked into have their middles.
+priv fn last_pieces() -> [V3; 26] {
+    let out: [V3; 26] = [V3 {}; 26]
+    let rng = CRACK_SEED
+    for i in 0..CRACK_PIECES {
+        let x = -0.35 + 0.62 * shroud_chance(mut rng)
+        let y = 0.1 + 2.0 * shroud_chance(mut rng)
+        out[i] = v3(x, y, -0.1 + 0.2 * shroud_chance(mut rng))
+    }
+    out
+}
+
+// How far the nearest crack is: where two pieces are as near as each other.
+priv fn last_crack(p: V3, pieces: [V3; 26]) -> f32 {
+    let mine: u64 = 0
+    for i in 1..CRACK_PIECES {
+        if p.sub(pieces[i]).norm2() < p.sub(pieces[mine]).norm2() { mine = i }
+    }
+    let near = p.sub(pieces[mine]).norm2()
+    let best = std.f32.INFINITY
+    for i in 0..CRACK_PIECES {
+        if i == mine { continue }
+        best = std.f32.min(best, (p.sub(pieces[i]).norm2() - near) / (2.0 * pieces[i].distance(pieces[mine])))
+    }
+    best
+}
+
+/// The same cubes every time.
+pub fn last_build() -> Vec<ShroudCube> {
+    let out: Vec<ShroudCube> = []
+    let rng = LAST_SEED
+    let pieces = last_pieces()
+
+    for j in 0..53 {
+        for i in 0..27 {
+            for l in 0..20 {
+                let at = v3(-0.45 + i.to_f32() * STONE_STEP, 0.11 + j.to_f32() * STONE_STEP, -0.3 + l.to_f32() * STONE_STEP)
+                let dist = last_body(at)
+                if dist > 0.0 || dist < -1.7 * STONE_STEP { continue }
+                if at.y > 0.9 && last_cloth(at).dist < -0.06 { continue } // under the cloth
+                let crack = last_crack(at, pieces)
+                let shade = (0.9 + 0.12 * shroud_chance(mut rng)) * (if crack < 0.03 { 0.7 } else { 1.0 })
+                let part = if crack < 0.011 { LAST_LIGHT } else { LAST_STONE }
+                out.push(ShroudCube { at, size: STONE_STEP * 1.02, edge: shade, h: 0.5, k: 0.0, along: 0.0, part })
+            }
+        }
+    }
+
+    let turn = radians(LAST_AT_REST) // the cracks run on from the neck as she rests
+    for j in -7i32..=6 {
+        for i in -5i32..=5 {
+            for l in -9i32..=6 {
+                let q = v3(i.to_f32() * HEAD_STEP, j.to_f32() * HEAD_STEP, l.to_f32() * HEAD_STEP)
+                let s = last_head(q)
+                if s.dist > 0.0 || s.dist < -1.7 * HEAD_STEP { continue }
+                let rested = v3(q.x * cos(turn) - q.z * sin(turn), q.y, q.x * sin(turn) + q.z * cos(turn))
+                let crack = last_crack(rested.add(LAST_HEAD_AT), pieces)
+                let shade = s.shade * (0.95 + 0.07 * shroud_chance(mut rng)) * (if crack < 0.024 { 0.75 } else { 1.0 })
+                let part = if crack < 0.009 { LAST_HEAD_LIGHT } else { LAST_HEAD }
+                out.push(ShroudCube { at: q.add(LAST_HEAD_AT), size: HEAD_STEP * 1.02, edge: shade, h: 0.5, k: 0.0, along: 0.0, part })
+            }
+        }
+    }
+
+    for j in 0..33 {
+        for i in 0..24 {
+            for l in 0..20 {
+                let at = v3(-0.6 + i.to_f32() * CLOTH_STEP, 0.13 + j.to_f32() * CLOTH_STEP, -0.5 + l.to_f32() * CLOTH_STEP)
+                let s = last_cloth(at)
+                if s.dist > 0.0 || s.dist < -1.5 * CLOTH_STEP { continue }
+                // Torn more and more towards the hem, and open over the free leg's knee and shin.
+                let low = clampf((0.62 - at.y) / 0.5, 0.0, 1.0)
+                let tear = (if at.y > 1.3 { 0.0 } else { 0.05 }) + 0.62 * low * low
+                let open = at.z > 0.08 && at.y < 0.74 && std.f32.abs(at.x - 0.15 - 0.03 * sin(at.y * 20.0)) < 0.075
+                if shroud_chance(mut rng) < tear || open { continue }
+                let size = CLOTH_STEP * (0.95 + 0.25 * shroud_chance(mut rng))
+                let loose = at.y < 1.25 && s.dist > -0.7 * CLOTH_STEP && shroud_chance(mut rng) < 0.6
+                let edge: f32 = if loose { 1.0 } else { 0.0 }
+                out.push(ShroudCube { at, size, edge, h: shroud_chance(mut rng), k: s.shade, along: 0.0, part: LAST_CLOTH })
+            }
+        }
+    }
+
+    for j in 0..7u64 { // strands at the hem
+        let a = j.to_f32() * 0.9 + 0.3
+        for i in 0..9u64 {
+            if (i * 7 + j + 1) % 9 == 0 { continue } // a break
+            let u = i.to_f32() / 9.0
+            let at = v3(0.05 + 0.33 * cos(a), 0.34 - 0.26 * u, 0.03 + 0.27 * sin(a))
+            let size = STRAND_STEP * (1.0 - 0.45 * u)
+            out.push(ShroudCube { at, size, edge: 0.0, h: (j + 1).to_f32() / 8.0, k: 0.26 * u, along: u, part: SHROUD_STRAND })
+        }
+    }
+    out
+}
+
+/// The ring, slower than any other specter's. None are inside her: the first 5 have no size.
+pub fn last_orbs(time: f32) -> [ShroudOrb; 13] {
+    let out: [ShroudOrb; 13] = [ShroudOrb { at: V3 { x: 0.0, y: 1.33, z: 0.04 }, radius: 0.0 }; 13]
+    for i in 5..SHROUD_ORBS {
+        let at = ring_at(time, i - 5, LAST_RING_SPEED, LAST_RING_RADIUS)
+        out[i] = ShroudOrb { at, radius: RING_SIZE[i - 5] * 0.8 * (1.0 + 0.06 * sin(time * 2.0 + at.y * 9.0)) }
+    }
+    out
+}

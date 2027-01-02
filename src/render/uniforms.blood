@@ -49,8 +49,10 @@ pub fn uniform_tint(tint: V3, heat: f32) -> [f32; 4] {
 // How far the blade's line is open across one that was cut, and its two halves apart, each 0 to 1. They stay whole in the bite.
 priv fn specter_parted(s: Specter) -> (f32, f32) {
     if s.cut == (V3 {}) { return (0.0, 0.0) }
+    let open = clampf(s.dying / (SWING_BITE / 2.0), 0.01, 1.0)
+    if s.last { return (open, 0.0) } // she is opened, and doesn't fall apart
     let t = clampf((s.dying - SWING_BITE) / (CUT_TIME - SWING_BITE), 0.0, 1.0)
-    (clampf(s.dying / (SWING_BITE / 2.0), 0.01, 1.0), t * t * (3.0 - 2.0 * t))
+    (open, t * t * (3.0 - 2.0 * t))
 }
 
 /// What the specters' shader needs of the seal: how far it has grown, how far it has burst, and the clock.
@@ -63,10 +65,10 @@ pub fn uniform_seal(s: Seal, game_time: f32) -> [f32; 76] {
     out
 }
 
-/// foot.xyz, yaw; anger, burn, lunge, dying; time, flicker, 0, 0; orb_centre.xyz, 0; then xyz and radius of the 13 orbs;
+/// foot.xyz, yaw; anger, burn, lunge, dying; time, flicker, the turn of the last one's head, 1 for that one; orb_centre.xyz, 0; then xyz and radius of the 13 orbs;
 /// the normal of the blade's cut, how far its line is open; the look at the blow, how far the halves are apart.
 pub fn uniform_specter(s: Specter, game_time: f32) -> [f32; 76] {
-    let orbs = shroud_orbs(game_time, s.anger, s.seed)
+    let orbs = if s.last { last_orbs(game_time) } else { shroud_orbs(game_time, s.anger, s.seed) }
     let gone = s.dissolved()
     let out: [f32; 76] = [0.0; 76]
     out[0] = s.position.x
@@ -79,6 +81,10 @@ pub fn uniform_specter(s: Specter, game_time: f32) -> [f32; 76] {
     out[7] = gone
     out[8] = fma(s.seed.to_f32(), 1.7, game_time) // each moves to its own beat
     out[9] = light_flicker(game_time)
+    if s.last {
+        out[10] = radians(s.look)
+        out[11] = 1.0
+    }
     let mean = V3 {}
     for i in 0..SHROUD_ORBS {
         mean = mean.add(orbs[i].at.scale(1.0 / SHROUD_ORBS.to_f32()))

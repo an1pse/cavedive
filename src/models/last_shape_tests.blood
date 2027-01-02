@@ -1,0 +1,52 @@
+namespace cave
+
+test "the last specter's cubes are the same every time, within her bounds, and of every part" {
+    let a = last_build()
+    let b = last_build()
+    assert a.len() == b.len() && a.len() > 2000 && a.len() < 4000
+    let parts: [i32; 10] = [0; 10]
+    for i in 0..a.len() {
+        let c = a[i]
+        assert c == b[i]
+        parts[c.part.to_u64()] += 1
+        assert c.size > 0.0 && c.edge >= 0.0 && c.edge <= 1.05 && c.at.y > 0.05 && c.at.y < 2.2
+        assert std.f32.hypot(c.at.x, c.at.z) < 0.7
+        let head = c.part == LAST_HEAD || c.part == LAST_HEAD_LIGHT
+        if head { assert c.at.distance(LAST_HEAD_AT) < 0.26 } else { assert c.at.y < 1.9 } // nothing for the head to turn into
+    }
+    for part in [SHROUD_STRAND, LAST_STONE, LAST_CLOTH, LAST_LIGHT, LAST_HEAD, LAST_HEAD_LIGHT] { assert parts[part.to_u64()] > 0 }
+    // The cracks are lines, not patches.
+    assert parts[7] * 4 < parts[5] && parts[9] * 3 < parts[8]
+    assert specter_vertex_source().contains("HEAD_AT = float3(-0.125f, 1.955f, 0.03f)") // LAST_HEAD_AT
+}
+
+test "the cloth covers her chest and hips" {
+    let cubes = last_build()
+    for c in cubes {
+        if c.part != LAST_STONE && c.part != LAST_LIGHT || c.at.z <= 0.0 { continue }
+        let chest = c.at.y > 1.46 && c.at.y < 1.58 && c.at.x > -0.17 && c.at.x < 0.08
+        let hips = c.at.y > 0.82 && c.at.y < 1.05
+        if !chest && !hips { continue }
+        let covered = false
+        for d in cubes {
+            if d.part == LAST_CLOTH && d.at.z > c.at.z - 0.02 && std.f32.abs(d.at.x - c.at.x) < 0.06 && std.f32.abs(d.at.y - c.at.y) < 0.06 {
+                covered = true
+            }
+        }
+        assert covered
+    }
+}
+
+test "her ring is whole, slow and hers alone" {
+    for step in 0..50 {
+        let t = step.to_f32() * 0.7
+        let now = last_orbs(t)
+        let soon = last_orbs(t + 1.0)
+        for i in 0..SHROUD_ORBS {
+            assert (now[i].radius > 0.0) == (i >= 5)
+            if i < 5 { continue }
+            let away = std.f32.hypot(now[i].at.x, now[i].at.z - 0.04)
+            assert away > 0.4 && away < 0.75 && now[i].at.distance(soon[i].at) < 0.25
+        }
+    }
+}

@@ -17,12 +17,11 @@ pub struct SpecterGpu {
     body: GpuPipeline
     halo: GpuPipeline
     cubes: GpuMesh // the shroud's, one record for each instance
+    last: GpuMesh // the last specter's
     seal: GpuMesh = GpuMesh {} // the same, of the seal's strands
 }
 
-/// Builds the shroud's buffer. .None, said on stderr, if the game can't go on.
-pub fn SpecterGpu.init(d: GpuDevice) -> Option<SpecterGpu> needs { Gpu, std.sys.Stdio } {
-    let cubes = shroud_build()
+priv fn specter_mesh(d: GpuDevice, cubes: Vec<ShroudCube>) -> Option<GpuMesh> needs { Gpu, std.sys.Stdio } {
     let records: Vec<f32> = Vec.with_capacity(cubes.len() * CUBE_RECORD)
     for c in cubes {
         records.push(c.at.x)
@@ -35,10 +34,16 @@ pub fn SpecterGpu.init(d: GpuDevice) -> Option<SpecterGpu> needs { Gpu, std.sys.
         records.push(c.along)
         records.push(c.part.to_f32())
     }
+    gpu_mesh_create(d, records, CUBE_RECORD)
+}
+
+/// Builds the buffers of the shroud and of the last specter. .None, said on stderr, if the game can't go on.
+pub fn SpecterGpu.init(d: GpuDevice) -> Option<SpecterGpu> needs { Gpu, std.sys.Stdio } {
     .Some(SpecterGpu {
         body: gpu_pipeline_create(d, pipeline_spec(.Specter))?
         halo: gpu_pipeline_create(d, pipeline_spec(.Halo))?
-        cubes: gpu_mesh_create(d, records, CUBE_RECORD)?
+        cubes: specter_mesh(d, shroud_build())?
+        last: specter_mesh(d, last_build())?
     })
 }
 
@@ -92,7 +97,14 @@ pub fn SpecterGpu.draw(g: SpecterGpu, commands: GpuCommands, pass: GpuPass, ligh
     for s in specters.list {
         if !specter_in_view(s, planes) { continue }
         let uniforms = uniform_specter(s, game_time)
-        specter_part_draw(commands, pass, uniforms, 0.0, BOX_VERTICES, g.cubes.vertices)
+        if s.last && g.last.buffer is .Some(hers) {
+            let bound: [GpuBufferBinding; 1] = [GpuBufferBinding { buffer: hers.raw }]
+            Gpu.bind_vertex_buffers(pass, 0, bound, 1)
+            specter_part_draw(commands, pass, uniforms, 0.0, BOX_VERTICES, g.last.vertices)
+            Gpu.bind_vertex_buffers(pass, 0, buffers, 1)
+        } else {
+            specter_part_draw(commands, pass, uniforms, 0.0, BOX_VERTICES, g.cubes.vertices)
+        }
         specter_part_draw(commands, pass, uniforms, 1.0, BOX_VERTICES, (SHROUD_ORBS * ORB_BOXES).to_u32())
     }
 

@@ -492,6 +492,34 @@ def seal_burst(rng):
 
 # ---- registry --------------------------------------------------------------
 
+LAST_CHORD = ((220.0, 1.0), (329.6, 0.7), (493.9, 0.5), (740.0, 0.22), (987.8, 0.12))
+
+
+def last_presence(rng):
+    length = 6.0                     # a still chord, each voice beating slowly with its twin
+    n = secs(length)
+    chord = [0.0] * n
+    for k, (f, g) in enumerate(LAST_CHORD):
+        pair = periodic(n, length, [(f, 0.5 * g, k), (f + 0.25 + 0.09 * k, 0.5 * g, 2.0 * k)])
+        chord = [a + b for a, b in zip(chord, times(pair, lfo(n, length, 1 + k % 3, 0.3, 1.7 * k)))]
+    air = unit(lnoise(rng, n, lambda x: bandpass(x, 1900, 0.8), cross=1.5))
+    return mix(n, (unit(chord), 1.0), (times(air, lfo(n, length, 2, 0.5)), 0.1))
+
+
+def last_freed(rng):
+    n = secs(3.6)                    # the same chord climbs out of itself, voice after voice, and is air
+    chord = [0.0] * n
+    for k, (f, g) in enumerate(LAST_CHORD):
+        start, phase = secs(0.28 * k), 0.0
+        for i in range(start, n):
+            t = (i - start) / RATE
+            phase += TAU * f * (1 + 0.012 * t * t) / RATE
+            chord[i] += g * (1 - math.exp(-t / 0.12)) * math.exp(-t / (1.3 - 0.1 * k)) * math.sin(phase)
+    low, high = unit(bandpass(noise(rng, n), 900, 0.7)), unit(bandpass(noise(rng, n), 4200, 0.8))
+    air = [(a * (1 - i / n) + b * i / n) * math.sin(math.pi * i / n) ** 2 for i, (a, b) in enumerate(zip(low, high))]
+    return mix(n, (unit(chord), 1.0), (air, 0.35))
+
+
 def sounds():
     """(name, loops, builder) for every file."""
     s = [("cave_tone", True, cave_tone)]
@@ -511,7 +539,8 @@ def sounds():
           ("lose", False, lose)]
     s += [("specter_whisper", True, specter_whisper), ("specter_hunt", True, specter_hunt),
           ("specter_hit", False, specter_hit), ("specter_die", False, specter_die), ("overheat", False, overheat),
-          ("blade_swing", False, blade_swing), ("blade_kill", False, blade_kill), ("seal_close", False, seal_close), ("seal_burst", False, seal_burst)]
+          ("blade_swing", False, blade_swing), ("blade_kill", False, blade_kill), ("seal_close", False, seal_close), ("seal_burst", False, seal_burst),
+          ("last_presence", True, last_presence), ("last_freed", False, last_freed)]
     return s
 
 

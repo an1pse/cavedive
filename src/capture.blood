@@ -21,8 +21,9 @@ priv const SHOT_FRAMES: i32 = 30 // how many frames a capture draws before it is
 ///                                      unless CAVEDIVE_TURNED_IN and CAVEDIVE_CARRIED say otherwise
 ///   CAVEDIVE_KILLS=<0..18>             with CAVEDIVE_STAGE=hunting: so many of the hunt's kills, the last a moment ago
 ///   CAVEDIVE_MENU=machine|sentence|complete|pause|settings  with CAVEDIVE_SHOT: start with that screen open
-///   CAVEDIVE_SPECTER="x,y,z,yaw,calm|hunting|burning|dying|cut"  with CAVEDIVE_SHOT: one specter with its foot there, held still
-///                                      in that state. A capture holds no other.
+///   CAVEDIVE_SPECTER="x,y,z,yaw,calm|hunting|burning|dying|cut|last|last_cut|last_freed"  with CAVEDIVE_SHOT: one specter with its foot there, held still
+///                                      in that state. A capture holds no other. Only the head of `last` moves.
+///   CAVEDIVE_SPEECH=<0..600>           with CAVEDIVE_SPECTER=..last: that one began to speak so many seconds ago
 ///   CAVEDIVE_HOT=<0..1>                with CAVEDIVE_SHOT: the drill overheated, with this much of its cooling left
 ///   CAVEDIVE_BEAM=1                    with CAVEDIVE_SHOT: the drill's beam is on, as if it dug what is under the crosshair
 ///   CAVEDIVE_BLADE=1|windup|contact|through  with CAVEDIVE_SHOT: the Severance Blade is owned, and its swing held there
@@ -172,6 +173,9 @@ priv fn capture_specter(mut s: Sim, text: str) -> bool {
         "hunting" => .Some((Mood.Hunting, 1.0, 0.0, 0.0))
         "burning" => .Some((Mood.Hunting, 1.0, 2.0, 0.0))
         "dying" | "cut" => .Some((Mood.Dying, 1.0, 0.0, 0.3))
+        "last" => .Some((Mood.Calm, 0.0, 0.0, 0.0))
+        "last_cut" => .Some((Mood.Dying, 0.0, 0.0, 0.2))
+        "last_freed" => .Some((Mood.Dying, 0.0, 0.0, 2.0))
         _ => .None
     }
     let .Some((mood, anger, burn, dying)) = state else { return false }
@@ -180,8 +184,10 @@ priv fn capture_specter(mut s: Sim, text: str) -> bool {
     s.specters.list[i].anger = anger
     s.specters.list[i].burn = burn
     s.specters.list[i].dying = dying
-    s.specters.list[i].held = true
-    if parts[4] == "cut" { s.specters.list[i].cut = v3(-cos(radians(n[3])), 0.0, -sin(radians(n[3]))) } // by someone it faces
+    s.specters.list[i].last = parts[4].starts_with("last")
+    s.specters.list[i].look = if s.specters.list[i].last { LAST_AT_REST } else { 0.0 }
+    s.specters.list[i].held = parts[4] != "last"
+    if parts[4] == "cut" || parts[4] == "last_cut" || parts[4] == "last_freed" { s.specters.list[i].cut = v3(-cos(radians(n[3])), 0.0, -sin(radians(n[3]))) } // by someone it faces
     true
 }
 
@@ -278,9 +284,10 @@ priv fn App.capture_aids(mut a: App) needs { std.sys.Env } fails { CaptureRefuse
     while a.sim.game.carried > a.sim.game.capacity() { a.sim.game.pack_tier += 1 }
     if std.sys.Env.var("CAVEDIVE_SPECTER") is .Some(text) {
         if !capture_specter(mut a.sim, text) {
-            fail CaptureRefused { why: "CAVEDIVE_SPECTER must be \"x,y,z,yaw,calm|hunting|burning|dying|cut\"" }
+            fail CaptureRefused { why: "CAVEDIVE_SPECTER must be \"x,y,z,yaw,calm|hunting|burning|dying|cut|last|last_cut|last_freed\"" }
         }
     }
+    if capture_seconds("CAVEDIVE_SPEECH")? is .Some(time) { a.sim.speech = Speech { on: true, time } }
     a.capture_menu()?
 }
 

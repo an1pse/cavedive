@@ -174,7 +174,7 @@ struct View { float4x4 view; float4x4 projection; };
 struct Specter {
     float4 foot; // xyz, and the yaw
     float4 mood; // anger, burn, lunge, dying; burn and dying 0-1
-    float4 clock; // time, flicker
+    float4 clock; // time, flicker; how far the last one's head is turned, and 1 for that one
     float4 orb_centre; // xyz
     float4 orbs[13]; // in the shroud's space, and the radius
     float4 cut; // the normal of the blade's cut, toward the upper right; how far its line is open, 0 for one that wasn't cut
@@ -187,6 +187,10 @@ struct Inside {
 };
 
 constant int LEFT_ARM = 1, RIGHT_ARM = 2, HEM = 3, STRAND = 4;
+// of the last specter (last_shape.blood)
+constant int STONE = 5, CLOTH = 6, LIGHT = 7, HEAD = 8, HEAD_LIGHT = 9;
+constant float3 HEAD_AT = float3(-0.125f, 1.955f, 0.03f);
+constant float3 LAST_WHITE = float3(0.93f, 0.94f, 1.0f);
 constant float3 VIOLET = float3(0.74f, 0.52f, 1.0f);
 constant float3 CUT_WHITE = float3(0.96f, 0.97f, 1.0f);
 // of the built shape, so that the hood stays under a ceiling 2 up
@@ -204,7 +208,9 @@ constant float2 corners[6] = {
 // p of the shroud moved as its limb is (LEFT_ARM, RIGHT_ARM, HEM for the cloak, or 0), then into the world.
 float3 pose(float3 p, int limb, float along, constant Specter &s) {
     float yaw = s.foot.w, anger = s.mood.x, lunge = s.mood.z, time = s.clock.x;
-    if (limb == LEFT_ARM || limb == RIGHT_ARM) {
+    bool still = s.clock.w > 0.0f; // a statue stands on the floor
+    if (still) {
+    } else if (limb == LEFT_ARM || limb == RIGHT_ARM) {
         float side = limb == LEFT_ARM ? -1.0f : 1.0f;
         float a = (limb == RIGHT_ARM ? 1.25f : 1.0f) * anger + 0.35f * lunge + 0.06f * sin(time * 1.3f + float(limb) * 2.0f);
         // turned about the shoulder
@@ -221,8 +227,14 @@ float3 pose(float3 p, int limb, float along, constant Specter &s) {
     p.z += up * lean * 0.7f + 0.3f * lunge;
     p.y -= max(0.0f, up) * lean * 0.18f;
     p *= SIZE;
-    p.y += 0.05f * sin(time * 1.1f) + 0.03f * anger * sin(time * 6.0f) - SINK;
+    p.y += (still ? 0.0f : 0.05f * sin(time * 1.1f) + 0.03f * anger * sin(time * 6.0f)) - SINK;
     return s.foot.xyz + float3(sin(yaw), 0.0f, -cos(yaw)) * p.x + float3(0.0f, p.y, 0.0f) + float3(cos(yaw), 0.0f, sin(yaw)) * p.z;
+}
+
+// Turned as the last one's head is.
+float3 looking(float3 p, constant Specter &s) {
+    float c = cos(s.clock.z), n = sin(s.clock.z);
+    return float3(p.x * c - p.z * n, p.y, p.x * n + p.z * c);
 }
 
 // Where a point is from the middle of the cut: across it, and along it from the upper left.
@@ -253,7 +265,9 @@ vertex Inside vertex_main(Cube cube [[stage_in]], uint vertex_id [[vertex_id]], 
     local[axis] = side * 0.5f;
     local[(axis + 1) % 3] = side > 0.0f ? corner.x : corner.y;
     local[(axis + 2) % 3] = side > 0.0f ? corner.y : corner.x;
-    float3 glow = VIOLET * (0.62f + 0.38f * anger);
+    bool last = s.clock.w > 0.0f;
+    float3 hue = last ? LAST_WHITE : VIOLET;
+    float3 glow = hue * (0.62f + 0.38f * anger);
     if (mode == 2) {
         float4 orb = s.orbs[instance];
         float3 centre = pose(orb.xyz, 0, 0.0f, s);
@@ -290,6 +304,12 @@ vertex Inside vertex_main(Cube cube [[stage_in]], uint vertex_id [[vertex_id]], 
         int part = int(cube.part + 0.5f);
         float3 p = cube.at.xyz, size = float3(cube.at.w);
         float edge = cube.var.x, h = cube.var.y, k = cube.var.z, along = cube.var.w;
+        float3 built = p, corner_from = local;
+        if (part == HEAD || part == HEAD_LIGHT) {
+            p = built = HEAD_AT + looking(p - HEAD_AT, s);
+            corner_from = looking(local, s);
+        }
+        float white = 0.0f; // how far she has turned into light
         int limb = part == LEFT_ARM || part == RIGHT_ARM ? part : HEM;
         float3 base = float3(0.13f + 0.12f * k) * float3(1.0f, 0.93f, 1.2f);
         // k is how far below its root it hangs
@@ -302,7 +322,7 @@ vertex Inside vertex_main(Cube cube [[stage_in]], uint vertex_id [[vertex_id]], 
             along = 1.0f;
             size.y *= 1.2f;
             base = float3(0.1f, 0.09f, 0.115f);
-        } else {
+        } else if (!last || part == CLOTH) {
             // Burning loosens more of them as it goes on, each easing in (and out again as it cools).
             float frayed = clamp((burn - fract(h * 7.31f + k * 3.17f)) / FRAY_EASE, 0.0f, 1.0f);
             bool loose = edge > 0.2f, drifts = loose && h < 0.34f;
@@ -323,28 +343,48 @@ vertex Inside vertex_main(Cube cube [[stage_in]], uint vertex_id [[vertex_id]], 
                 size *= 1.0f - drifting * phase * 0.8f;
             }
         }
-        // bursts apart and shrinks to nothing
-        if (dying > 0.0f) {
+        if (last && dying > 0.0f) { // rises out of itself as light, the hem first and the face at the end
+            float chance = fract(sin(dot(cube.at.xyz, float3(12.9f, 78.2f, 37.7f))) * 437.5f);
+            float t = clamp((dying - 0.5f * clamp(built.y / 2.1f, 0.0f, 1.0f) - 0.1f * chance) / 0.4f, 0.0f, 1.0f);
+            p += float3(0.3f * t * sin(chance * 40.0f + t * 2.0f), t * t * (1.0f + 1.2f * chance), 0.3f * t * cos(chance * 40.0f + t * 2.0f));
+            size *= 1.0f - t;
+            white = clamp(dying + 4.0f * t, 0.0f, 1.0f);
+        } else if (dying > 0.0f) { // bursts apart and shrinks to nothing
             float3 out_from = normalize(cube.at.xyz - float3(0.0f, 1.3f, 0.0f) + float3(h, k, fract(h * 13.0f)) - 0.5f);
             p += out_from * (1.0f - (1.0f - dying) * (1.0f - dying)) * (0.5f + k);
             size *= 1.0f - dying;
         }
         float3 centre = pose(p, limb, along, s);
-        world = pose(p + local * size, limb, along, s);
-        // The cave's light where the cube is, and its own orbs' violet.
+        world = pose(p + corner_from * size, limb, along, s);
+        // The cave's light where the cube is, and its own orbs'. She has one light for all of her: her head is so near a low
+        // ceiling that the light there is the rock's.
+        float3 lit_at = last ? float3(centre.x, min(centre.y, s.foot.y + 1.0f), centre.z) : centre;
         float3 cells = float3(light_tex.get_width(), light_tex.get_height(), light_tex.get_depth());
-        float2 level = light_tex.sample(linear, (centre + 0.5f) / cells, metal::level(0.0f)).rg * 15.0f;
+        float2 level = light_tex.sample(linear, (lit_at + 0.5f) / cells, metal::level(0.0f)).rg * 15.0f;
         float3 light = cave_light(level, flicker);
         float shade = axis == 1 ? (side > 0.0f ? 1.0f : 0.6f) : axis == 0 ? 0.82f : 0.7f;
         float3 to_orbs = centre - pose(s.orb_centre.xyz, 0, 0.0f, s);
         float shine = (0.8f + 1.2f * anger) * (1.0f - dying) * (0.35f + 0.65f * shade) * 0.16f / (1.0f + 7.0f * dot(to_orbs, to_orbs));
-        out.color = base * shade * light * SOAK + VIOLET * shine;
+        out.color = base * shade * light * SOAK + hue * shine;
+        if (last) {
+            float3 pale = mix(light, float3(dot(light, float3(0.3f, 0.55f, 0.15f))), 0.7f); // or a lamp makes skin of the stone
+            if (part == STONE || part == HEAD) {
+                float3 marble = float3(0.90f, 0.90f, 0.88f) * edge * (0.45f + 0.55f * shade);
+                out.color = marble * (0.16f + min(pale * 0.55f, 0.8f) + hue * min(shine * 0.9f, 0.18f));
+            } else if (part == CLOTH) {
+                float3 cloth = mix(float3(0.03f, 0.022f, 0.05f), float3(0.20f, 0.145f, 0.33f), k) * shade;
+                out.color = cloth * (0.1f + pale * 0.8f + hue * shine * 1.5f);
+            } else if (part != STRAND) {
+                out.color = CUT_WHITE;
+            }
+            out.color = mix(out.color, CUT_WHITE, white);
+        }
         if (s.cut.w > 0.0f) {
             // where it was before it burst
-            float3 whole = pose(cube.at.xyz, limb, along, s);
+            float3 whole = pose(built, limb, along, s);
             float2 at = by_cut(whole, s);
-            if (abs(at.x) < 0.045f && at.y < mix(-1.4f, 1.4f, s.cut.w)) out.color = CUT_WHITE * (1.0f - dying);
-            world += parted(whole, s) + s.blow.xyz * (1.0f - (1.0f - dying) * (1.0f - dying)) * (0.5f + 0.9f * h);
+            if (abs(at.x) < 0.045f && at.y < mix(-1.4f, 1.4f, s.cut.w)) out.color = last ? CUT_WHITE : CUT_WHITE * (1.0f - dying);
+            if (!last) world += parted(whole, s) + s.blow.xyz * (1.0f - (1.0f - dying) * (1.0f - dying)) * (0.5f + 0.9f * h);
         }
     }
     out.local = local;

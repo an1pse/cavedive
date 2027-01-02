@@ -40,6 +40,8 @@ priv fn sound_event_volume(s: Sound) -> f32 {
         .BladeKill => 1.3
         .SealClose => 0.9
         .SealBurst => 1.0
+        .LastPresence => 0.5
+        .LastFreed => 1.0
     }
 }
 
@@ -48,6 +50,7 @@ priv const MAX_MACHINE: f32 = 20.0
 priv const MAX_FLAME: f32 = 6.0
 priv const MAX_WHISPER: f32 = 14.0
 priv const MAX_HUNT: f32 = 24.0 // and how far a death is heard
+priv const MAX_LAST: f32 = 18.0
 priv const MAX_OTHER: f32 = 16.0
 
 priv const DISTANT_MIN_WAIT: f32 = 8.0 // seconds between distant sounds
@@ -103,7 +106,9 @@ pub struct SoundFrame {
     pub ending: f32 = 0.0 // how far the picture has closed at the sentence's end: Ending.closed
     pub listener: V3 = V3 {}
     pub nearest_lamp: Option<V3> = .None // within 6 blocks
-    pub near: Vec<NearSpecter> = [] // the living ones with a voice, nearest first; at most SPECTER_VOICES
+    pub last: Option<V3> = .None // the last specter, while she lives and is near
+    pub freed: bool = false // nothing but the player is left in the cave
+    pub near: Vec<NearSpecter> = [] // the other living ones with a voice, nearest first; at most SPECTER_VOICES
 }
 
 @derive(Copy)
@@ -132,6 +137,7 @@ pub struct SoundRules {
     priv whine: SoundLoop = SoundLoop {}
     priv flame: SoundLoop = SoundLoop {}
     priv beam: SoundLoop = SoundLoop {}
+    priv last: SoundLoop = SoundLoop {}
     priv voices: [SpecterVoice; 3] = [SpecterVoice {}; 3]
     priv beam_left: f32 = 0.0 // seconds of the hum left once the beam stops
     priv refused_latch: bool = false
@@ -156,7 +162,8 @@ priv fn sound_event_range(id: Sound) -> f32 {
         .MachineHum | .CrtWhine => MAX_MACHINE
         .Flame => MAX_FLAME
         .SpecterWhisper => MAX_WHISPER
-        .SpecterHunt | .SpecterDie => MAX_HUNT
+        .SpecterHunt | .SpecterDie | .LastFreed => MAX_HUNT
+        .LastPresence => MAX_LAST
         _ => MAX_OTHER
     }
 }
@@ -216,6 +223,8 @@ pub fn SoundRules.reset(mut r: SoundRules, w: World, seed: u32) {
     r.whine = SoundLoop {}
     r.flame = SoundLoop {}
     r.beam = SoundLoop {}
+    r.last = SoundLoop {}
+    r.swing = .None
     r.voices = [SpecterVoice {}; 3]
     r.beam_left = 0.0
     r.refused_latch = false
@@ -331,6 +340,15 @@ pub fn SoundRules.hear_specters(mut r: SoundRules, bank: SoundBank, mut s: Spect
     for p in mut s.list {
         let at = v3(p.position.x, p.position.y + SPECTER_HEIGHT / 2.0, p.position.z)
         let d = at.distance(f.listener)
+        if p.last {
+            if p.mood != .Dying {
+                if d < MAX_LAST { f.last = .Some(at) }
+            } else if !p.death_heard && p.dying >= p.whole_for() {
+                p.death_heard = true
+                r.one_shot(bank, .LastFreed, .Some(0), 1.0, .Some(at))
+            }
+            continue
+        }
         let heard = SoundHeard { away: d, near: NearSpecter { at, anger: p.anger, seed: p.seed } }
         if p.mood != .Dying {
             if d < MAX_HUNT { sound_keep_nearest(mut live, move heard) }
@@ -358,7 +376,7 @@ pub fn SoundRules.update(mut r: SoundRules, bank: SoundBank, f: SoundFrame) {
     let cave = r.cave
     r.hush = std.f32.max(r.hush - f.dt, 0.0)
     let tone = clampf(1.0 - r.hush / HUSH_EASE, 0.0, 1.0)
-    r.keep_loop(bank, mut cave, .CaveTone, faint * q * tone, .None)
+    r.keep_loop(bank, mut cave, .CaveTone, if f.freed { 0.0 } else { faint * q * tone }, .None)
     r.cave = cave
     let breath = r.breath
     if 1.0 - dark > 0.01 { r.keep_loop(bank, mut breath, .Breath, (1.0 - dark) * q, .None) } else { r.stop_loop(mut breath) }
@@ -379,7 +397,7 @@ pub fn SoundRules.update(mut r: SoundRules, bank: SoundBank, f: SoundFrame) {
     r.time += f.dt
     if r.time >= r.next_distant {
         r.next_distant = fma(DISTANT_MAX_WAIT - DISTANT_MIN_WAIT, r.random(), r.time + DISTANT_MIN_WAIT)
-        r.distant(bank, f.listener, faint)
+        if !f.freed { r.distant(bank, f.listener, faint) }
     }
 
     let tread: f32 = if f.crouched { CROUCH_STEP_GAIN } else { 1.0 }
@@ -400,6 +418,9 @@ pub fn SoundRules.update(mut r: SoundRules, bank: SoundBank, f: SoundFrame) {
     }
     r.beam_update(bank, f, q)
     r.specter_voices(bank, f.near, q)
+    let last = r.last
+    if f.last is .Some(at) { r.keep_loop(bank, mut last, .LastPresence, q, .Some(at)) } else { r.stop_loop(mut last) }
+    r.last = last
 }
 
 /// `what` is the block that was there.
