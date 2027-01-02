@@ -55,6 +55,7 @@ priv const DISTANT_MAX_AT: f32 = 20.0
 priv const DARK_FLOOR: f32 = 0.3 // what the cave and its distant sounds keep of their level in the dark
 priv const CLIMB_RUNG: f32 = 0.7 // blocks climbed between two sounds
 priv const CROUCH_STEP_GAIN: f32 = 0.3 // what steps and rungs keep of their level crouched
+priv const HUM_WORST: f32 = 0.78 // times the hum's own speed, at the worst corruption
 priv const BEAM_RELEASE: f32 = 0.15 // seconds the beam's hum takes to fade out
 priv const LOST_HOLD: f32 = 2.0 // seconds of silence after losing: the thud, then about a second of nothing
 
@@ -93,6 +94,7 @@ pub struct SoundFrame {
     pub fight: Fight = .Nothing // the beam on a specter
     pub refused: bool = false // red with the drill in hand (hot included), or on a guarded block with anything in hand
     pub dark: f32 = 0.0 // the dark meter, 1 full .. 0 lost
+    pub corruption: f32 = 0.0 // as it shows: Decay.shown
     pub listener: V3 = V3 {}
     pub nearest_lamp: Option<V3> = .None // within 6 blocks
     pub near: Vec<NearSpecter> = [] // the living ones with a voice, nearest first; at most SPECTER_VOICES
@@ -333,6 +335,11 @@ pub fn SoundRules.hear_specters(mut r: SoundRules, bank: SoundBank, mut s: Spect
     for h in dead { r.specter_died(bank, h.near.at) }
 }
 
+/// The speed of the machine's hum: it sinks as the machine fails, and wavers.
+pub fn hum_rate(level: f32, time: f32) -> f32 {
+    by_level(1.0, HUM_WORST, level) + level * (0.025 * sin(time * 0.9) + 0.015 * sin(time * 2.3))
+}
+
 pub fn SoundRules.update(mut r: SoundRules, bank: SoundBank, f: SoundFrame) {
     if r.lost_hold > 0.0 { r.lost_hold -= f.dt }
     let q: f32 = if r.silenced() { 0.0 } else { 1.0 } // the volume of everything that goes on, after losing
@@ -348,6 +355,7 @@ pub fn SoundRules.update(mut r: SoundRules, bank: SoundBank, f: SoundFrame) {
     if r.machine_at is .Some(at) {
         let hum = r.hum
         r.keep_loop(bank, mut hum, .MachineHum, q, .Some(at))
+        if hum.id is .Some(v) { r.mixer.set_rate(v, hum_rate(f.corruption, r.time)) }
         r.hum = hum
         let whine = r.whine
         r.keep_loop(bank, mut whine, .CrtWhine, q, .Some(at))

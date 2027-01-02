@@ -1,7 +1,7 @@
 namespace cave
 
 // The mixer: it fills stereo float buffers from a pool of voices, and knows nothing of the sound device. Sounds are mono.
-// Nothing is resampled: a sound plays as it is stored.
+// A sound plays as it is stored, unless set_rate makes a loop slower or faster.
 
 pub const MIX_RATE: u64 = 44100
 pub const MIX_VOICES: u64 = 32
@@ -53,6 +53,8 @@ priv struct MixVoice {
     stopping: bool = false
     generation: u32 = 0
     pos: u64 = 0 // next frame of the sound
+    part: f32 = 0.0 // and how far on from it to the one after, below 1
+    rate: f32 = 1.0 // frames of the sound for each one played
     fade_in: u64 = 0 // frames faded in so far
     fade_out: u64 = 0 // frames faded out so far, once stopping
     gain: f32 = 0.0
@@ -161,6 +163,11 @@ pub fn Mixer.set_gain(mut m: Mixer, id: VoiceId, gain: f32) {
     if mix_find(m, id) { m.voices[id.slot].gain = gain }
 }
 
+/// A loop's speed, and its pitch with it: 1 as it is stored. Kept within half and double.
+pub fn Mixer.set_rate(mut m: Mixer, id: VoiceId, rate: f32) {
+    if rate == rate && mix_find(m, id) && m.voices[id.slot].loops { m.voices[id.slot].rate = clampf(rate, 0.5, 2.0) }
+}
+
 /// A loop not yet mixed starts this far into its file, 0 to 1.
 pub fn Mixer.offset(mut m: Mixer, id: VoiceId, part: f32) {
     if mix_find(m, id) {
@@ -204,12 +211,17 @@ priv fn mix_voice_block(mut v: MixVoice, sound: MixSound, listener: MixListener,
             e *= 1.0 - v.fade_out.to_f32() / MIX_FADE_FRAMES.to_f32()
             v.fade_out += 1
         }
-        let x = sound.samples[v.pos] * e * fma(master - m0, t, m0)
+        let sample = sound.samples[v.pos]
+        if v.part > 0.0 { sample = fma(sound.samples[(v.pos + 1) % v.frames] - sample, v.part, sample) }
+        let x = sample * e * fma(master - m0, t, m0)
         out[2 * i] = fma(x, fma(tl - from.x, t, from.x), out[2 * i])
         out[2 * i + 1] = fma(x, fma(tr - from.y, t, from.y), out[2 * i + 1])
-        v.pos += 1
+        v.part += v.rate
+        let whole = v.part.to_u64()
+        v.part -= whole.to_f32()
+        v.pos += whole
         if v.pos >= v.frames {
-            if v.loops { v.pos = 0 } else { v.active = false }
+            if v.loops { v.pos %= v.frames } else { v.active = false }
         }
         if v.stopping && v.fade_out >= MIX_FADE_FRAMES { v.active = false }
     }

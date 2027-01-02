@@ -104,9 +104,9 @@ pub fn Graphics.init(d: GpuDevice) -> Option<Graphics> needs { Sdl, Gpu, std.sys
 }
 
 /// The world as the camera sees it: chunks, the machine and its room's lights, then the specters. pass is Post.begin's, and
-/// commands those that it belongs to. fov is vertical, in degrees.
+/// commands those that it belongs to. fov is vertical, in degrees. shown is Decay.shown.
 pub fn world_draw(commands: GpuCommands, pass: GpuPass, g: Graphics, light: LightTexture, chunks: Chunks, w: World,
-    specters: Specters, camera: Camera, fov: i32, aspect: f32, game_time: f32) needs { Gpu } {
+    specters: Specters, camera: Camera, fov: i32, aspect: f32, game_time: f32, shown: f32) needs { Gpu } {
     // Nearer in a very wide view, whose edges would otherwise reach into a wall beside the player, 0.3 from the eye.
     let up = tan(radians(fov.to_f32()) / 2.0)
     let side = up * aspect
@@ -133,7 +133,7 @@ pub fn world_draw(commands: GpuCommands, pass: GpuPass, g: Graphics, light: Ligh
     }
     if w.has_machine {
         g.models.machine_draw(commands, pass, w)
-        g.models.room_lights_draw(commands, pass, w)
+        g.models.room_lights_draw(commands, pass, w, shown, game_time)
     }
     g.specters.draw(commands, pass, light, specters, planes, game_time)
 }

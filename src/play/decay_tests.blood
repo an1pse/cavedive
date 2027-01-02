@@ -25,3 +25,26 @@ test "a value by the level is the calm one at 0, exactly" {
     assert by_level(4.9, 5.3, 0.0) == 4.9 && by_level(4.9, 5.3, 1.0) == 5.3
     assert by_level(10.0, 20.0, 0.5) == 15.0
 }
+
+test "the ceiling lights falter now and then, and one stays dark from half on" {
+    for i in 0..ROOM_LIGHTS {
+        for t in 0i32..2000 { assert fixture_dimmed(i, 0.0, t.to_f32() / 20.0) == 0.0 }
+    }
+    for level in [0.49f32, 0.5, 1.0] {
+        let always: u64 = 0
+        for i in 0..ROOM_LIGHTS {
+            let dark: i32 = 0
+            let changes: i32 = 0
+            let was = false
+            for t in 0i32..12000 { // ten minutes, 20 a second
+                let now = fixture_dimmed(i, level, t.to_f32() / 20.0) > 0.0
+                if now { dark += 1 }
+                if now != was { changes += 1 }
+                was = now
+            }
+            if dark == 12000 { always += 1 } else { assert dark < 1200 && changes < 600 }
+            if level == 1.0 { assert dark > 0 } // they do falter
+        }
+        assert always == (if level >= 0.5 { 1 } else { 0 })
+    }
+}

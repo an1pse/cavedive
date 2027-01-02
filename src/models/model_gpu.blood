@@ -69,12 +69,15 @@ pub fn Models.machine_draw(m: Models, commands: GpuCommands, pass: GpuPass, w: W
     Gpu.push_fragment_uniform(commands, 1, uniform_light_box(false, V3 {}, V3 {}), 32)
 }
 
-// A fixture in each light's cell, unless something fills it.
-pub fn Models.room_lights_draw(m: Models, commands: GpuCommands, pass: GpuPass, w: World) needs { Gpu } {
+// A fixture in each light's cell, unless something fills it. shown is Decay.shown: it dims the lit part of some.
+pub fn Models.room_lights_draw(m: Models, commands: GpuCommands, pass: GpuPass, w: World, shown: f32, game_time: f32) needs { Gpu } {
     for i in 0..ROOM_LIGHTS {
         let c = w.room_lights[i]
-        if w.at(c) == AIR { voxel_mesh_draw(commands, pass, m.room_light, c.to_v3()) }
+        if w.at(c) != AIR { continue }
+        Gpu.push_fragment_uniform(commands, 0, [light_flicker(game_time), fixture_dimmed(i, shown, game_time), 0.0, 0.0], 16)
+        voxel_mesh_draw(commands, pass, m.room_light, c.to_v3())
     }
+    Gpu.push_fragment_uniform(commands, 0, [light_flicker(game_time), 0.0, 0.0, 0.0], 16)
 }
 
 /// A pass over the finished picture. Its depth starts cleared, so that no wall cuts into what follows. texture: the atlas, or

@@ -82,7 +82,7 @@ float3 sample_point(float3 p, float3 n, constant LightBox &box) {
 }
 
 fragment float4 fragment_main(Inside in [[stage_in]],
-        constant float4 &flicker [[buffer(0)]], // x
+        constant float4 &flicker [[buffer(0)]], // x of the flames; y how dim what glows is, 0 as the atlas has it
         constant LightBox &box [[buffer(1)]],
         texture2d<float> atlas [[texture(0)]], sampler nearest [[sampler(0)]],
         // levels 0-15 as 0-1: red is warm, green the machine
@@ -91,7 +91,7 @@ fragment float4 fragment_main(Inside in [[stage_in]],
     // The gaps of a ladder. Nearest filtering never mixes their 0 with the alpha beside them.
     if (texel.a == 0.0f) discard_fragment();
     // Emissive texels have alpha 200 in the atlas, all others 255.
-    if (texel.a < 0.9f) return float4(texel.rgb, 1.0f);
+    if (texel.a < 0.9f) return float4(texel.rgb * (1.0f - flicker.y), 1.0f);
     // Sampled level with the centre of the cell the face looks into: the next block for a full
     // face, the block's own cell for a face inside it, like a lamp's or a ladder's front. Along the face, filtering blends in the
     // blocks beside it, and solid ones hold 0, which darkens corners softly.

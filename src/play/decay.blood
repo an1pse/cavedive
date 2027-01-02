@@ -4,6 +4,12 @@ namespace cave
 
 priv const DECAY_EASE: f32 = 2.0 // seconds that what shows takes to a new level
 
+priv const FALTER_EVERY: f32 = 10.0 // seconds in which a ceiling light falters once or not at all
+priv const FALTER_CHANCE: f32 = 0.33 // at the worst: about twice a minute
+priv const FALTER_DIM: f32 = 0.85 // how dark it goes
+priv const DEAD_LIGHT: u64 = 2 // of World.room_lights: beside the machine, and in view to anyone who walks up to it
+priv const DEAD_LEVEL: f32 = 0.5
+
 /// The straight line between two values: calm at level 0 and worst at 1, both exactly.
 pub fn by_level(calm: f32, worst: f32, level: f32) -> f32 { calm * (1.0 - level) + worst * level }
 
@@ -29,4 +35,16 @@ pub fn Decay.step(mut d: Decay, level: f32, dt: f32) {
     if !(dt > 0.0) { return }
     if level != d.to { d = Decay { from: d.shown(), to: level, since: 0.0 } }
     d.since = std.f32.min(d.since + dt, DECAY_EASE)
+}
+
+/// How dim a fixture of the machine room's ceiling shows: 0 as always, 1 dark. Only its look: the light itself stays.
+pub fn fixture_dimmed(i: u64, level: f32, game_time: f32) -> f32 {
+    if i == DEAD_LIGHT && level >= DEAD_LEVEL { return 1.0 }
+    if !(level > 0.0) { return 0.0 }
+    let clock = clampf(game_time, 0.0, 10000000.0)
+    let turn = std.f32.floor(clock / FALTER_EVERY)
+    let r = Rng.from_seed(turn.to_u32().wrapping_mul(ROOM_LIGHTS.to_u32()).wrapping_add(i.to_u32()))
+    if r.range(0.0, 1.0) >= level * FALTER_CHANCE { return 0.0 }
+    let at = clock - turn * FALTER_EVERY - r.range(0.0, FALTER_EVERY - 0.5)
+    if at >= 0.0 && at < r.range(0.1, 0.4) { FALTER_DIM } else { 0.0 }
 }

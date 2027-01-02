@@ -2,7 +2,8 @@ namespace cave
 
 priv fn mix_near(a: f32, e: f32, eps: f64) -> bool { std.f64.abs(a.to_f64() - e.to_f64()) <= eps }
 
-// Drip is 1000 ones, a one-shot; Beam is one cycle of a sine, 441 long and seamless, a loop.
+// Drip is 1000 ones, a one-shot; Beam is one cycle of a sine, 441 long and seamless, a loop; MachineHum is a
+// loop that climbs from 0 to 0.999 in 1,000 frames.
 priv fn mix_test_bank() -> SoundBank {
     let ones: Vec<f32> = Vec.filled(1000, 1.0)
     let ramp: Vec<f32> = []
@@ -10,8 +11,13 @@ priv fn mix_test_bank() -> SoundBank {
     let bank = SoundBank.new()
     bank.add(.Drip, MixSound { samples: ones, loops: false })
     bank.add(.Beam, MixSound { samples: ramp, loops: true })
+    let climb: Vec<f32> = []
+    for i in 0..1000 { climb.push(mix_test_climb(i)) }
+    bank.add(.MachineHum, MixSound { samples: climb, loops: true })
     bank
 }
+
+priv fn mix_test_climb(frame: u64) -> f32 { (frame % 1000).to_f32() / 1000.0 }
 
 priv fn mix_test_listener(x: f32, y: f32, z: f32) -> MixListener { MixListener { position: v3(x, y, z), right: v3(1.0, 0.0, 0.0) } }
 
@@ -142,4 +148,44 @@ test "a sound that isn't loaded doesn't play" {
     let bank = mix_test_bank()
     assert m.play(bank, .Drip, 1, 1.0, .None, 0.0).is_none()
     assert m.play(bank, .Drip, -1, 1.0, .None, 0.0).is_none()
+}
+
+test "a loop at half its rate takes twice as long, and at its own rate nothing changes" {
+    let bank = mix_test_bank()
+    let here = mix_test_listener(0.0, 0.0, 0.0)
+    let plain = Mixer.new()
+    let rated = Mixer.new()
+    let half = Mixer.new()
+    let _ = plain.play(bank, .MachineHum, 0, 1.0, .None, 0.0)
+    let .Some(one) = rated.play(bank, .MachineHum, 0, 1.0, .None, 0.0) else {
+        assert false
+        return
+    }
+    let .Some(slow) = half.play(bank, .MachineHum, 0, 1.0, .None, 0.0) else {
+        assert false
+        return
+    }
+    rated.set_rate(one, 1.0)
+    half.set_rate(slow, 0.5)
+    let a: Vec<f32> = Vec.filled(1600, 0.0)
+    let b: Vec<f32> = Vec.filled(1600, 0.0)
+    for block in 0u64..3 { // the slow one wraps at frame 2,000
+        plain.mix(bank, here, 1.0, mut a)
+        rated.mix(bank, here, 1.0, mut b)
+        for i in 0..1600 { assert a[i] == b[i] }
+        half.mix(bank, here, 1.0, mut b)
+        for k in 0..800 {
+            let i = block * 800 + k
+            if i < 220 { continue } // fading in
+            let from = mix_test_climb(i / 2)
+            let to = mix_test_climb(i / 2 + 1)
+            assert mix_near(b[2 * k], cos(PI / 4.0) * (from + (to - from) * (i % 2).to_f32() / 2.0), 0.001)
+        }
+    }
+    for bad in [0.0f32, -1.0, std.f32.sqrt(-1.0), 1.0e30] {
+        half.set_rate(slow, bad)
+        half.mix(bank, here, 1.0, mut b)
+        for x in b { assert x >= -1.0 && x <= 1.0 }
+        assert half.playing(slow)
+    }
 }
