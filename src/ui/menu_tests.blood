@@ -397,7 +397,7 @@ test "the last load opens the last page, and stays in the pack until the end is 
             assert menu_line_at(m, g, 0) == "TURN IN 50 AGATE = 0CR" // it pays no wage
             let before = g
             assert menu_press(mut m, mut g, mut s, .Return) == .Nothing
-            assert m.open == .Complete && g == before
+            assert m.open == .Complete && g == before && m.pointer_astray // the pointer goes to CONFIRM
             check_menu_lines(m, g, s)
             for line in ["QUOTA COMPLETE. 500 OF 500.", "YOUR SENTENCE IS SERVED. YOU ARE CLEANSED.", "COME CLOSER. FREEDOM IS GRANTED TO YOU.", "CONFIRM"] {
                 assert menu_has_line_with(m, g, s, line, "")

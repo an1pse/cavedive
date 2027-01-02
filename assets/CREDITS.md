@@ -6,7 +6,7 @@ Pixel art is made by TheWiseHedgehog. Link to their work is [here](https://thewi
 
 Artwork Licensed by [Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/)
 
-Changes: the picture file (`sev_blade.png`) is unmodified. The game shows it mirrored, rotated upright, extruded into a 3D model and shaded by the light around the player.
+Changes: the picture file (`sev_blade.png`) is unmodified. The game shows it mirrored, rotated upright, extruded into a 3D model and shaded by the light around the player, with faint copies trailing behind it as it swings.
 
 ## cglm
 

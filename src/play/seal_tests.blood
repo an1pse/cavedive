@@ -117,6 +117,12 @@ test "the player stands on the seal over a hole, can jump from it, and lands wit
         assert !s.player.landed
     }
     assert top > 45.5 && s.player.on_ground && std.f32.abs(s.player.position.y - 44.501) < 0.0001
+    assert s.player.peak < 44.51 // a fall, once the seal is cut, counts from here
+    for _ in 0..60 { // on to the real floor: that is no landing either
+        player_update(mut s, Keys { forward: true }, mut ready, 1.0 / 60.0)
+        assert !s.player.landed
+    }
+    assert player_standing(s.player, s.world)
 }
 
 test "while sealed only the room's own cells can be changed" {
