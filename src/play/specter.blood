@@ -27,6 +27,7 @@ priv const RETURN_TIME: f32 = 300.0 // of game time
 priv const RETURN_RETRY: f32 = 1.0
 priv const COME_NEAREST: i32 = 32 // wild ones come this many steps from the player
 priv const COME_FARTHEST: i32 = 56 // less than REACH_STEPS, or they would drift out of it at once
+priv const COME_GAP: f32 = 16.0 // and this far in a straight line, or a voice would start right behind a wall
 priv const LEAVE_GAP: f32 = 32.0 // from the player; more than their voices carry
 priv const ROOM_GAP: f32 = 24.0 // wild ones are placed this far from the room
 priv const PLAYER_GAP: f32 = 24.0 // and a cache's own this far from the player
@@ -486,11 +487,15 @@ priv fn specter_near_room(w: World, p: V3, gap: f32) -> bool {
     p.distance(q) < gap
 }
 
+// Whether its foot, middle or head can be seen from the player's eye, were there light.
 priv fn specter_clear_to(w: World, p: V3, player_feet: V3) -> bool {
     let eye = v3(player_feet.x, player_feet.y + EYE_HEIGHT, player_feet.z)
-    let to = v3(p.x, p.y + SPECTER_HEIGHT / 2.0, p.z).sub(eye)
-    let far = to.norm()
-    far < 0.001 || w.raycast_solid(eye, to.scale(1.0 / far), far).is_none()
+    for up in [0.1f32, SPECTER_HEIGHT / 2.0, SPECTER_HEIGHT - 0.1] {
+        let to = v3(p.x, p.y + up, p.z).sub(eye)
+        let far = to.norm()
+        if far < 0.001 || w.raycast_solid(eye, to.scale(1.0 / far), far).is_none() { return true }
+    }
+    false
 }
 
 // A wild one in the dark of the tunnels around the player, out of view. False if PLACE_TRIES find no cell.
@@ -502,7 +507,7 @@ priv fn specter_place_wild(mut s: Sim, player_feet: V3) -> bool {
         let steps = s.flood.reach_steps(c) ?? 0
         let p = specter_at_cell(c)
         if steps < COME_NEAREST || steps > COME_FARTHEST || specter_lit(s, c) || specter_near_room(s.world, p, ROOM_GAP)
-            || specter_clear_to(s.world, p, player_feet) {
+            || p.distance(player_feet) < COME_GAP || specter_clear_to(s.world, p, player_feet) {
             continue
         }
         let near = false

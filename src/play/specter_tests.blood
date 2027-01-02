@@ -97,11 +97,13 @@ priv fn specter_test_cache(mut s: Sim, at: Cell, units: i32) {
 priv fn specter_test_well_placed(s: Sim, p: Specter, feet: V3) -> bool {
     let c = block_containing(v3(p.position.x, p.position.y + 0.45, p.position.z))
     let eye = v3(feet.x, feet.y + EYE_HEIGHT, feet.z)
-    let to = v3(p.position.x, p.position.y + SPECTER_HEIGHT / 2.0, p.position.z).sub(eye)
+    for up in [0.1f32, SPECTER_HEIGHT / 2.0, SPECTER_HEIGHT - 0.1] {
+        let to = v3(p.position.x, p.position.y + up, p.position.z).sub(eye)
+        if s.world.raycast_solid(eye, to.normalize(), to.norm()).is_none() { return false }
+    }
     let steps = s.flood.reach_steps(c) ?? 0
     p.wild && p.mood == .Calm && steps >= 32 && steps <= 56 && !territory_claimed(s.light, s.world, c.x, c.y, c.z)
-        && specter_test_to_room(s.world, p.position) >= 24.0
-        && s.world.raycast_solid(eye, to.normalize(), to.norm()).is_some()
+        && specter_test_to_room(s.world, p.position) >= 24.0 && p.position.distance(feet) >= 16.0
 }
 
 // The real cave, and the player at the spawn point.
@@ -636,6 +638,47 @@ test "the number around the player is kept, and those left behind are replaced" 
     let _ = specter_test_run(mut s, far, 0.0, 2.0)
     assert specter_test_living(s) == 4
     for p in s.specters.list { assert p.seed > last && p.position.distance(far) < 64.0 }
+}
+
+test "who is left behind" {
+    let s = Sim.new()
+    // A straight tunnel, all of it in view, so that none can come, and round its far corner one 58 steps off.
+    specter_test_rock(mut s)
+    specter_test_air_box(mut s.world, 100, 30, 100, 200, 31, 100)
+    specter_test_air_box(mut s.world, 200, 30, 100, 200, 31, 110)
+    specter_test_ready(mut s)
+    s.specters.quiet = false
+    s.specters.wanted = 0
+    let _ = specter_test_step(mut s, specter_test_feet(150, 30, 100), 0.0, ST_DT) // the first fill
+    s.specters.wanted = 1
+    let first = specter_test_spawn(mut s, 200, 30, 108, .Calm)
+    let seed = s.specters.list[first].seed
+    let _ = specter_test_run(mut s, specter_test_feet(150, 30, 100), 0.0, 1.5)
+    assert specter_test_living(s) == 1 && s.specters.list[0].seed == seed
+    let _ = specter_test_run(mut s, specter_test_feet(100, 30, 100), 0.0, 1.5) // nothing here asks for a fill but the update
+    assert specter_test_living(s) == 0
+
+    // With no way to any of them: only the calm one far off and out of view goes.
+    let cases: [(i32, i32, Mood, bool); 4] = [(100, 140, Mood.Calm, false), (100, 120, Mood.Calm, true), (100, 140, Mood.Searching, true), (170, 100, Mood.Calm, true)]
+    for i in 0..4 {
+        let (x, z, mood, stays) = cases[i]
+        specter_test_rock(mut s)
+        specter_test_air_box(mut s.world, 100, 30, 100, 180, 31, 100)
+        specter_test_air_box(mut s.world, 100, 30, 120, 101, 31, 120)
+        specter_test_air_box(mut s.world, 100, 30, 140, 101, 31, 140)
+        specter_test_ready(mut s)
+        s.specters.quiet = false
+        s.specters.wanted = 1
+        let _ = specter_test_spawn(mut s, x, 30, z, mood)
+        let _ = specter_test_run(mut s, specter_test_feet(100, 30, 100), 0.0, 1.5)
+        assert specter_test_living(s) == (if stays { 1 } else { 0 })
+    }
+
+    // A new world's floods are not the old one's.
+    let goal = cell(100, 30, 100)
+    let _ = s.flood.toward(s.world, goal)
+    specters_reset(mut s, 3, specter_test_feet(100, 30, 100))
+    assert !s.flood.ready(s.world, goal)
 }
 
 test "with no dark cell free, more are asked for once a second" {
