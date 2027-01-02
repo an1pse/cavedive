@@ -11,7 +11,7 @@ priv const GAME_CAPACITY: [i32; 4] = [10, 20, 35, 60]
 priv const PLACEABLE_LAMP_COST: i32 = 40
 priv const LADDER_COST: i32 = 60
 priv const LANTERN_COST: i32 = 1000
-priv const BLADE_COST: i32 = 3000
+pub const BLADE_COST: i32 = 3000
 priv const LANTERN_FUEL: f32 = 300.0 // seconds
 pub const WAGE: i32 = 10 // credits for each agate turned in
 priv const LOSS_FEE_DIVISOR: i32 = 10 // the machine keeps credits / 10
@@ -81,6 +81,9 @@ pub fn Game.corruption(g: Game) -> f32 {
     }
 }
 
+/// Whether the machine's screen has the row that it can't see.
+pub fn Game.blade_listed(g: Game) -> bool { g.turned_in >= QUOTA / 10 }
+
 /// How many wild specters the cave should hold.
 pub fn Game.specters_wanted(g: Game) -> i32 {
     std.f32.round(by_level(SPECTERS_WILD.to_f32(), SPECTERS_WORST.to_f32(), g.corruption())).to_i32()
@@ -113,8 +116,10 @@ pub fn Game.turn_in(mut g: Game) -> bool {
     true
 }
 
-/// Takes the price of `kind` and gives it, if it is available and affordable. A lantern comes full.
+/// Takes the price of `kind` and gives it, if it is available and affordable. A lantern comes full. The blade is for sale only
+/// while the player is sealed in.
 pub fn Game.buy(mut g: Game, kind: Econ) -> bool {
+    if kind == .Blade && g.stage != .Sealed { return false }
     let .Some(cost) = g.next_cost(kind) else { return false }
     if g.credits < cost { return false }
     g.credits -= cost

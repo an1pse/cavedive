@@ -287,7 +287,7 @@ test "beacons" {
 }
 
 test "the blade is bought once" {
-    let g = Game.fresh()
+    let g = Game { stage: .Sealed, ..Game.fresh() }
     assert !g.has_blade
     assert g.next_cost(.Blade) == .Some(3000)
     g.credits = 2999
@@ -561,4 +561,12 @@ test "what is valid in each stage" {
     expect_stage(Game { last_at: her, ..freed }, false)
     for g in [hunting, last, freed] { expect_stage(Game { told: true, turned_in: 499, ..g }, true) }
     assert Game.fresh().last_at == nowhere && Game.fresh().stage == .Serving && !Game.fresh().told
+}
+
+test "the blade is sold only once the room is sealed" {
+    let g = Game { credits: 9000, turned_in: 480, ..Game.fresh() }
+    assert !g.buy(.Blade) && g.credits == 9000 && !g.has_blade
+    g.stage = .Sealed
+    assert g.buy(.Blade) && g.credits == 6000 && g.has_blade
+    assert !g.buy(.Blade) && g.credits == 6000
 }

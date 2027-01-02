@@ -59,9 +59,11 @@ priv fn check_menu_lines(m: Menu, g: Game, s: Settings) {
         assert !line.contains("SHOVEL") && !line.contains("HEAVY") // the tools are drills now
     }
     if m.open != .Machine { return }
+    let item = menu_item_of(m.selected, g)
     let end: str = if m.selected == 2 && g.has_lantern { "LANTERN: OWNED" }
         else if m.selected == 0 { "CR" }
-        else if m.selected == 7 { "CLOSE" }
+        else if item == ITEM_CLOSE { "CLOSE" }
+        else if item == ITEM_BLADE { " 3000CR" }
         else {
             let kinds: [Econ; 6] = [Econ.Tool, Econ.Lantern, Econ.Pack, Econ.Lamp, Econ.Ladder, Econ.Beacon]
             if g.next_cost(kinds[(m.selected - 1).to_u64()]).is_none() { " MAXED" } else { "CR" }
@@ -528,7 +530,7 @@ test "the machine's lines, at their shortest and longest" {
         g.pack_tier = tier
         g.has_lantern = tier == 3
         g.has_blade = tier == 3
-        check_every_row(mut m, g, s, 8)
+        check_every_row(mut m, g, s, menu_item_count(.Machine, g))
     }
     // The last state was the longest: everything maxed.
     assert menu_has_line(m, g, s, "SENTENCE SERVED 99%   499 OF 500")
@@ -550,17 +552,63 @@ test "the machine's lines, at their shortest and longest" {
     assert menu_lines(m, g, s).lines.len() == 0
 }
 
-test "the machine sells no blade" {
+test "a row that can't be bought appears at a tenth of the sentence" {
     let g = menu_told_game()
     let m = Menu {}
     let s = Settings {}
-    for owned in [false, true] {
-        g.has_blade = owned
-        menu_do_open(mut m, .Machine, mut g)
-        let t = menu_lines(m, g, s)
-        assert t.lines.len() == 13
-        for line in t.lines { assert !line.contains("SEVERANCE") && !line.contains("SPECTERS") }
+    g.credits = 9000
+    g.turned_in = 49
+    menu_do_open(mut m, .Machine, mut g)
+    assert menu_lines(m, g, s).lines.len() == 13
+    assert !menu_has_line_with(m, g, s, "3000CR", "")
+    let frame = menu_layout_for(m, g, s, MENU_W, MENU_H).frame
+    let first = menu_spot_of(m, g, 0, MENU_W, MENU_H)
+
+    g.turned_in = 50
+    assert menu_lines(m, g, s).lines.len() == 14
+    assert menu_has_line_with(m, g, s, " 3000CR", "..")
+    assert menu_layout_for(m, g, s, MENU_W, MENU_H).frame == frame // nothing moves under the pointer
+    assert menu_spot_of(m, g, 0, MENU_W, MENU_H) == first
+    check_every_row(mut m, g, s, 9)
+
+    let before = g
+    assert menu_press_row(mut m, mut g, mut s, 7, false) == .Nothing
+    assert g == before && m.mood == .Refused
+    assert menu_lines(m, g, s).lines[1] == "THERE IS NOTHING ON THAT LINE"
+    m.spared = true // and before the lamp's line
+    assert menu_lines(m, g, s).lines[1] == "THERE IS NOTHING ON THAT LINE"
+    let _ = menu_press_row(mut m, mut g, mut s, 4, false)
+    assert g.lamps == before.lamps + 1
+    assert menu_lines(m, g, s).lines[1] != "THERE IS NOTHING ON THAT LINE"
+    assert menu_press_row(mut m, mut g, mut s, 8, false) == .Close
+}
+
+test "the row's name comes clear letter by letter" {
+    let name = "SEVERANCE BLADE"
+    let clear_before: u64 = 0
+    for step in 0i32..=100 {
+        let level = step.to_f32() / 100.0
+        let clear: u64 = 0
+        for time in [0.0f32, 0.7, 3.1, 250.0] {
+            let shown = blade_name(level, time)
+            assert shown.len() == name.len()
+            clear = 0
+            for i in 0..name.len() {
+                let c = shown.byte(i)
+                assert c >= ' ' && c <= '_' && !(c >= '0' && c <= '9') // it can't be taken for a price
+                if blade_letter_clear(i, level) {
+                    assert c == name.byte(i)
+                    clear += 1
+                } else {
+                    assert !(c >= 'A' && c <= 'Z')
+                }
+            }
+        }
+        assert clear >= clear_before
+        clear_before = clear
     }
+    assert blade_name(1.0, 0.7) == name
+    assert clear_before == name.len()
 }
 
 // A player with no lamp and too few credits gets one when the machine opens, and the screen says so.
@@ -645,13 +693,14 @@ test "each row is found where it is drawn" {
     for late in 0..2 {
         for k in 0..4 {
             for z in 0..5 {
-                for item in 0..rows[k] {
+                let n = if late == 1 && k == 0 { 9 } else { rows[k] }
+                for item in 0..n {
                     g.turned_in = if late == 1 { 499 } else { 0 }
                     g.has_blade = late == 1
                     menu_do_open(mut m, kinds[k], mut g)
                     let at = menu_spot_of(m, g, item, widths[z], heights[z])
                     assert at.x > 0.0 && at.x < widths[z].to_f32() && at.y > 0.0 && at.y < heights[z].to_f32()
-                    m.selected = (item + 1) % rows[k]
+                    m.selected = (item + 1) % n
                     let _ = menu_point(mut m, g, mut s, at, false, widths[z], heights[z])
                     assert m.selected == item
                 }

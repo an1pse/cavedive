@@ -63,6 +63,20 @@ priv const SCREEN_WARM: Phosphor = Phosphor {
     glass: V4 { x: 30.0 / 255.0, y: 15.0 / 255.0, z: 4.0 / 255.0, w: 1.0 }
 }
 
+// The blade's row: what can be read of it, and what can't.
+priv const SCREEN_WHITE: Phosphor = Phosphor {
+    light: ENTITY_WHITE
+    glow: V4 { x: 0.96, y: 0.97, z: 1.0, w: 0.25 }
+    dim: V4 { x: 0.96, y: 0.97, z: 1.0, w: 0.18 }
+    glass: V4 { x: 0.05, y: 0.05, z: 0.06, w: 1.0 }
+}
+priv const SCREEN_VIOLET: Phosphor = Phosphor {
+    light: SPECTER_VIOLET
+    glow: V4 { x: 0.74, y: 0.52, z: 1.0, w: 0.25 }
+    dim: V4 { x: 0.74, y: 0.52, z: 1.0, w: 0.18 }
+    glass: V4 { x: 0.07, y: 0.03, z: 0.12, w: 1.0 }
+}
+
 priv fn screen_text(mut ui: Ui, x: i32, y: i32, s: i32, text: str, ink: V4) {
     ui.text(x.to_f32(), y.to_f32(), s.to_f32(), text, ink)
 }
@@ -93,10 +107,10 @@ priv fn screen_eye_casings(mut ui: Ui, frame: MenuBox, s: i32) {
     }
 }
 
-priv fn screen_eyes_draw(mut ui: Ui, m: Menu, frame: MenuBox, s: i32) {
+priv fn screen_eyes_draw(mut ui: Ui, m: Menu, g: Game, frame: MenuBox, s: i32) {
     let p = SCREEN_GREEN
     let open = menu_eyes(m)
-    let last = menu_item_count(.Machine) - 1 // on the sentence too, or they would jump as it goes
+    let last = menu_item_count(.Machine, g) - 1 // on the sentence too, or they would jump as it goes
     let at = fma(m.gaze / last.to_f32(), 2.0, -1.0)
     let h = std.f32.round(SCREEN_PUPIL_H.to_f32() * open).to_i32() * s
     if h < s { h = s } // a line, when all but shut
@@ -151,8 +165,16 @@ priv fn screen_item_icon(item: i32, g: Game) -> Option<UiIcon> {
         4 => .Some(.Lamp)
         5 => .Some(.Ladder)
         6 => .Some(.Beacon)
+        7 => .Some(.Blade)
         _ => .None
     }
+}
+
+// Of the blade's line, only the letters of its name that are clear and the rest, or only those that aren't.
+priv fn screen_blade_part(line: str, level: f32, clear: bool) -> str {
+    let out: str = ""
+    for i in 0..line.len() { out.push(if blade_letter_clear(i, level) == clear { line[i..i + 1] } else { " " }) }
+    out
 }
 
 priv fn screen_glass_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: MenuLines, p: Phosphor) {
@@ -162,19 +184,25 @@ priv fn screen_glass_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: Men
     for i in 0..l.lines {
         let b = l.line[i.to_u64()]
         let y = b.y + l.text_dy
-        let item = i - l.first
+        let row = i - l.first
+        let item = if m.open == .Machine && row >= 0 && i < l.lines - 2 { menu_item_of(row, g) } else { -1 }
+        let blade = item == ITEM_BLADE
         if text.lines[i.to_u64()].starts_with("-") { // a rule
             ui_int_rect(mut ui, l.text_x, b.y + s, SCREEN_TEXT_W * s, s, p.dim)
             continue
         }
         if i == text.highlight {
             ui_int_rect(mut ui, l.text_x - SCREEN_ROW_PAD * s, b.y + s / 2, (SCREEN_TEXT_W + 2 * SCREEN_ROW_PAD) * s, b.h - s,
-                p.light)
+                if blade { ENTITY_WHITE } else { p.light })
             screen_text(mut ui, l.text_x, y, s, text.lines[i.to_u64()], p.glass)
+        } else if blade {
+            let level = g.corruption()
+            screen_glowing_text(mut ui, l.text_x, y, s, screen_blade_part(text.lines[i.to_u64()], level, true), SCREEN_WHITE)
+            screen_glowing_text(mut ui, l.text_x, y, s, screen_blade_part(text.lines[i.to_u64()], level, false), SCREEN_VIOLET)
         } else {
             screen_glowing_text(mut ui, l.text_x, y, s, text.lines[i.to_u64()], p)
         }
-        if item >= 0 && i < l.lines - 2 && screen_item_icon(item, g) is .Some(icon) {
+        if screen_item_icon(item, g) is .Some(icon) {
             screen_icon(mut ui, b.x - 2 * s, b.y + 2 * s, s, icon)
         }
     }
@@ -198,7 +226,7 @@ priv fn screen_machine_draw(mut ui: Ui, m: Menu, g: Game, l: MenuLayout, text: M
     screen_hood_draw(mut ui, l.frame, s)
     ui.end(false)
 
-    screen_eyes_draw(mut ui, m, l.frame, s)
+    screen_eyes_draw(mut ui, m, g, l.frame, s)
     screen_glass_draw(mut ui, m, g, l, text, SCREEN_GREEN)
     ui.end(true)
 
@@ -286,6 +314,6 @@ pub fn screen_shut_draw(mut ui: Ui, m: Menu, g: Game, settings: Settings, px_w: 
     let l = menu_layout_for(was, g, settings, px_w, px_h)
     screen_eye_casings(mut ui, l.frame, l.scale)
     ui.end(false)
-    screen_eyes_draw(mut ui, m, l.frame, l.scale)
+    screen_eyes_draw(mut ui, m, g, l.frame, l.scale)
     ui.end(true)
 }

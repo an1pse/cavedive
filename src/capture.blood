@@ -26,7 +26,7 @@ priv const SHOT_FRAMES: i32 = 30 // how many frames a capture draws before it is
 ///   CAVEDIVE_TURNED_IN=<0..499>        with CAVEDIVE_SHOT: agate turned in, of the quota of 500
 ///   CAVEDIVE_CREDITS=<0..9999999>      with CAVEDIVE_SHOT
 ///   CAVEDIVE_CARRIED=<0..60>           with CAVEDIVE_SHOT: agate in the pack, which is the smallest that holds it
-///   CAVEDIVE_PRESS=<0..7>              with CAVEDIVE_MENU: Enter is pressed on this item, counted from the top
+///   CAVEDIVE_PRESS=<0..8>              with CAVEDIVE_MENU: Enter is pressed on this item, counted from the top
 ///   CAVEDIVE_NO_UI=1                   with CAVEDIVE_SHOT: no HUD and no menu, to compare the world alone
 ///   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone, and with no menu open:
 ///                                        K  a calm specter 12 steps away, one that the cave's number doesn't include
@@ -247,7 +247,7 @@ priv fn App.capture_menu(mut a: App) needs { std.sys.Env } fails { CaptureRefuse
         "settings" => a.open_menu(.Settings)
         _ => fail CaptureRefused { why: "CAVEDIVE_MENU must be machine, sentence, pause or settings" }
     }
-    let .Some(press) = capture_number("CAVEDIVE_PRESS", 7)? else { return }
+    let .Some(press) = capture_number("CAVEDIVE_PRESS", 8)? else { return }
     for _ in 0..press { let _ = menu_key(mut a.sim.menu, mut a.sim.game, mut a.sim.settings, .S) }
     let _ = menu_key(mut a.sim.menu, mut a.sim.game, mut a.sim.settings, .Return)
 }

@@ -20,6 +20,11 @@ priv const UI_ROOM_BYTES: u32 = 256 * 1024 // for the vertices, to begin with
 /// Centre of the atlas's opaque white texel, for drawing untextured shapes.
 pub const ATLAS_WHITE_UV: V2 = V2 { x: 0.498046875, y: 0.248046875 }
 
+/// The specters' own colour, as in their shader: on the machine's screen, the corruption's.
+pub const SPECTER_VIOLET: V4 = V4 { x: 0.74, y: 0.52, z: 1.0, w: 1.0 }
+/// Of what isn't the machine's and isn't the specters': the blade's row, and whoever offers it.
+pub const ENTITY_WHITE: V4 = V4 { x: 0.96, y: 0.97, z: 1.0, w: 1.0 }
+
 /// The icons that gen_atlas.py draws in a strip, 8 font pixels wide and tall.
 @derive(Copy, Eq, Show)
 pub enum UiIcon { Drill, BetterDrill, BestDrill, Lantern, Pack, Lamp, Ladder, Beacon, Blade, Agate, Unit }

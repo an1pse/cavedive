@@ -116,6 +116,12 @@ pub fn Rng.from_seed(seed: u32) -> Rng {
     Rng { state: if x == 0 { 1 } else { x } }
 }
 
+/// Always the same number for n, and unlike that of n + 1: chance without a state.
+pub fn scattered(n: u32) -> u32 {
+    let r = Rng.from_seed(n)
+    r.next()
+}
+
 pub fn Rng.next(mut r: Rng) -> u32 {
     let x = r.state
     x ^= x << 13

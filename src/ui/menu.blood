@@ -11,8 +11,9 @@ priv const ITEM_PACK: i32 = 3
 priv const ITEM_BUY_LAMP: i32 = 4
 priv const ITEM_BUY_LADDER: i32 = 5
 priv const ITEM_BUY_BEACON: i32 = 6
-priv const ITEM_CLOSE: i32 = 7
-priv const MACHINE_ITEMS: i32 = 8
+priv const ITEM_BLADE: i32 = 7 // listed only from a tenth of the sentence on: rows go by menu_item_of
+priv const ITEM_CLOSE: i32 = 8
+priv const MACHINE_ITEMS: i32 = 9
 
 priv const SENTENCE_ITEMS: i32 = 1 // CONTINUE
 
@@ -41,7 +42,9 @@ priv const REST_RADIUS: i32 = 4 // a pointer this near its last click hasn't mov
 
 // The machine's screen.
 priv const FACE_W: i32 = 400
-priv const FACE_H: i32 = 200 // on both of its pages, so that the face stays where it is between them
+// On both of its pages, and with room for the blade's row before it is listed: the face stays where it is, and no row moves from
+// under the pointer.
+priv const FACE_H: i32 = 212
 priv const FACE_TOP: i32 = 41 // the eyes, the hood's lip and the glass above the title
 priv const SENTENCE_TOP: i32 = 24 // more glass above the sentence
 priv const FACE_PAD: i32 = 7 // beside the lines
@@ -74,6 +77,11 @@ priv const MOOD_EASE: f32 = 0.08
 priv const EMPTYING_TIME: f32 = 0.4 // of a pack just sold
 priv const EYES_NARROW: f32 = 0.3
 priv const EYES_WIDE: f32 = 1.35
+
+priv const BLADE_NAME: str = "SEVERANCE BLADE"
+priv const BLADE_CLEARS: [u64; 14] = [1, 3, 12, 8, 5, 14, 4, 7, 13, 6, 11, 2, 0, 10] // its letters, in the order they come clear
+priv const BLADE_SIGNS: str = "#%&*+<>=?@\\^" // in place of those that aren't
+priv const BLADE_SIGN_TIME: f32 = 0.8 // seconds that each stays
 
 priv const TOOL_NAMES: [str; 3] = ["DRILL", "BETTER DRILL", "BEST DRILL"]
 
@@ -118,14 +126,41 @@ pub struct MenuLayout {
     pub pack: MenuBox // the machine's: the carried agate, under TURN IN
 }
 
-priv fn menu_item_count(k: MenuKind) -> i32 {
+priv fn menu_item_count(k: MenuKind, g: Game) -> i32 {
     match k {
-        .Machine => MACHINE_ITEMS
+        .Machine => if g.blade_listed() { MACHINE_ITEMS } else { MACHINE_ITEMS - 1 }
         .Sentence => SENTENCE_ITEMS
         .Pause => PAUSE_ITEMS
         .Settings => SETTINGS_ITEMS
         .Closed => 0
     }
+}
+
+/// Which item is on a row of the machine's screen.
+priv fn menu_item_of(row: i32, g: Game) -> i32 { if row >= ITEM_BLADE && !g.blade_listed() { row + 1 } else { row } }
+
+/// Whether this letter of the blade's name can be read at this level of corruption. Its space always can.
+pub fn blade_letter_clear(i: u64, level: f32) -> bool {
+    let clear = (level * BLADE_CLEARS.len().to_f32()).to_u64()
+    for k in 0..BLADE_CLEARS.len() {
+        if BLADE_CLEARS[k] == i { return k < clear }
+    }
+    true
+}
+
+// The name as the screen has it, with signs that change now and then for the letters that aren't clear.
+priv fn blade_name(level: f32, time: f32) -> str {
+    let out: str = ""
+    for i in 0..BLADE_NAME.len() {
+        if blade_letter_clear(i, level) {
+            out.push(BLADE_NAME[i..i + 1])
+            continue
+        }
+        let turn = (time / BLADE_SIGN_TIME + i.to_f32() * 0.37).to_u32() // each at a moment of its own
+        let sign = scattered(turn.wrapping_mul(31).wrapping_add(i.to_u32())).to_u64() % BLADE_SIGNS.len()
+        out.push(BLADE_SIGNS[sign..sign + 1])
+    }
+    out
 }
 
 /// Whether what is open is on the machine's face.
@@ -213,14 +248,16 @@ priv fn menu_adjust(m: Menu, mut s: Settings, by: i32) -> Option<MenuSound> {
 
 priv fn menu_activate(mut m: Menu, mut g: Game, mut s: Settings) -> (MenuAction, Option<MenuSound>) {
     let carried = g.carried
-    let refused = m.open == .Machine && match menu_econ(m.selected) {
+    let item = menu_item_of(m.selected, g)
+    m.no_line = m.open == .Machine && item == ITEM_BLADE
+    let refused = m.no_line || (m.open == .Machine && match menu_econ(item) {
         .Some(kind) => (g.next_cost(kind) ?? -1) > g.credits
-        .None => m.selected == ITEM_TURN_IN && g.completes()
-    }
+        .None => item == ITEM_TURN_IN && g.completes()
+    })
     let credits = g.credits // turning in raises them, a purchase lowers them, and what can't be afforded leaves them be
     let act: MenuAction = .Nothing
     if m.open == .Machine {
-        act = menu_machine_activate(m.selected, mut g)
+        act = menu_machine_activate(item, mut g)
     } else if m.open == .Sentence {
         g.told = true
         m = Menu { open: .Machine, spared: m.spared, time: m.time } // the same opening: its eyes stay open
@@ -241,8 +278,8 @@ priv fn menu_activate(mut m: Menu, mut g: Game, mut s: Settings) -> (MenuAction,
     (act, .Some(sound))
 }
 
-priv fn menu_move_selection(mut m: Menu, by: i32) {
-    let n = menu_item_count(m.open)
+priv fn menu_move_selection(mut m: Menu, g: Game, by: i32) {
+    let n = menu_item_count(m.open, g)
     m.selected = (m.selected + by + n) % n
     m.confirming = false
 }
@@ -253,11 +290,11 @@ pub fn menu_key(mut m: Menu, mut g: Game, mut s: Settings, key: MenuKey) -> (Men
     m.dragging = false
     match key {
         .W | .Up => {
-            menu_move_selection(mut m, -1)
+            menu_move_selection(mut m, g, -1)
             (.Nothing, .Some(.Key))
         }
         .S | .Down => {
-            menu_move_selection(mut m, 1)
+            menu_move_selection(mut m, g, 1)
             (.Nothing, .Some(.Key))
         }
         .A | .Left => (.Nothing, if m.open == .Settings { menu_adjust(m, mut s, -1) } else { .None })
@@ -295,7 +332,7 @@ priv fn menu_priced_line(label: str, cost: Option<i32>) -> str {
 }
 
 // The line of a tool or pack names the tier on sale, or the one owned once it is maxed.
-priv fn menu_machine_item_line(item: i32, g: Game) -> str {
+priv fn menu_machine_item_line(item: i32, g: Game, time: f32) -> str {
     if item == ITEM_TURN_IN {
         "TURN IN ${g.carried} $MINERAL_NAME = ${g.wages()}CR"
     } else if item == ITEM_TOOL {
@@ -314,6 +351,8 @@ priv fn menu_machine_item_line(item: i32, g: Game) -> str {
         menu_priced_line("LADDER (HAVE ${g.ladders})", g.next_cost(.Ladder))
     } else if item == ITEM_BUY_BEACON {
         menu_priced_line("BEACON (HAVE ${g.beacons})", g.next_cost(.Beacon))
+    } else if item == ITEM_BLADE {
+        menu_priced_line(blade_name(g.corruption(), time), .Some(BLADE_COST))
     } else {
         "CLOSE"
     }
@@ -348,7 +387,8 @@ priv fn menu_settings_item_line(item: i32, s: Settings) -> str {
 // The one place that decides what the machine says, but for the sentence below. The story's lines belong here.
 priv fn machine_speech(m: Menu, g: Game) -> str {
     let served = g.served()
-    if g.completes() { "YOUR QUOTA IS COMPLETE. THE REST COMES LATER." } // until the story's choice is built
+    if m.no_line { "THERE IS NOTHING ON THAT LINE" }
+    else if g.completes() { "YOUR QUOTA IS COMPLETE. THE REST COMES LATER." } // until the story's choice is built
     else if m.spared { "THE MACHINE SPARES YOU A LAMP" }
     else if served >= 80 { "THE LOAD THAT ENDS YOUR SENTENCE PAYS NO WAGE" }
     else if served >= 75 { "I LOOK FORWARD TO YOUR RELEASE." }
@@ -371,10 +411,13 @@ priv fn menu_sentence_lines() -> Vec<str> {
     ]
 }
 
+/// For what goes wrong on the machine's screen: the menu's own clock starts at 0 each time, and would bring the same again.
+pub fn menu_clock(m: Menu, g: Game) -> f32 { g.game_time + m.time }
+
 /// No lines while no menu is open.
 pub fn menu_lines(m: Menu, g: Game, s: Settings) -> MenuLines {
     let lines: Vec<str> = []
-    let items = menu_item_count(m.open)
+    let items = menu_item_count(m.open, g)
     let machine = m.open == .Machine
     if items == 0 { return MenuLines { lines } }
     if m.open == .Sentence {
@@ -390,7 +433,7 @@ pub fn menu_lines(m: Menu, g: Game, s: Settings) -> MenuLines {
 
     let highlight = lines.len().to_i32() + m.selected
     for i in 0..items {
-        if machine { lines.push(menu_clip(menu_machine_item_line(i, g))) }
+        if machine { lines.push(menu_clip(menu_machine_item_line(menu_item_of(i, g), g, menu_clock(m, g)))) }
         else if m.open == .Pause { lines.push(menu_pause_item_line(i, m.confirming)) }
         else { lines.push(menu_clip(menu_settings_item_line(i, s))) }
     }
@@ -420,7 +463,7 @@ pub fn menu_layout_for(m: Menu, g: Game, s: Settings, px_w: i32, px_h: i32) -> M
     let y = if m.open == .Sentence { FACE_TOP + SENTENCE_TOP } else if machine { FACE_TOP } else { PANEL_PAD }
     for i in 0..n {
         let item = i - first
-        let is_item = item >= 0 && item < menu_item_count(m.open)
+        let is_item = item >= 0 && item < menu_item_count(m.open, g)
         let h = if text.lines[i.to_u64()].starts_with("-") { RULE_H }
             else if machine { ROW_H }
             else if !is_item { PANEL_TITLE_H }
@@ -484,7 +527,7 @@ priv fn menu_inside(b: MenuBox, at: V2) -> bool {
 // The item drawn at a pixel.
 priv fn menu_item_at(m: Menu, g: Game, s: Settings, at: V2, px_w: i32, px_h: i32) -> Option<i32> {
     let l = menu_layout_for(m, g, s, px_w, px_h)
-    for i in 0..menu_item_count(m.open) {
+    for i in 0..menu_item_count(m.open, g) {
         if menu_inside(menu_line_box(l, l.first + i), at) { return .Some(i) }
     }
     .None
