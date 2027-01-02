@@ -126,7 +126,7 @@ priv fn App.begin_session(mut a: App) needs { Sdl } {
     a.session.hurt = 0.0
     a.decay = Decay.at(a.sim.game.corruption())
     a.sim.combat.reset()
-    a.sim.specters.left = SPECTERS_WILD // as full after a load as in a new game
+    a.sim.specters.wanted = a.sim.game.specters_wanted()
     specters_reset(mut a.sim, session_seed(), a.sim.player.position)
     a.rules.reset(a.sim.world, session_seed())
 }

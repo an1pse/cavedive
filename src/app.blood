@@ -115,6 +115,7 @@ priv fn App.specter_step(mut a: App, walked: f32, dt: f32) {
         noise: a.sim.player.noise(walked, a.climbed, dt)
         drilled: a.sim.combat.drilled()
     }
+    a.sim.specters.wanted = a.sim.game.specters_wanted()
     if specters_update(mut a.sim, f) > 0 { a.hurt_player() }
 }
 

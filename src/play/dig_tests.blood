@@ -238,12 +238,11 @@ test "refused placements change nothing" {
 
 test "caches land near the spot, are emptied as the pack allows, and remember the share served" {
     let s = digt_sim()
-    s.specters.left = 0
     digt_set(mut s, 30, 30, 10, AIR)
     assert cache_drop(mut s, cell(30, 30, 10), 5) == .Some(cell(30, 30, 10))
     assert s.world.get(30, 30, 10) == CACHE
     assert digt_caches_match(s)
-    assert s.caches[s.caches.len() - 1].specters == 0 // none are left
+    assert s.caches[s.caches.len() - 1].specters == 1
 
     // Partly taken: full at 10, and 2 units stay behind.
     s.game.carried = 7
@@ -305,16 +304,11 @@ test "caches land near the spot, are emptied as the pack allows, and remember th
     assert cache_drop(mut s, cell(0, 30, 10), 3) == .Some(cell(2, 30, 10))
     assert digt_caches_match(s)
 
-    // A cache gathers by the share served when it was dropped, as long as any specter is left.
-    s.specters.left = 1
+    // A cache gathers by the share served when it was dropped.
     s.game.turned_in = 250
     digt_set(mut s, 60, 30, 10, AIR)
     assert cache_drop(mut s, cell(60, 30, 10), 3).is_some()
     assert s.caches[s.caches.len() - 1].specters == 3
-    s.specters.left = 0
-    digt_set(mut s, 62, 30, 10, AIR)
-    assert cache_drop(mut s, cell(62, 30, 10), 3).is_some()
-    assert s.caches[s.caches.len() - 1].specters == 0
 }
 
 test "the missing floor under the spawn point is mended" {

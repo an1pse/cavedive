@@ -89,8 +89,7 @@ priv fn specter_test_to_room(w: World, p: V3) -> f32 {
 // The cache block and its entry, as a drop into a free cell leaves them.
 priv fn specter_test_cache(mut s: Sim, at: Cell, units: i32) {
     assert s.world.free(at.x, at.y, at.z)
-    let specters = if s.specters.left != 0 { s.game.cache_specters() } else { 0 }
-    s.caches.push(MineralCache { pos: at, units, specters })
+    s.caches.push(MineralCache { pos: at, units, specters: s.game.cache_specters() })
     specter_test_put(mut s, at.x, at.y, at.z, CACHE)
 }
 
@@ -352,7 +351,7 @@ test "claimed light slows it and burns it away, and pays nothing" {
     assert specter_test_living(s) == 0
     assert s.specters.list[0].mood == .Dying
     assert s.game.carried == 0
-    assert s.specters.left == SPECTERS_WILD
+    assert s.specters.returns.len() == 1 // it will be back
     let _ = specter_test_run(mut s, ear, 0.0, 2.0)
     assert s.specters.list.len() == 0
 }
@@ -363,7 +362,7 @@ test "a wild one comes back later and far off, and a drill kill calls the near" 
     specter_test_rock(mut s)
     specter_test_air_box(mut s.world, 250, 45, 256, 310, 46, 256) // joined to the spawn point
     specter_test_ready(mut s)
-    s.specters.left = 1
+    s.specters.wanted = 1
     specters_reset(mut s, 3, specter_test_feet(252, 45, 256))
     assert s.specters.list.len() == 1
     specter_kill(mut s, 0, .Light)
@@ -550,34 +549,12 @@ test "after a loss they calm down, and a cache's own gather and leave" {
     assert s.specters.list.len() == 1
     let _ = specter_test_run(mut s, specter_test_feet(at.x - 60, 30, 100), 0.0, 0.5)
     assert s.specters.list.len() == 0
-    // None gather in a clear cave, whatever a cache says.
-    specter_test_cache(mut s, cell(130, 30, 100), 3)
-    s.caches[0].specters = 3
-    s.specters.left = 0
-    let _ = specter_test_run(mut s, specter_test_feet(100, 30, 100), 0.0, 3.0)
-    assert s.specters.list.len() == 0
 }
 
-test "the blade's last wild kill clears the cave" {
-    let s = Sim.new()
-    specter_test_tunnel(mut s, 160)
-    s.specters.left = 1
-    specter_test_cache(mut s, cell(130, 30, 100), 3)
-    s.caches[0].specters = 2
-    let _ = specter_test_spawn(mut s, 105, 30, 100, .Calm)
-    let k = specter_test_spawn(mut s, 120, 30, 100, .Hunting)
-    s.specters.list[k].wild = false
-    specter_kill(mut s, 0, .Blade)
-    assert s.specters.left == 0
-    assert specter_test_living(s) == 0
-    assert s.caches[0].specters == 0
-}
-
-// The debug aid's K: 12 steps along the tunnel, outside the count, also when none are left.
+// The debug aid's K: 12 steps along the tunnel, outside the count.
 test "the debug aid places one 12 steps off" {
     let s = Sim.new()
     specter_test_tunnel(mut s, 160)
-    s.specters.left = 0
     let feet = specter_test_feet(100, 30, 100)
     let east = v3(1.0, 0.0, 0.0)
     assert specter_debug_place(mut s, feet, east)
@@ -586,7 +563,6 @@ test "the debug aid places one 12 steps off" {
     specter_test_near(s.specters.list[0].position.x, 112.0, 1e-5)
     assert !specter_debug_place(mut s, feet, east) // the only such cell is taken
     specter_kill(mut s, 0, .Blade)
-    assert s.specters.left == 0
     assert specter_debug_place(mut s, feet, east) // and free again once that one is dead
     specter_test_rock(mut s) // a way both ways: a second press gives the other
     specter_test_air_box(mut s.world, 80, 30, 100, 120, 31, 100)
@@ -597,4 +573,117 @@ test "the debug aid places one 12 steps off" {
     specter_test_tunnel(mut s, 105) // too short
     assert !specter_debug_place(mut s, feet, east)
     assert s.specters.list.len() == 0
+}
+
+test "the cave fills up to the number wanted, far from the player, and empties out of sight" {
+    let s = Sim.new()
+    s.world.generate(WORLD_SEED)
+    s.light.init()
+    light_rebuild_all(mut s.light, s.world)
+    s.game = Game.fresh()
+    let feet = spawn_point()
+    specters_reset(mut s, 7, feet)
+    assert specter_test_living(s) == 60
+    let last = s.specters.next_seed
+
+    s.specters.wanted = 75
+    let _ = specter_test_run(mut s, feet, 0.0, 1.0)
+    assert specter_test_living(s) == 75
+    for p in s.specters.list {
+        if p.seed <= last { continue }
+        assert p.wild && p.mood == .Calm && p.position.distance(feet) >= 31.0 // it may have drifted a little
+    }
+
+    // One killed by the drill counts as present until it is due back.
+    specter_kill(mut s, 0, .Drill)
+    let _ = specter_test_run(mut s, feet, 0.0, 2.0)
+    assert specter_test_living(s) == 74 && s.specters.returns.len() == 1
+
+    // Fewer wanted: first the one that is due back, then the farthest calm ones.
+    let near: Vec<u32> = []
+    let hunter = s.specters.list[0].seed
+    s.specters.list[0].mood = .Searching
+    for p in s.specters.list {
+        if p.position.distance(feet) < 60.0 { near.push(p.seed) }
+    }
+    s.specters.wanted = 60
+    let _ = specter_test_run(mut s, feet, 0.0, 1.0)
+    assert s.specters.returns.len() == 0
+    assert specter_test_living(s) == std.num.max(60, near.len())
+    near.push(hunter)
+    for seed in near {
+        let found = false
+        for p in s.specters.list { found = found || p.seed == seed }
+        assert found
+    }
+
+    // None leaves within 64 blocks, however few are wanted.
+    let kept = s.specters.list[1]
+    let beside = v3(kept.position.x + 40.0, kept.position.y, kept.position.z)
+    s.specters.wanted = 0
+    let _ = specter_test_run(mut s, beside, 0.0, 2.0)
+    let found = false
+    for p in s.specters.list {
+        found = found || p.seed == kept.seed
+        assert p.mood != .Calm || p.position.distance(beside) < 65.0
+    }
+    assert found
+}
+
+test "with no dark cell free, more are asked for once a second" {
+    let s = Sim.new()
+    specter_test_rock(mut s)
+    specter_test_air_box(mut s.world, 250, 45, 256, 270, 46, 256) // too short to be 32 from the player
+    specter_test_ready(mut s)
+    s.specters.wanted = 0
+    specters_reset(mut s, 3, specter_test_feet(256, 45, 256))
+    s.specters.wanted = 5
+    let _ = specter_test_step(mut s, specter_test_feet(256, 45, 256), 0.0, ST_DT)
+    let waiting: i32 = 0
+    for at in s.specters.returns {
+        if at > s.game.game_time { waiting += 1 }
+    }
+    assert waiting == 1 // one search a frame, found or not
+    let _ = specter_test_run(mut s, specter_test_feet(256, 45, 256), 0.0, 3.0)
+    assert specter_test_living(s) == 0 && s.specters.returns.len() == 5
+}
+
+test "corruption sharpens their ears, their pace and their patience" {
+    let s = Sim.new()
+    // How far a walk and a jump are heard, at the level of 250 agate (half) and of 450 (all of it).
+    let heard: [(i32, f32, i32, i32); 6] = [(0, 10.0, 10, 11), (250, 10.0, 12, 13), (450, 10.0, 15, 16), (0, 14.0, 14, 15), (250, 14.0, 17, 18), (450, 14.0, 21, 22)]
+    for i in 0..6 {
+        let (turned_in, noise, in_range, out_of_range) = heard[i]
+        for away in [in_range, out_of_range] {
+            specter_test_tunnel(mut s, 130)
+            s.game.turned_in = turned_in
+            let k = specter_test_spawn(mut s, 100 + away, 30, 100, .Calm)
+            let _ = specter_test_step(mut s, specter_test_feet(100, 30, 100), noise, ST_DT)
+            assert s.specters.list[k].mood == (if away == in_range { Mood.Hunting } else { Mood.Calm })
+            let _ = specter_test_step(mut s, specter_test_feet(100, 30, 100), 0.0, ST_DT)
+        }
+    }
+
+    // Blocks it covers in a second of hunting, and how long it hunts and searches once all is silent.
+    let temper: [(i32, f32, f32, f32); 2] = [(0, 4.9, 3.0, 8.0), (450, 5.3, 6.0, 14.0)]
+    for i in 0..2 {
+        let (turned_in, pace, silence, search) = temper[i]
+        specter_test_tunnel(mut s, 130)
+        s.game.turned_in = turned_in
+        let feet = specter_test_feet(100, 30, 100)
+        let k = specter_test_spawn(mut s, 110, 30, 100, .Calm)
+        let _ = specter_test_step(mut s, feet, 10.0, ST_DT)
+        let x = s.specters.list[k].position.x
+        let _ = specter_test_run(mut s, feet, 0.0, 1.0)
+        specter_test_near(x - s.specters.list[k].position.x, pace, 0.1)
+        let away = specter_test_feet(100, 20, 100) // out of its reach, so that it finds nobody
+        let _ = specter_test_run(mut s, away, 0.0, silence - 1.1)
+        assert s.specters.list[k].mood == .Hunting
+        let _ = specter_test_run(mut s, away, 0.0, 0.2)
+        assert s.specters.list[k].mood == .Searching
+        let _ = specter_test_run(mut s, away, 0.0, search - 0.2)
+        assert s.specters.list[k].mood == .Searching
+        let _ = specter_test_run(mut s, away, 0.0, 0.4)
+        assert s.specters.list[k].mood == .Calm
+    }
 }

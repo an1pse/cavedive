@@ -4,10 +4,14 @@ namespace cave
 
 priv const DRIFT_SPEED: f32 = 1.0 // blocks/s
 priv const HUNT_SPEED: f32 = 4.9
+priv const HUNT_SPEED_WORST: f32 = 5.3 // each _WORST is the value at the worst of the corruption
 priv const DRILLED_SPEED: f32 = 1.5 // with the drill on it, in place of HUNT_SPEED
 priv const LIGHT_SLOWING: f32 = 0.6 // of HUNT_SPEED, in claimed light
 priv const SILENCE_TIME: f32 = 3.0 // without hearing anything, before a hunter searches
+priv const SILENCE_TIME_WORST: f32 = 6.0
 priv const SEARCH_TIME: f32 = 8.0 // waiting at the spot
+priv const SEARCH_TIME_WORST: f32 = 14.0
+priv const HEARING_WORST: f32 = 1.5 // times as far; a jump must then still be within FLOOD_RADIUS
 priv const CALL_STEPS: u8 = 24 // how far a drill kill is heard; no more than FLOOD_RADIUS
 priv const NOTICE_RANGE: f32 = 1.0 // noticed this near, whatever the noise
 priv const ROCK_HEARING: f32 = 3.0 // through rock a noise is heard within 1/ROCK_HEARING of it in a straight line
@@ -333,7 +337,25 @@ priv fn specter_in_reach(w: World, p: Specter, player_centre: V3) -> bool {
     far <= HIT_RANGE && (far < 0.001 || w.raycast_solid(from, d.scale(1.0 / far), far).is_none())
 }
 
-// Sound, and only sound.
+// What corruption makes of them.
+@derive(Copy)
+priv struct Temper {
+    hearing: f32
+    hunt_speed: f32
+    silence: f32
+    search: f32
+}
+
+priv fn specter_temper(level: f32) -> Temper {
+    Temper {
+        hearing: by_level(1.0, HEARING_WORST, level)
+        hunt_speed: by_level(HUNT_SPEED, HUNT_SPEED_WORST, level)
+        silence: by_level(SILENCE_TIME, SILENCE_TIME_WORST, level)
+        search: by_level(SEARCH_TIME, SEARCH_TIME_WORST, level)
+    }
+}
+
+// Sound, and only sound. f.noise is how far this one hears it.
 priv fn specter_hears(mut s: Sim, p: Specter, f: SpecterFrame, player_cell: Cell) -> bool {
     let ear = v3(f.feet.x, f.feet.y + PLAYER_CENTRE, f.feet.z)
     let d = specter_centre(p).distance(ear)
@@ -350,7 +372,7 @@ priv struct SpecterStep {
 }
 
 // One living specter's step. p is a copy of the i'th, which the caller puts back.
-priv fn specter_live(mut s: Sim, mut p: Specter, i: u64, f: SpecterFrame, dt: f32, player_cell: Cell) -> SpecterStep {
+priv fn specter_live(mut s: Sim, mut p: Specter, i: u64, f: SpecterFrame, temper: Temper, dt: f32, player_cell: Cell) -> SpecterStep {
     let heard = specter_hears(mut s, p, f, player_cell)
     if heard {
         p.mood = .Hunting
@@ -359,7 +381,7 @@ priv fn specter_live(mut s: Sim, mut p: Specter, i: u64, f: SpecterFrame, dt: f3
         p.posted = false
     } else if p.mood == .Hunting {
         p.silent += dt
-        if p.silent >= SILENCE_TIME {
+        if p.silent >= temper.silence {
             p.mood = .Searching
             p.waited = 0.0
         }
@@ -367,7 +389,7 @@ priv fn specter_live(mut s: Sim, mut p: Specter, i: u64, f: SpecterFrame, dt: f3
 
     let at = specter_cell_of(p.position)
     if !specter_unstick(s.world, mut p, dt) {
-        let speed = HUNT_SPEED * (if specter_lit(s, at) { LIGHT_SLOWING } else { 1.0 })
+        let speed = temper.hunt_speed * (if specter_lit(s, at) { LIGHT_SLOWING } else { 1.0 })
         if p.seed == f.drilled { speed = std.f32.min(speed, DRILLED_SPEED) }
         if p.mood == .Calm {
             specter_drift(mut s, mut p, i, dt)
@@ -377,7 +399,7 @@ priv fn specter_live(mut s: Sim, mut p: Specter, i: u64, f: SpecterFrame, dt: f3
                 p.waited = 0.0
             } else if p.mood == .Searching {
                 p.waited += dt
-                if p.waited >= SEARCH_TIME {
+                if p.waited >= temper.search {
                     p.mood = .Calm
                     specter_settle(mut p)
                 }
@@ -423,8 +445,8 @@ pub fn specter_add(mut s: Sim, at: V3, mood: Mood) -> u64 {
     s.specters.list.len() - 1
 }
 
-/// The debug aid's: a calm one DEBUG_STEPS from the player, as far ahead as it can be, outside the count, so that
-/// Specters.left doesn't count it. False if there is no such cell.
+/// The debug aid's: a calm one DEBUG_STEPS from the player, as far ahead as it can be, outside the count of
+/// Specters.wanted. False if there is no such cell.
 pub fn specter_debug_place(mut s: Sim, feet: V3, front: V3) -> bool {
     let p = block_containing(v3(feet.x, feet.y + 0.5, feet.z))
     let f = s.flood.toward(s.world, p)
@@ -540,8 +562,35 @@ priv fn specter_sweep(mut s: Sim, player_feet: V3) {
     }
 }
 
+// Keeps the living wild ones, and those due back, at Specters.wanted. New ones come as those do that come back: in the dark and
+// far off. Too many: one a frame goes, one due back before the farthest calm one, and none within SLEEP_RANGE.
+priv fn specter_keep_number(mut s: Sim, player_feet: V3) {
+    let missing = s.specters.wanted - s.specters.returns.len().to_i32()
+    let farthest: Option<u64> = .None
+    let best = SLEEP_RANGE
+    for i in 0..s.specters.list.len() {
+        let p = s.specters.list[i]
+        if !p.wild || p.mood == .Dying { continue }
+        missing -= 1
+        let away = p.position.distance(player_feet)
+        if p.mood != .Calm || away <= best { continue }
+        best = away
+        farthest = .Some(i)
+    }
+    for _ in 0..missing { s.specters.returns.push(s.game.game_time) }
+    if missing >= 0 { return }
+    if s.specters.returns.len() > 0 {
+        s.specters.returns.truncate(s.specters.returns.len() - 1)
+    } else if farthest is .Some(i) {
+        let _ = try s.specters.list.swap_remove(i)
+    }
+}
+
 /// The hits landed on the player in this step: 0 or 1. Indices change only here.
-pub fn specters_update(mut s: Sim, f: SpecterFrame) -> i32 {
+pub fn specters_update(mut s: Sim, heard: SpecterFrame) -> i32 {
+    let f = heard
+    let temper = specter_temper(s.game.corruption())
+    f.noise *= temper.hearing
     let dt = std.f32.min(f.dt, SPECTER_MAX_STEP)
     if !(dt > 0.0) { return 0 }
     specter_sweep(mut s, f.feet)
@@ -561,7 +610,7 @@ pub fn specters_update(mut s: Sim, f: SpecterFrame) -> i32 {
             s.specters.list[i] = p
             continue
         }
-        let step = specter_live(mut s, mut p, i, f, dt, player_cell)
+        let step = specter_live(mut s, mut p, i, f, temper, dt, player_cell)
         s.specters.list[i] = p
         if step.end is .Some(by) { specter_kill(mut s, i, by) }
         if step.hit { hits = 1 }
@@ -571,22 +620,23 @@ pub fn specters_update(mut s: Sim, f: SpecterFrame) -> i32 {
         s.specters.fills = 0
         return hits
     }
+    specter_keep_number(mut s, f.feet)
     let i = s.specters.returns.len()
     while i > 0 {
         i -= 1
         if s.game.game_time < s.specters.returns[i] { continue }
+        // One a frame, found or not: a search can look at thousands of cells.
         if specter_place_wild(mut s, f.feet, RETURN_PLAYER_GAP) {
             let _ = try s.specters.returns.swap_remove(i)
         } else {
             s.specters.returns[i] = s.game.game_time + RETURN_RETRY
         }
+        break
     }
-    if s.specters.left > 0 {
-        s.specters.gather_wait -= dt
-        if s.specters.gather_wait <= 0.0 {
-            s.specters.gather_wait = GATHER_EVERY
-            specter_gather(mut s, f.feet)
-        }
+    s.specters.gather_wait -= dt
+    if s.specters.gather_wait <= 0.0 {
+        s.specters.gather_wait = GATHER_EVERY
+        specter_gather(mut s, f.feet)
     }
     s.specters.fills = 0
     hits
@@ -601,7 +651,7 @@ pub fn Specters.clear_all(mut s: Specters) {
     s.quiet = true
 }
 
-/// Places Specters.left wild ones afresh, none near the player. Calls reach_fill, so the light must be in place.
+/// Places Specters.wanted wild ones afresh, none near the player. Calls reach_fill, so the light must be in place.
 pub fn specters_reset(mut s: Sim, seed: u32, player: V3) {
     s.specters.clear_all()
     s.specters.quiet = false
@@ -609,7 +659,7 @@ pub fn specters_reset(mut s: Sim, seed: u32, player: V3) {
     s.specters.rng = Rng { state: if seed == 0 { 1 } else { seed } }
     let spawn = spawn_point()
     s.flood.reach_fill(s.world, block_containing(v3(spawn.x, spawn.y + 0.5, spawn.z)))
-    for _ in 0..s.specters.left {
+    for _ in 0..s.specters.wanted {
         if !specter_place_wild(mut s, player, PLAYER_GAP) { s.specters.returns.push(s.game.game_time + RETURN_RETRY) }
     }
 }
@@ -628,18 +678,7 @@ pub fn specter_kill(mut s: Sim, i: u64, by: KilledBy) {
     let p = s.specters.list[i]
     if !p.wild {
         if cache_at(s, p.home) is .Some(k) && s.caches[k].specters > 0 { s.caches[k].specters -= 1 }
-    } else if by == .Blade {
-        if s.specters.left > 0 {
-            s.specters.left -= 1
-            if s.specters.left == 0 { // the cave is clear
-                for o in mut s.specters.list {
-                    if o.mood != .Dying { specter_die(mut o) }
-                }
-                for c in mut s.caches { c.specters = 0 }
-                s.specters.returns.clear()
-            }
-        }
-    } else if s.specters.left > 0 {
+    } else if by != .Blade { // one that the blade killed doesn't come back
         s.specters.returns.push(s.game.game_time + RETURN_TIME)
     }
     if by != .Drill { return }

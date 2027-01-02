@@ -276,7 +276,7 @@ pub struct Specter {
     pub burn: f32 = 0.0 // seconds of light taken, 0 to 4
     pub lunge: f32 = 0.0 // 0 at rest .. 1 at the moment of the hit
     pub dying: f32 = 0.0 // seconds since it died
-    pub wild: bool = false // counts toward Specters.left
+    pub wild: bool = false // counts toward Specters.wanted
     pub home: Cell = Cell {} // its cache's cell, when not wild
     pub seed: u32 = 0 // its own look, and no other's
     pub held: bool = false // a capture's: stays just as it was put
@@ -301,13 +301,13 @@ pub struct Specter {
 
 pub struct Specters {
     pub list: Vec<Specter>
-    pub left: i32 = SPECTERS_WILD // wild ones that the blade hasn't killed in this session
+    pub wanted: i32 = SPECTERS_WILD // how many wild ones the cave should hold
     pub rng: Rng = Rng { state: 1 }
     pub next_seed: u32 = 0
     pub gather_wait: f32 = 0.0
     pub quiet: bool = false // none come: captures
     pub fills: i32 = 0 // floods filled since the last update
-    pub returns: Vec<f32> = [] // the game_time at which each missing wild one comes back
+    pub returns: Vec<f32> = [] // the game_time at which each missing wild one comes
 }
 
 pub fn Specters.new() -> Specters { Specters { list: [] } }

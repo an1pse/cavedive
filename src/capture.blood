@@ -29,7 +29,7 @@ priv const SHOT_FRAMES: i32 = 30 // how many frames a capture draws before it is
 ///   CAVEDIVE_PRESS=<0..7>              with CAVEDIVE_MENU: Enter is pressed on this item, counted from the top
 ///   CAVEDIVE_NO_UI=1                   with CAVEDIVE_SHOT: no HUD and no menu, to compare the world alone
 ///   CAVEDIVE_DEBUG=1                   F toggles flying, middle click places stone, and with no menu open:
-///                                        K  a calm specter 12 steps away, one that the count of those left doesn't include
+///                                        K  a calm specter 12 steps away, one that the cave's number doesn't include
 ///                                        B  the Severance Blade is owned
 ///                                        C  5,000 CR more
 ///                                        T  100 agate more turned in, and back to 0 before the quota is full
