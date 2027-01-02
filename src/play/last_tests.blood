@@ -163,6 +163,25 @@ test "a ladder's or a bridge's way doesn't count" {
     assert (last_find(mut s) ?? Cell {}).x == 270
 }
 
+test "she keeps out of the light, and no step on the way needs more headroom than there is" {
+    let s = last_test_tunnel(330)
+    for x in [306i32, 316, 326] { let _ = s.world.edit(x, 47, 257, LAMP) }
+    light_rebuild_all(mut s.light, s.world)
+    for _ in 0..40 { // the middle of the tunnel is as good as any, but for the lamps
+        let .Some(c) = last_find(mut s) else {
+            assert false
+            return
+        }
+        assert !specter_lit(s, c)
+    }
+    for z in 255i32..=257 { // up a step, under a low ceiling
+        for x in 280i32..=330 { let _ = s.world.write(x, 45, z, STONE) }
+    }
+    assert (last_find(mut s) ?? Cell {}).x > 300
+    for z in 255i32..=257 { let _ = s.world.write(279, 47, z, STONE) }
+    assert (last_find(mut s) ?? Cell {}).x == 279
+}
+
 test "at the 19th kill the others dissolve, she is there, and nobody comes any more" {
     let s = last_test_cave(WORLD_SEED)
     for x in [272.0f32, 275.0, 278.0] { let _ = specter_add(mut s, v3(x, 44.55, 256.0), .Hunting) }
