@@ -1,0 +1,197 @@
+namespace cave
+
+// The seal: strands of shroud across every opening of the machine room, from the last load until the blade cuts them. It is not
+// made of blocks and isn't saved: the stage says that it is there, and this file works out where.
+
+pub const SEAL_GROW_TIME: f32 = 1.0 // seconds until the strands meet
+pub const SEAL_BURST_TIME: f32 = 0.8
+pub const SEAL_SWAY: f32 = 0.03 // blocks, of a free strand, each way. The shader repeats it.
+priv const SEAL_STRANDS: i32 = 10 // across an opening's cell
+priv const SEAL_STEPS: i32 = 11 // cubes of a strand in a cell
+priv const SEAL_SEED: u32 = 977
+
+/// An open cell just outside the room's box.
+@derive(Copy, Eq, Show)
+pub struct SealOpening {
+    pub at: Cell
+    pub axis: u64 // through which side of the box it is reached
+    pub side: i32 // 1 or -1: toward which end of the axis
+}
+
+/// A cube of a strand. at is in the world.
+@derive(Copy, Eq, Show)
+pub struct SealCube {
+    pub at: V3
+    pub size: f32
+    pub late: f32 // 0 at the rock, 1 where the strands meet: they grow in this order
+    pub h: f32 // random, the same all along a strand
+    pub k: f32 // random
+}
+
+@derive(Copy, Eq, Show)
+pub enum SealEvent { Nothing, Closed, Burst }
+
+/// Grown already, for a game that begins behind it.
+pub fn Seal.for_stage(stage: Stage) -> Seal {
+    if stage == .Sealed { Seal { present: true, time: SEAL_GROW_TIME } } else { Seal {} }
+}
+
+/// 0 to 1.
+pub fn Seal.grown(s: Seal) -> f32 { if s.bursting { 1.0 } else { clampf(s.time / SEAL_GROW_TIME, 0.0, 1.0) } }
+pub fn Seal.burst(s: Seal) -> f32 { if s.bursting { clampf(s.time / SEAL_BURST_TIME, 0.0, 1.0) } else { 0.0 } }
+
+// The room's air, as coordinates. Blocks are centred on theirs.
+priv fn seal_box(w: World) -> (V3, V3) {
+    let half = v3(0.5, 0.5, 0.5)
+    (w.room_min.to_v3().sub(half), w.room_max.to_v3().add(half))
+}
+
+/// Whether the room closes now: the last load is in the pack, and nothing of the body is in an opening, where the strands grow.
+pub fn seal_due(s: Sim) -> bool {
+    if s.game.stage != .Serving || !s.game.completes() || !s.world.has_machine { return false }
+    let (lo, hi) = seal_box(s.world)
+    let (feet, head) = player_bounds(s.player.position)
+    for a in 0..3 {
+        if feet.at(a) < lo.at(a) || head.at(a) > hi.at(a) { return false }
+    }
+    true
+}
+
+/// One frame of play, after the blade's blow.
+pub fn seal_step(mut s: Sim, dt: f32) -> SealEvent {
+    if s.seal.present { s.seal.time += dt }
+    if s.seal.bursting {
+        if s.seal.time >= SEAL_BURST_TIME { s.seal = Seal {} }
+        return .Nothing
+    }
+    if s.seal.present && s.game.stage != .Sealed {
+        s.seal = Seal { present: true, bursting: true }
+        return .Burst
+    }
+    if !s.seal.present && seal_due(s) {
+        s.game.seal()
+        s.seal = Seal { present: true }
+        specters_calm(mut s.specters) // they lose what they hunted
+        return .Closed
+    }
+    .Nothing
+}
+
+/// Whether the seal keeps this cell as it is: while sealed, all but the room's own.
+pub fn seal_holds(s: Sim, c: Cell) -> bool { s.game.stage == .Sealed && !s.world.in_room(c.x, c.y, c.z) }
+
+/// Keeps the player's body in the room while sealed. They can stand on the seal, as over a hole that they dug.
+pub fn seal_keep_in(mut s: Sim) {
+    if s.game.stage != .Sealed || !s.world.has_machine || s.player.flying { return }
+    let (lo, hi) = seal_box(s.world)
+    let p = s.player
+    let (feet, head) = player_bounds(p.position)
+    for a in 0..3 {
+        let least = lo.at(a) + PLAYER_SKIN + (p.position.at(a) - feet.at(a))
+        let most = hi.at(a) - PLAYER_SKIN - (head.at(a) - p.position.at(a))
+        let at = p.position.at(a)
+        if at <= least {
+            p.position = p.position.with(a, least)
+            p.velocity = p.velocity.with(a, std.f32.max(p.velocity.at(a), 0.0))
+            if a == 1 && p.velocity.y == 0.0 {
+                p.on_ground = true
+                p.peak = least // no fall to land from
+            }
+        } else if at >= most {
+            p.position = p.position.with(a, most)
+            p.velocity = p.velocity.with(a, std.f32.min(p.velocity.at(a), 0.0))
+        }
+    }
+    s.player = p
+    player_sync_camera(p, mut s.camera)
+}
+
+// The open cell beyond that side of the box, if the cell is one.
+priv fn seal_open_at(w: World, c: Cell, axis: u64, side: i32) -> bool {
+    if c.at(axis) != (if side > 0 { w.room_max.at(axis) + 1 } else { w.room_min.at(axis) - 1 }) { return false }
+    for a in 0..3 {
+        if a != axis && (c.at(a) < w.room_min.at(a) || c.at(a) > w.room_max.at(a)) { return false }
+    }
+    !w.solid(c.x, c.y, c.z)
+}
+
+/// Every way out of the room, dug ones included.
+pub fn seal_openings(w: World) -> Vec<SealOpening> {
+    let out: Vec<SealOpening> = []
+    if !w.has_machine { return out }
+    let lo = w.room_min.sub(cell(1, 1, 1))
+    let hi = w.room_max.add(cell(1, 1, 1))
+    for x in lo.x..=hi.x {
+        for y in lo.y..=hi.y {
+            for z in lo.z..=hi.z {
+                let c = cell(x, y, z)
+                for axis in 0..3 {
+                    for side in [-1i32, 1i32] {
+                        if seal_open_at(w, c, axis, side) { out.push(SealOpening { at: c, axis, side }) }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The strands. They run up the walls' openings and along those of the floor and the ceiling, through all the open cells in a
+/// row, and grow from both ends.
+pub fn seal_cubes(w: World) -> Vec<SealCube> {
+    let out: Vec<SealCube> = []
+    for o in seal_openings(w) {
+        let run: u64 = if o.axis == 1 { 2 } else { 1 }
+        let across = 3 - o.axis - run
+        let before: i32 = 0
+        while seal_open_at(w, o.at.with(run, o.at.at(run) - before - 1), o.axis, o.side) { before += 1 }
+        let after: i32 = 0
+        while seal_open_at(w, o.at.with(run, o.at.at(run) + after + 1), o.axis, o.side) { after += 1 }
+        let length = (before + after + 1).to_f32()
+        let wall = if o.side > 0 { w.room_max.at(o.axis).to_f32() + 0.5 } else { w.room_min.at(o.axis).to_f32() - 0.5 }
+        for j in 0..SEAL_STRANDS {
+            // The same in each cell of the row, so that the strand goes on.
+            let row = ((o.at.at(across) * 7 + o.axis.to_i32() * 3 + o.side + 1) * SEAL_STRANDS + j).to_u32()
+            let strand = Rng.from_seed(SEAL_SEED + row)
+            let h = strand.range(0.0, 1.0)
+            let deep = strand.range(0.1, 0.42)
+            let aside = (j.to_f32() + strand.range(0.1, 0.9)) / SEAL_STRANDS.to_f32() - 0.5
+            let single = Rng.from_seed(SEAL_SEED + row * 31 + o.at.at(run).to_u32())
+            for i in 0..SEAL_STEPS {
+                let along = (i.to_f32() + 0.5) / SEAL_STEPS.to_f32()
+                let place = o.at.at(run).to_f32() - 0.5 + along
+                let late = 1.0 - std.f32.abs(2.0 * (before.to_f32() + along) / length - 1.0)
+                let k = single.range(0.0, 1.0)
+                let at = V3 {}
+                at = at.with(run, place)
+                at = at.with(across, o.at.at(across).to_f32() + aside + 0.07 * sin(place * 2.3 + h * 20.0))
+                at = at.with(o.axis, wall + o.side.to_f32() * (deep + 0.02 * sin(place * 3.1 + h * 9.0)))
+                out.push(SealCube { at, size: 0.065 + 0.035 * k, late, h, k })
+            }
+        }
+    }
+    out
+}
+
+/// Whether the look meets the seal within reach, with nothing solid before it.
+pub fn seal_aimed(s: Sim, eye: V3, front: V3, reach: f32) -> bool {
+    if s.game.stage != .Sealed || !s.world.has_machine { return false }
+    let (lo, hi) = seal_box(s.world)
+    let far = reach
+    let out: Option<u64> = .None
+    for a in 0..3 {
+        if eye.at(a) < lo.at(a) || eye.at(a) > hi.at(a) { return false }
+        let d = front.at(a)
+        if std.f32.abs(d) < 0.000001 { continue }
+        let t = ((if d > 0.0 { hi.at(a) } else { lo.at(a) }) - eye.at(a)) / d
+        if t > far { continue }
+        far = t
+        out = .Some(a)
+    }
+    let .Some(axis) = out else { return false }
+    let side: i32 = if front.at(axis) > 0.0 { 1 } else { -1 }
+    let c = block_containing(eye.add(front.scale(far)))
+    for a in 0..3 { c = c.with(a, std.num.clamp(c.at(a), s.world.room_min.at(a), s.world.room_max.at(a))) }
+    c = c.with(axis, c.at(axis) + side)
+    seal_open_at(s.world, c, axis, side) && (far < 0.001 || s.world.raycast_solid(eye, front, far - 0.001).is_none())
+}

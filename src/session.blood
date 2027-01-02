@@ -127,6 +127,7 @@ priv fn App.begin_session(mut a: App) needs { Sdl } {
     a.session.hurt = 0.0
     a.decay = Decay.at(a.sim.game.corruption())
     a.sim.combat.reset()
+    a.sim.seal = Seal.for_stage(a.sim.game.stage)
     a.sim.specters.wanted = a.sim.game.specters_wanted()
     specters_reset(mut a.sim, session_seed(), a.sim.player.position)
     a.rules.reset(a.sim.world, session_seed())
@@ -187,6 +188,7 @@ pub fn App.upload_world(mut a: App) needs { Sdl, Gpu, std.sys.Stdio } {
     let vertices = a.chunks.rebuild_all(a.window.gpu, a.sim.world, a.sim.beacons)
     if vertices is .Some(n) { app_say("Chunks Built! $n vertices. Firing up world.") }
     if !lit || vertices is .None { a.failed = true }
+    a.seal_send()
     // Mouse motion from the seconds this took must not turn the new view.
     Sdl.pump_events()
     Sdl.flush_event(SDL_EVENT_MOUSE_MOTION)

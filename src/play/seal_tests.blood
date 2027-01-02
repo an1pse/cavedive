@@ -1,0 +1,187 @@
+namespace cave
+
+// In the real room, which the whole feature is about, with the last load in the pack and the player at the spawn point.
+priv fn seal_test_room(stage: Stage) -> Sim {
+    let s = Sim.new()
+    s.world.generate(WORLD_SEED)
+    s.light.init()
+    light_rebuild_all(mut s.light, s.world)
+    s.camera.init()
+    player_spawn(mut s.player, mut s.camera, spawn_point())
+    s.game = Game { told: true, pack_tier: 3, turned_in: 450, carried: 50, stage, ..Game.fresh() }
+    s.seal = Seal.for_stage(stage)
+    s
+}
+
+priv fn seal_test_inside(s: Sim) -> bool {
+    let (lo, hi) = seal_box(s.world)
+    let (feet, head) = player_bounds(s.player.position)
+    for a in 0..3 {
+        if feet.at(a) < lo.at(a) || head.at(a) > hi.at(a) { return false }
+    }
+    true
+}
+
+test "the room closes on the last load, once nothing of the body is in an opening" {
+    let s = seal_test_room(.Serving)
+    let _ = s.world.write(253, 44, 259, AIR) // a hole in the floor
+    for feet in [v3(262.3, 44.501, 256.0), v3(253.0, 43.6, 259.0), v3(256.0, 44.501, 250.0 - 0.3), v3(270.0, 44.501, 256.0)] {
+        s.player.position = feet
+        assert seal_step(mut s, 0.016) == .Nothing && s.game.stage == .Serving // an arm, the feet, the back, all of it
+    }
+    s.player.position = spawn_point()
+    s.game.carried = 49
+    assert seal_step(mut s, 0.016) == .Nothing
+    s.game.carried = 50
+    assert seal_step(mut s, 0.016) == .Closed
+    assert s.game.stage == .Sealed && s.game.valid() && s.seal.grown() == 0.0
+    for _ in 0..50 { assert seal_step(mut s, 0.01) == .Nothing }
+    assert s.seal.grown() > 0.45 && s.seal.grown() < 0.55
+    for _ in 0..60 { let _ = seal_step(mut s, 0.01) }
+    assert s.seal.grown() == 1.0 && s.seal.burst() == 0.0
+
+    s.game.has_blade = true
+    s.game.unseal()
+    assert seal_step(mut s, 0.01) == .Burst && s.seal.grown() == 1.0
+    for _ in 0..40 { assert seal_step(mut s, 0.01) == .Nothing }
+    assert s.seal.burst() > 0.4 && s.seal.burst() < 0.6
+    for _ in 0..50 { let _ = seal_step(mut s, 0.01) }
+    assert s.seal == (Seal {})
+    for _ in 0..10 { assert seal_step(mut s, 0.01) == .Nothing } // and never again
+    assert s.game.stage == .Hunting
+}
+
+test "the openings are the tunnels and what was dug, and strands cross each of them without reaching into the room" {
+    let s = seal_test_room(.Sealed)
+    let before = seal_openings(s.world)
+    let sides: [i32; 6] = [0; 6]
+    for o in before { sides[o.axis * 2 + (if o.side > 0 { 1 } else { 0 })] += 1 }
+    for i in [0u64, 1u64, 4u64, 5u64] { assert sides[i] >= 4 } // four tunnels, each with room for a body
+    let _ = s.world.write(253, 44, 259, AIR)
+    let _ = s.world.write(254, 50, 259, AIR)
+    let _ = s.world.write(263, 50, 258, AIR) // behind an edge: nothing passes there
+    let after = seal_openings(s.world)
+    let added: i32 = 0
+    for o in after {
+        assert !s.world.solid(o.at.x, o.at.y, o.at.z) && !s.world.in_room(o.at.x, o.at.y, o.at.z)
+        if !before.contains(o) { added += 1 }
+    }
+    assert added == 2
+
+    let (lo, hi) = seal_box(s.world)
+    let cubes = seal_cubes(s.world)
+    assert cubes.len() == after.len() * 110
+    for c in cubes {
+        let reach = c.size / 2.0 + SEAL_SWAY
+        let outside = false
+        for a in 0..3 {
+            if c.at.at(a) - reach >= hi.at(a) || c.at.at(a) + reach <= lo.at(a) { outside = true }
+        }
+        assert outside
+        assert c.late >= 0.0 && c.late <= 1.0
+    }
+}
+
+test "sealed in, the player walks, jumps and falls against every side, and stays" {
+    let s = seal_test_room(.Sealed)
+    for x in 251i32..=261 { let _ = s.world.write(x, 44, 260, AIR) } // a trench in the floor
+    for z in 251i32..=261 { let _ = s.world.write(256, 50, z, AIR) } // and one in the ceiling
+    let ready = true
+    for heading in 0i32..16 {
+        player_spawn(mut s.player, mut s.camera, spawn_point())
+        s.camera.yaw = heading.to_f32() * 22.5
+        s.camera.turn()
+        for i in 0i32..600 {
+            player_update(mut s, Keys { forward: true, right: i % 200 > 100, jump: i % 50 == 0 }, mut ready, 1.0 / 60.0)
+            assert seal_test_inside(s)
+        }
+    }
+}
+
+test "the player stands on the seal over a hole, can jump from it, and lands without a sound" {
+    let s = seal_test_room(.Sealed)
+    for x in 252i32..=254 {
+        for z in 258i32..=260 { let _ = s.world.write(x, 44, z, AIR) }
+    }
+    let ready = true
+    player_spawn(mut s.player, mut s.camera, v3(253.0, 44.501, 259.0))
+    for _ in 0..60 {
+        player_update(mut s, Keys {}, mut ready, 1.0 / 60.0)
+        assert s.player.on_ground && std.f32.abs(s.player.position.y - 44.501) < 0.0001
+    }
+    player_update(mut s, Keys { jump: true }, mut ready, 1.0 / 60.0)
+    let top: f32 = 0.0
+    for _ in 0..90 {
+        player_update(mut s, Keys {}, mut ready, 1.0 / 60.0)
+        top = std.f32.max(top, s.player.position.y)
+        assert !s.player.landed
+    }
+    assert top > 45.5 && s.player.on_ground && std.f32.abs(s.player.position.y - 44.501) < 0.0001
+}
+
+test "while sealed only the room's own cells can be changed" {
+    let s = seal_test_room(.Sealed)
+    s.game.lamps = 5
+    s.game.ladders = 5
+    s.game.held = .Tool
+    let floor = Hit { block: cell(253, 44, 259), normal: cell(0, 1, 0) }
+    for stage in [Stage.Serving, Stage.Sealed, Stage.Hunting] {
+        s.game.stage = stage
+        assert dig_allowed(s, floor.block) == (stage != .Sealed)
+        assert place_target(s, .Some(floor)) == .Some(cell(253, 45, 259)) // in the room, always
+    }
+    s.game.stage = .Sealed
+    assert place_lamp(mut s, .Some(floor))
+    assert dig_allowed(s, cell(253, 45, 259)) // and taken back
+
+    // Into an opening, or down through the floor.
+    let _ = s.world.write(253, 44, 255, AIR)
+    let wall = Hit { block: cell(253, 43, 255), normal: cell(0, 1, 0) }
+    assert place_target(s, .Some(wall)).is_none()
+    let down = v3(0.5, -0.8, 0.0).normalize()
+    for y in 40i32..=44 { let _ = s.world.write(258, y, 256, AIR) }
+    let feet = v3(257.0, 44.501, 256.0)
+    let eye = feet.add(v3(0.0, 1.62, 0.0))
+    s.player.position = feet
+    let down = v3(0.18, -1.0, 0.0).normalize()
+    s.game.stage = .Hunting
+    assert ladder_plan_for(s, eye, down, feet).is_some()
+    s.game.stage = .Sealed
+    assert ladder_plan_for(s, eye, down, feet).is_none()
+}
+
+test "a look at the seal within 3 blocks finds it, and not past rock or from afar" {
+    let s = seal_test_room(.Sealed)
+    let east = v3(1.0, 0.0, 0.0)
+    assert seal_aimed(s, v3(260.0, 46.1, 256.0), east, COMBAT_REACH)
+    assert !seal_aimed(s, v3(259.0, 46.1, 256.0), east, COMBAT_REACH) // 3.5 blocks
+    assert !seal_aimed(s, v3(260.0, 46.1, 251.0), east, COMBAT_REACH) // the wall beside it
+    let _ = s.world.write(261, 46, 256, SOFT)
+    assert !seal_aimed(s, v3(260.0, 46.1, 256.0), east, COMBAT_REACH) // something before it
+    let _ = s.world.write(261, 46, 256, AIR)
+    for stage in [Stage.Serving, Stage.Hunting] {
+        s.game.stage = stage
+        assert !seal_aimed(s, v3(260.0, 46.1, 256.0), east, COMBAT_REACH)
+    }
+    s.game.stage = .Sealed
+    let _ = s.world.write(253, 44, 259, AIR)
+    assert seal_aimed(s, v3(253.0, 46.12, 259.0), v3(0.0, -1.0, 0.0), COMBAT_REACH) // the hole underfoot
+
+    // The blade's blow lands on it as on a specter.
+    assert blade_press(mut s, .None, true)
+    let blow: Blow = .Nothing
+    for _ in 0..12 { if blow == .Nothing { blow = blade_step(mut s, 1.0 / 60.0) } }
+    assert blow == .Seal && s.combat.bit
+}
+
+test "while sealed no specter hears the player" {
+    for sealed in [false, true] {
+        let s = seal_test_room(if sealed { .Sealed } else { .Hunting })
+        s.specters.quiet = true // no others
+        s.game.has_blade = true
+        let _ = specter_add(mut s, v3(266.0, 44.55, 256.0), .Calm)
+        for _ in 0..30 { let _ = specters_update(mut s, SpecterFrame { dt: 1.0 / 60.0, feet: spawn_point(), noise: 20.0 }) }
+        assert s.specters.list.len() == 1
+        assert (s.specters.list[0].mood == .Calm) == sealed
+    }
+}

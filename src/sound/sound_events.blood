@@ -38,6 +38,8 @@ priv fn sound_event_volume(s: Sound) -> f32 {
         .Overheat => 0.7
         .BladeSwing => 0.45
         .BladeKill => 1.3
+        .SealClose => 0.9
+        .SealBurst => 1.0
     }
 }
 
@@ -445,6 +447,10 @@ pub fn SoundRules.blade_struck(mut r: SoundRules, bank: SoundBank) {
     r.one_shot(bank, .BladeKill, .Some(0), 1.0, .None)
     r.hush = HUSH_TIME
 }
+
+/// All around, so from nowhere.
+pub fn SoundRules.seal_closed(mut r: SoundRules, bank: SoundBank) { r.one_shot(bank, .SealClose, .Some(0), 1.0, .None) }
+pub fn SoundRules.seal_burst(mut r: SoundRules, bank: SoundBank) { r.one_shot(bank, .SealBurst, .Some(0), 1.0, .None) }
 
 /// The thud, then about a second with all else silent.
 pub fn SoundRules.lost(mut r: SoundRules, bank: SoundBank) {

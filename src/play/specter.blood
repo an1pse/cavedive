@@ -616,7 +616,8 @@ priv fn specter_keep_number(mut s: Sim, player_feet: V3) {
 pub fn specters_update(mut s: Sim, heard: SpecterFrame) -> i32 {
     let f = heard
     let temper = specter_temper(s.game.corruption())
-    f.noise *= temper.hearing
+    // The seal lets no sound out. A blow needs no rule: what comes that near the room is destroyed.
+    f.noise = if s.game.stage == .Sealed { 0.0 } else { f.noise * temper.hearing }
     let dt = std.f32.min(f.dt, SPECTER_MAX_STEP)
     if !(dt > 0.0) { return 0 }
     specter_sweep(mut s, f.feet)

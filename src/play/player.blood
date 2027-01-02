@@ -218,6 +218,7 @@ pub fn player_update(mut s: Sim, keys: Keys, mut jump_ready: bool, dt: f32) {
         if jump && player_ladder_holds(s.player, s.world) { jump_ready = false }
         let crouch = s.player.crouch_on || (!s.settings.toggle_crouch && key.crouch)
         player_drive(mut s.player, mut s.camera, s.world, PlayerInput { forward, strafe, jump, crouch }, dt)
+        seal_keep_in(mut s)
     }
 }
 

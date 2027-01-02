@@ -28,7 +28,8 @@ pub fn dig_hardness(w: World, c: Cell) -> f32 {
 }
 
 priv fn dig_allowed(s: Sim, c: Cell) -> bool {
-    if dig_hardness(s.world, c) < 0.0 || s.game.tool_tier < dig_required_tier(s.world, c) || s.specters.guard(c) {
+    if dig_hardness(s.world, c) < 0.0 || s.game.tool_tier < dig_required_tier(s.world, c) || s.specters.guard(c)
+        || seal_holds(s, c) {
         return false
     }
     let b = s.world.at(c)
@@ -94,7 +95,7 @@ pub fn place_target(s: Sim, hit: Option<Hit>) -> Option<Cell> {
     // On a ladder, the look meets it from inside its cell, and the cell in front of that face is behind the player.
     if block_is_ladder(s.world.at(h.block)) && s.player.overlaps(h.block) { return .None }
     let c = h.block.add(n)
-    if !s.world.free(c.x, c.y, c.z) || s.player.overlaps(c) { return .None }
+    if !s.world.free(c.x, c.y, c.z) || s.player.overlaps(c) || seal_holds(s, c) { return .None }
     .Some(c)
 }
 

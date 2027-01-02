@@ -466,6 +466,30 @@ def blade_kill(rng):
     return mix(n, (thump, 1.0), (unit(body), 0.7), (unit(bite), 0.45), (unit(edge), 0.28))
 
 
+def seal_close(rng):
+    n = secs(1.5)                    # strands creak across for a second, then draw tight
+    grow, onsets, t = secs(1.0), [], 0
+    while t < grow:
+        onsets.append((t, rng.uniform(0.3, 1.0) * (0.3 + 0.7 * t / grow)))
+        t += rng.randrange(secs(0.004), secs(0.03) - secs(0.02) * t // grow)
+    creak = unit(bandpass(times(noise(rng, n), burst(rng, n, onsets, 0.004)), 900, 1.2))
+    air = unit(bandpass(noise(rng, n), 420, 0.8))
+    swell = [math.sin(math.pi * min(1.0, i / (1.1 * RATE))) ** 2 for i in range(n)]
+    tight = sweep(n - grow, 90, 52, 0.16, rise=0.01)
+    return mix(n, (creak, 0.5), (times(air, swell), 0.6), (tight, 1.8, grow))
+
+
+def seal_burst(rng):
+    n = secs(1.3)
+    onsets, t = [], 0
+    while t < secs(0.8):
+        onsets.append((t, rng.uniform(0.3, 1.0) * (1 - t / secs(0.9))))
+        t += rng.randrange(secs(0.001), secs(0.004) + secs(0.03) * t // n)
+    tear = unit(bandpass(times(noise(rng, n), burst(rng, n, onsets, 0.003)), 2100, 0.8))
+    air = times(unit(bandpass(noise(rng, n), 600, 0.6)), decay(n, 0.3))
+    return mix(n, (tear, 0.7), (air, 0.9), (sweep(n, 100, 40, 0.18, rise=0.004), 1.5))
+
+
 # ---- registry --------------------------------------------------------------
 
 def sounds():
@@ -487,7 +511,7 @@ def sounds():
           ("lose", False, lose)]
     s += [("specter_whisper", True, specter_whisper), ("specter_hunt", True, specter_hunt),
           ("specter_hit", False, specter_hit), ("specter_die", False, specter_die), ("overheat", False, overheat),
-          ("blade_swing", False, blade_swing), ("blade_kill", False, blade_kill)]
+          ("blade_swing", False, blade_swing), ("blade_kill", False, blade_kill), ("seal_close", False, seal_close), ("seal_burst", False, seal_burst)]
     return s
 
 

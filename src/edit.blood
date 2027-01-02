@@ -62,7 +62,9 @@ pub fn App.edit_update(mut a: App, dt: f32) needs { Sdl, Gpu, std.sys.Stdio } {
     if !pressed { a.edit.dig_ready = true }
     let held = pressed && a.edit.dig_ready
     a.sim.combat.step(a.sim.game, dt)
-    if blade_step(mut a.sim, dt) != .Nothing { a.rules.blade_struck(a.audio.bank) }
+    let blow = blade_step(mut a.sim, dt)
+    if blow != .Nothing { a.rules.blade_struck(a.audio.bank) }
+    if blow == .Seal { a.sim.game.unseal() }
     let eye = a.sim.camera.position
     let front = a.sim.camera.front
     let drill = a.sim.game.held == .Tool
@@ -106,15 +108,16 @@ priv fn App.place_ladder_in_hand(mut a: App) needs { Gpu, std.sys.Stdio } {
 }
 
 /// Right click places what is in hand, a lamp against the face under the crosshair, a ladder or a beacon, and does nothing
-/// with the tool. Once owned, the blade strikes instead at a specter, and swings at nothing with the tool in hand.
+/// with the tool. Once owned, the blade strikes instead at a specter or the seal, and swings at nothing with the tool in hand.
 /// With the debug switch, middle click places stone.
 pub fn App.on_mouse_button(mut a: App, button: u8) needs { Gpu, std.sys.Stdio } {
     if a.sim.menu.open != .Closed { return }
     let right = button == SDL_BUTTON_RIGHT
     if right && a.sim.game.has_blade {
         let aimed = specter_aimed(a.sim, a.sim.camera.position, a.sim.camera.front, COMBAT_REACH, 0)
-        if aimed.is_some() || a.sim.game.held == .Tool {
-            if blade_press(mut a.sim, aimed, false) { a.rules.blade_swung(a.audio.bank) }
+        let at_seal = aimed.is_none() && seal_aimed(a.sim, a.sim.camera.position, a.sim.camera.front, COMBAT_REACH)
+        if aimed.is_some() || at_seal || a.sim.game.held == .Tool {
+            if blade_press(mut a.sim, aimed, at_seal) { a.rules.blade_swung(a.audio.bank) }
             return
         }
     }

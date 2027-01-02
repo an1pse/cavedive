@@ -53,6 +53,16 @@ priv fn specter_parted(s: Specter) -> (f32, f32) {
     (clampf(s.dying / (SWING_BITE / 2.0), 0.01, 1.0), t * t * (3.0 - 2.0 * t))
 }
 
+/// What the specters' shader needs of the seal: how far it has grown, how far it has burst, and the clock.
+pub fn uniform_seal(s: Seal, game_time: f32) -> [f32; 76] {
+    let out: [f32; 76] = [0.0; 76]
+    out[4] = s.grown()
+    out[7] = s.burst()
+    out[8] = game_time
+    out[9] = light_flicker(game_time)
+    out
+}
+
 /// foot.xyz, yaw; anger, burn, lunge, dying; time, flicker, 0, 0; orb_centre.xyz, 0; then xyz and radius of the 13 orbs;
 /// the normal of the blade's cut, how far its line is open; the look at the blow, how far the halves are apart.
 pub fn uniform_specter(s: Specter, game_time: f32) -> [f32; 76] {

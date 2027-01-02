@@ -86,3 +86,10 @@ shot blade_full_hud CAVEDIVE_BLADE=1 CAVEDIVE_LANTERN=1 CAVEDIVE_LADDERS=12 CAVE
 [ -n "$original" ] || exit 0
 for f in "$original"/*.ppm; do cmp "$f" "$out/$(basename "$f")"; done
 echo "all captures identical"
+# The seal across a tunnel's mouth: growing, whole, close, with the other mouths, and bursting.
+mouth="257.5,46.12,256,0,-4"
+shot seal_growing CAVEDIVE_STAGE=sealing CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="$mouth"
+shot seal CAVEDIVE_STAGE=sealed CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="$mouth"
+shot seal_close CAVEDIVE_STAGE=sealed CAVEDIVE_BLADE=1 CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="261,46.12,256,0,0"
+shot seal_room CAVEDIVE_STAGE=sealed CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="251.5,47.5,251.5,45,-10"
+shot seal_bursting CAVEDIVE_STAGE=bursting CAVEDIVE_HELD=tool CAVEDIVE_CAMERA="$mouth"

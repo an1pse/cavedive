@@ -132,7 +132,13 @@ pub fn ladder_plan_for(s: Sim, eye: V3, front: V3, feet: V3) -> Option<LadderPla
     } else {
         .None
     }
-    if plan is .Some(p) { .Some(p) } else { ladder_plan_up(s.world, hit) }
+    let chosen: Option<LadderPlan> = if plan is .Some(p) { .Some(p) } else { ladder_plan_up(s.world, hit) }
+    if chosen is .Some(p) {
+        for i in 0i32..p.ladder.length {
+            if seal_holds(s, p.ladder.cell(i)) { return .None }
+        }
+    }
+    chosen
 }
 
 // --- Placing and taking

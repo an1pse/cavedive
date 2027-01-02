@@ -15,6 +15,7 @@ pub struct Sim {
     pub beacons: Vec<PlacedBeacon> // one entry per BEACON cell
     pub specters: Specters
     pub combat: Combat = Combat {}
+    pub seal: Seal = Seal {}
     pub menu: Menu = Menu {}
     pub settings: Settings = Settings {}
 }
@@ -347,6 +348,14 @@ pub struct Combat {
     pub streak: i32 = 0
     pub tier: i32 = 0
     pub swing_held: bool = false // the swing stands still, for captures
+}
+
+/// The seal as it shows. Whether it holds is the stage's to say.
+@derive(Copy, Eq, Show)
+pub struct Seal {
+    pub present: bool = false
+    pub bursting: bool = false
+    pub time: f32 = 0.0 // seconds since it began to grow, or to burst
 }
 
 /// What the blade hit in a frame.

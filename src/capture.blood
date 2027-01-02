@@ -17,7 +17,7 @@ priv const SHOT_FRAMES: i32 = 30 // how many frames a capture draws before it is
 ///   CAVEDIVE_LADDER_DEMO=1             with CAVEDIVE_SHOT: a ladder of each form, beside the machine's room
 ///   CAVEDIVE_BEACON_DEMO=1             with CAVEDIVE_SHOT: three beacons, colours 0 to 2, on the floor of the machine's room
 ///   CAVEDIVE_OBJECT_DEMO=1             with CAVEDIVE_SHOT: a lamp, a cache of 3 units and a beacon on the floor of the machine's room
-///   CAVEDIVE_STAGE=sealed|hunting|last|freed  with CAVEDIVE_SHOT: the story is there, with the last load in the pack
+///   CAVEDIVE_STAGE=sealing|sealed|bursting|hunting|last|freed  with CAVEDIVE_SHOT: the story is there, with the last load in the pack
 ///                                      unless CAVEDIVE_TURNED_IN and CAVEDIVE_CARRIED say otherwise
 ///   CAVEDIVE_KILLS=<0..18>             with CAVEDIVE_STAGE=hunting: so many of the hunt's kills, the last a moment ago
 ///   CAVEDIVE_MENU=machine|sentence|complete|pause|settings  with CAVEDIVE_SHOT: start with that screen open
@@ -211,15 +211,17 @@ priv fn capture_demos(mut s: Sim) needs { std.sys.Env } fails { CaptureRefused }
 
 priv fn capture_stage(mut s: Sim) needs { std.sys.Env } fails { CaptureRefused } {
     let .Some(name) = std.sys.Env.var("CAVEDIVE_STAGE") else { return }
+    if name == "sealing" || name == "bursting" { s.seal = Seal { present: true, bursting: name == "bursting" } }
     s.game.stage = match name {
-        "sealed" => .Sealed
-        "hunting" => .Hunting
+        "sealed" | "sealing" => .Sealed
+        "hunting" | "bursting" => .Hunting
         "last" => .Last
         "freed" => .Freed
-        _ => fail CaptureRefused { why: "CAVEDIVE_STAGE must be sealed, hunting, last or freed" }
+        _ => fail CaptureRefused { why: "CAVEDIVE_STAGE must be sealing, sealed, bursting, hunting, last or freed" }
     }
     if !capture_set("CAVEDIVE_TURNED_IN") { s.game.turned_in = QUOTA - 50 }
     if !capture_set("CAVEDIVE_CARRIED") { s.game.carried = QUOTA - s.game.turned_in }
+    if name == "sealed" { s.seal = Seal.for_stage(.Sealed) }
     if s.game.stage != .Sealed { s.game.has_blade = true }
     if s.game.stage == .Last {
         s.game.kills = HUNT_KILLS - 1

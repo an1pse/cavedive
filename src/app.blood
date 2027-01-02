@@ -119,6 +119,26 @@ priv fn App.specter_step(mut a: App, walked: f32, dt: f32) {
     if specters_update(mut a.sim, f) > 0 { a.hurt_player() }
 }
 
+// The room closes on the last load, and opens once the blade has cut the strands. Captures say themselves what is sealed.
+priv fn App.seal_update(mut a: App, dt: f32) needs { Gpu, std.sys.Stdio } {
+    if a.capture.active() && !a.sim.seal.present { return }
+    match seal_step(mut a.sim, dt) {
+        .Nothing => return
+        .Burst => a.rules.seal_burst(a.audio.bank)
+        .Closed => {
+            a.rules.seal_closed(a.audio.bank)
+            a.edit.cancel(mut a.sim.combat)
+            a.seal_send()
+        }
+    }
+}
+
+/// Sends the seal's strands to the GPU. Where they are never changes while it holds.
+pub fn App.seal_send(mut a: App) needs { Gpu, std.sys.Stdio } {
+    let cubes: Vec<SealCube> = if a.sim.seal.present { seal_cubes(a.sim.world) } else { [] }
+    if !a.gfx.specters.seal_fit(a.window.gpu, cubes) { a.failed = true }
+}
+
 // The player's own light shines from the block the eye is in.
 priv fn App.carry_lamp(mut a: App) {
     let level = a.sim.game.light_level()
@@ -144,7 +164,7 @@ priv fn App.overlay_record(mut a: App, w: i32, h: i32) {
 priv fn App.picture_draw(mut a: App, f: GpuFrame, pose: Option<HeldPose>) -> bool needs { Gpu, std.sys.Stdio } {
     if !a.post.fit(a.window.gpu, f.w, f.h) { return false }
     let .Some(pass) = a.post.begin(f.commands) else { return false }
-    world_draw(f.commands, pass, a.gfx, a.light_texture, a.chunks, a.sim.world, a.sim.specters, a.sim.camera.thrown(a.sim.combat.swing_kick()),
+    world_draw(f.commands, pass, a.gfx, a.light_texture, a.chunks, a.sim.world, a.sim.specters, a.sim.seal, a.sim.camera.thrown(a.sim.combat.swing_kick()),
         a.sim.settings.fov, f.w.to_f32() / f.h.to_f32(), a.sim.game.game_time, a.decay.shown())
     Gpu.end_pass(pass)
     if !a.post.end(f, std.f32.min(1.0 - a.sim.game.dark + a.session.flinch(), 1.0)) { return false }
@@ -162,6 +182,7 @@ priv fn App.frame(mut a: App, picture: Option<GpuFrame>, dt: f32) -> f32 needs {
     a.edit_update(dt)
     if a.sim.menu.open == .Closed {
         a.sim.game.game_time += dt
+        a.seal_update(dt)
         a.specter_step(walked, dt)
         a.survival_update(dt)
     }

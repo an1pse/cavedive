@@ -195,6 +195,8 @@ constant float SIZE = 0.9f, SINK = 0.1f;
 constant float FRAY_EASE = 0.08f;
 // of the cave's light that the cloak gives back: near-black even by a lamp
 constant float SOAK = 0.3f;
+// SEAL_SWAY of seal.blood
+constant float SEAL_SWAY = 0.03f;
 constant float2 corners[6] = {
     float2(-0.5f, -0.5f), float2(0.5f, -0.5f), float2(0.5f, 0.5f), float2(-0.5f, -0.5f), float2(0.5f, 0.5f), float2(-0.5f, 0.5f)
 };
@@ -272,6 +274,18 @@ vertex Inside vertex_main(Cube cube [[stage_in]], uint vertex_id [[vertex_id]], 
         float3 centre = pose(orb.xyz, 0, 0.0f, s);
         world = centre + parted(centre, s) + local * size * orb.w;
         out.color = glow;
+    } else if (mode == 3) {
+        // A strand of the seal (SealCube in seal.blood), already where it is in the world. anger is how far it has grown.
+        float late = cube.var.x, h = cube.var.y, k = cube.var.z;
+        float3 p = cube.at.xyz + SEAL_SWAY * late * sin(float3(1.3f, 0.9f, 1.1f) * time + h * 20.0f + cube.at.yzx * 1.7f);
+        float size = cube.at.w * clamp((anger * 1.2f - late) / 0.2f, 0.0f, 1.0f) * (1.0f - dying);
+        p += normalize(float3(h, k, fract(h * 13.0f + k * 7.0f)) - 0.5f) * (1.0f - (1.0f - dying) * (1.0f - dying)) * (0.5f + k);
+        world = p + local * size;
+        float3 cells = float3(light_tex.get_width(), light_tex.get_height(), light_tex.get_depth());
+        float2 level = light_tex.sample(linear, (p + 0.5f) / cells, metal::level(0.0f)).rg * 15.0f;
+        float shade = axis == 1 ? (side > 0.0f ? 1.0f : 0.6f) : axis == 0 ? 0.82f : 0.7f;
+        float3 base = float3(0.13f + 0.12f * k) * float3(1.0f, 0.93f, 1.2f);
+        out.color = shade * (base * cave_light(level, flicker) * SOAK + VIOLET * (0.05f + 0.3f * k * k * k) * (1.0f - dying));
     } else {
         int part = int(cube.part + 0.5f);
         float3 p = cube.at.xyz, size = float3(cube.at.w);

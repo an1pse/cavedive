@@ -35,15 +35,17 @@ pub enum Sound {
     Overheat
     BladeSwing
     BladeKill
+    SealClose
+    SealBurst
 }
 
 /// Every sound, in the order of Sound.index.
-pub const ALL_SOUNDS: [Sound; 31] = [
+pub const ALL_SOUNDS: [Sound; 33] = [
     Sound.CaveTone, Sound.Drip, Sound.Settle, Sound.Gust, Sound.StepSoft, Sound.StepStone, Sound.StepHard, Sound.Climb,
     Sound.Beam, Sound.Break, Sound.Refused, Sound.PickupAgate, Sound.PickupItem, Sound.PlaceLamp, Sound.PlaceLadder,
     Sound.PlaceBeacon, Sound.MachineHum, Sound.CrtWhine, Sound.KeyClick, Sound.Sell, Sound.Buy, Sound.Flame, Sound.Breath,
     Sound.Lose, Sound.SpecterWhisper, Sound.SpecterHunt, Sound.SpecterHit, Sound.SpecterDie, Sound.Overheat,
-    Sound.BladeSwing, Sound.BladeKill,
+    Sound.BladeSwing, Sound.BladeKill, Sound.SealClose, Sound.SealBurst,
 ]
 
 pub fn Sound.index(s: Sound) -> u64 {
@@ -104,6 +106,8 @@ priv fn sound_base_name(s: Sound) -> str {
         .Overheat => "overheat"
         .BladeSwing => "blade_swing"
         .BladeKill => "blade_kill"
+        .SealClose => "seal_close"
+        .SealBurst => "seal_burst"
     }
 }
 
