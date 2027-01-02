@@ -68,9 +68,12 @@ pub fn Combat.cancel_fight(mut c: Combat) {
 /// The seed of the specter the drill is on, 0 for none or in the grace of a slip.
 pub fn Combat.drilled(c: Combat) -> u32 { if c.off_target != 0.0 { 0 } else { c.target } }
 
+/// Only the blade ends the last specter.
+pub fn drill_barred(s: Sim, aimed: Option<u64>) -> bool { if aimed is .Some(i) { s.specters.list[i].last } else { false } }
+
 /// `aimed` as from specter_aimed. Drilling also while the aim is off the target within its grace.
 pub fn drill_fight(mut s: Sim, aimed: Option<u64>, held: bool, dt: f32) -> Fight {
-    if s.game.held != .Tool || !held || s.combat.hot > 0.0 {
+    if s.game.held != .Tool || !held || s.combat.hot > 0.0 || drill_barred(s, aimed) {
         s.combat.cancel_fight()
         return .Nothing
     }
@@ -116,6 +119,7 @@ pub fn Combat.cancel_swing(mut c: Combat) {
     c.struck = 0
     c.at_seal = false
     c.bit = false
+    c.bite = SWING_BITE
 }
 
 priv fn blade_land(mut s: Sim) -> Blow {
@@ -125,7 +129,9 @@ priv fn blade_land(mut s: Sim) -> Blow {
         if p.seed != s.combat.struck || p.mood == .Dying { continue } // something else may have killed it since
         specter_kill(mut s, i, .Blade)
         s.specters.list[i].cut = s.camera.front
-        return .Specter
+        if !p.last { return .Specter }
+        s.combat.bite = LAST_BITE
+        return .Last
     }
     .Nothing
 }
@@ -140,14 +146,14 @@ pub fn blade_step(mut s: Sim, dt: f32) -> Blow {
         blow = blade_land(mut s)
         s.combat.bit = blow != .Nothing
     }
-    if s.combat.swing >= SWING_TIME + (if s.combat.bit { SWING_BITE } else { 0.0 }) { s.combat.cancel_swing() }
+    if s.combat.swing >= SWING_TIME + (if s.combat.bit { s.combat.bite } else { 0.0 }) { s.combat.cancel_swing() }
     blow
 }
 
 /// Where in the swing the blade shows, 0 to SWING_TIME. It stands still while it bites.
 pub fn Combat.swing_clock(c: Combat) -> f32 {
     if !c.bit || c.swing <= SWING_CONTACT { return c.swing }
-    std.f32.max(c.swing - SWING_BITE, SWING_CONTACT)
+    std.f32.max(c.swing - c.bite, SWING_CONTACT)
 }
 
 /// How far a hit has the view thrown along the cut, 0 to 1.

@@ -140,6 +140,7 @@ pub struct SoundRules {
     priv step_acc: f32 = 0.0
     priv climb_acc: f32 = 0.0
     priv lost_hold: f32 = 0.0
+    priv swing: Option<VoiceId> = .None // the blade's last one
     priv hush: f32 = 0.0 // seconds until the cave's tone is back
     priv machine_at: Option<V3> = .None
 }
@@ -442,12 +443,20 @@ pub fn SoundRules.specter_died(mut r: SoundRules, bank: SoundBank, at: V3) {
 pub fn SoundRules.overheated(mut r: SoundRules, bank: SoundBank) { r.one_shot(bank, .Overheat, .Some(0), 1.0, .None) }
 
 /// The start of a swing: the air it cuts is heard as it crosses the view.
-pub fn SoundRules.blade_swung(mut r: SoundRules, bank: SoundBank) { r.one_shot(bank, .BladeSwing, .Some(0), 1.0, .None) }
+pub fn SoundRules.blade_swung(mut r: SoundRules, bank: SoundBank) {
+    if !r.silenced() { r.swing = r.start(bank, .BladeSwing, 0, 1.0, .None) }
+}
 
 /// The blow landed. The cave falls silent for a moment.
 pub fn SoundRules.blade_struck(mut r: SoundRules, bank: SoundBank) {
     r.one_shot(bank, .BladeKill, .Some(0), 1.0, .None)
     r.hush = HUSH_TIME
+}
+
+/// The blow on the last specter: nothing at all is heard while it bites.
+pub fn SoundRules.last_struck(mut r: SoundRules) {
+    if r.swing is .Some(v) { r.mixer.stop(v) }
+    r.lost_hold = LAST_BITE
 }
 
 /// All around, so from nowhere.

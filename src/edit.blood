@@ -63,7 +63,7 @@ pub fn App.edit_update(mut a: App, dt: f32) needs { Sdl, Gpu, std.sys.Stdio } {
     let held = pressed && a.edit.dig_ready
     a.sim.combat.step(a.sim.game, dt)
     let blow = blade_step(mut a.sim, dt)
-    if blow != .Nothing { a.rules.blade_struck(a.audio.bank) }
+    if blow == .Last { a.rules.last_struck() } else if blow != .Nothing { a.rules.blade_struck(a.audio.bank) }
     if blow == .Seal { a.sim.game.unseal() }
     let eye = a.sim.camera.position
     let front = a.sim.camera.front
@@ -73,7 +73,8 @@ pub fn App.edit_update(mut a: App, dt: f32) needs { Sdl, Gpu, std.sys.Stdio } {
     let fight = drill_fight(mut a.sim, aimed, held, dt)
     if fight == .Overheated { a.rules.overheated(a.audio.bank) }
     let fights = fight != .Nothing
-    let digs = held && !hot && !fights
+    let barred = held && drill_barred(a.sim, aimed)
+    let digs = held && !hot && !fights && !barred
 
     let hit = edit_aim(a.sim)
     let crosshair = match a.sim.game.held {
@@ -84,7 +85,7 @@ pub fn App.edit_update(mut a: App, dt: f32) needs { Sdl, Gpu, std.sys.Stdio } {
     let guarded = if hit is .Some(h) { digs && a.sim.specters.guard(h.block) } else { false }
     if guarded { crosshair = .Blocked } // a ladder or beacon in hand included
     if fights { crosshair = .Digging }
-    if hot { crosshair = .Blocked }
+    if hot || barred { crosshair = .Blocked }
     a.edit.crosshair = crosshair
 
     // Digging one cell of a ladder removes all of it, and its record.

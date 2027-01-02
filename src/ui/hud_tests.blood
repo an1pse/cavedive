@@ -1,0 +1,16 @@
+namespace cave
+
+test "her words are broken into lines at their spaces" {
+    let line = "STRIKE US WITH THE HOLY BLADE ON YOUR HAND AND FREE US."
+    for most in [6u64, 12, 20, 28, 54] {
+        let lines = hud_wrap(line, most)
+        let whole: str = ""
+        for l in lines {
+            assert l.len() <= most && !l.is_empty()
+            if !whole.is_empty() { whole.push(" ") }
+            whole.push(l)
+        }
+        assert whole == line
+    }
+    assert hud_wrap(line, 55).len() == 1 && hud_wrap(line, 54).len() == 2
+}

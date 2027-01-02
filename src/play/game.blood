@@ -85,13 +85,18 @@ pub fn Game.corruption(g: Game) -> f32 {
 /// Whether the machine's screen has the row that it can't see.
 pub fn Game.blade_listed(g: Game) -> bool { g.turned_in >= QUOTA / 10 }
 
+/// From the 19th kill on no specter comes any more.
+pub fn Game.emptied(g: Game) -> bool { g.stage == .Last || g.stage == .Freed }
+
 /// How many wild specters the tunnels around the player should hold.
 pub fn Game.specters_wanted(g: Game) -> i32 {
+    if g.emptied() { return 0 }
     std.f32.round(by_level(SPECTERS_WILD.to_f32(), SPECTERS_WORST.to_f32(), g.corruption())).to_i32()
 }
 
 /// The specters that gather at a cache dropped now.
 pub fn Game.cache_specters(g: Game) -> i32 {
+    if g.emptied() { return 0 }
     std.f32.round(by_level(1.0, SPECTERS_PER_CACHE_MAX.to_f32(), g.corruption())).to_i32()
 }
 
@@ -108,8 +113,8 @@ pub fn Game.next_cost(g: Game, kind: Econ) -> Option<i32> {
     }
 }
 
-/// The load that ends the sentence, where the machine takes it: from Sealed on, once the player has the choice.
-pub fn Game.last_load(g: Game) -> bool { g.stage != .Serving && g.completes() }
+/// The load that ends the sentence, where the machine takes it: from Sealed on, once the player has the choice, until they are freed.
+pub fn Game.last_load(g: Game) -> bool { g.stage != .Serving && g.stage != .Freed && g.completes() }
 
 /// The room closes on the last load. Once a game.
 pub fn Game.seal(mut g: Game) {
@@ -121,8 +126,8 @@ pub fn Game.unseal(mut g: Game) {
     if g.stage == .Sealed && g.has_blade { g.stage = .Hunting }
 }
 
-/// The blade killed a specter there. Whether it counts: only the hunt's do.
-// Until the last specter is built, the last two kills are as the others. The stages move on all the same.
+/// The blade killed a specter there. Whether it counts: only the hunt's do. After the 19th, last_begin has to say where the last
+/// one is.
 pub fn Game.struck_down(mut g: Game, at: Cell) -> bool {
     match g.stage {
         .Hunting => {

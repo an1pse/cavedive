@@ -147,7 +147,7 @@ priv fn hud_arrow_draw(mut ui: Ui, x: i32, y: i32, s: i32, dir: i32, color: V4) 
     ui_int_rect(mut ui, x - s, y + (if dir > 0 { s } else { 0 }), 3 * s, s, color)
 }
 
-priv fn hud_compass_draw(mut ui: Ui, w: World, beacons: Vec<PlacedBeacon>, hunted: Vec<V3>, cam: Camera, px_w: i32, s: i32) {
+priv fn hud_compass_draw(mut ui: Ui, w: World, beacons: Vec<PlacedBeacon>, hunted: Vec<V3>, cam: Camera, px_w: i32, s: i32, prey: V4) {
     let width = std.f32.round(HUD_COMPASS_WIDTH_PERCENT / 100.0 * px_w.to_f32()).to_i32()
     let left = (px_w - width) / 2
     let top = HUD_INSET * s
@@ -184,7 +184,7 @@ priv fn hud_compass_draw(mut ui: Ui, w: World, beacons: Vec<PlacedBeacon>, hunte
         let x = centre + std.f32.round(m.offset * width.to_f32() / 2.0).to_i32()
         let arrow = HUD_MARK_MACHINE_TOP
         if m.kind != .Machine {
-            let body = HUD_MARK_SPECTER
+            let body = prey
             if m.kind == .Beacon {
                 let rgb = BEACON_RGB[m.colour.to_u64()]
                 body = v4(rgb[0].to_f32() / 255.0, rgb[1].to_f32() / 255.0, rgb[2].to_f32() / 255.0, 1.0)
@@ -327,28 +327,52 @@ priv fn hud_dark_draw(mut ui: Ui, g: Game, px_w: i32, px_h: i32, s: i32) {
 pub fn hud_remain_text(remain: i32) -> str { if remain == 1 { "1 REMAINS" } else { "$remain REMAIN" } }
 
 priv fn hud_remain_draw(mut ui: Ui, remain: i32, counted: f32, px_w: i32, px_h: i32, s: i32) {
-    let text = hud_remain_text(remain)
-    let size = (HUD_DARK_SCALE * s).to_f32()
-    let x = (px_w - ui_text_width(text, size).to_i32()) / 2
-    let y = px_h * HUD_REMAIN_TOP_PERCENT / 100
+    hud_entity_draw(mut ui, hud_remain_text(remain), std.f32.min(counted / HUD_REMAIN_FADE, 1.0), px_w, px_h, s)
+}
+
+/// The words in lines of at most so many characters, which the longest word fits in.
+pub fn hud_wrap(text: str, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let line: str = ""
+    for word in text.split(" ") {
+        if !line.is_empty() && line.len() + 1 + word.len() > most {
+            out.push(line)
+            line = ""
+        }
+        if !line.is_empty() { line.push(" ") }
+        line.push(word)
+    }
+    out.push(line)
+    out
+}
+
+// The entity's voice, low on the screen.
+priv fn hud_entity_draw(mut ui: Ui, text: str, alpha: f32, px_w: i32, px_h: i32, s: i32) {
+    let scale = HUD_DARK_SCALE * s
     let ink = ENTITY_WHITE
-    ink.w = std.f32.min(counted / HUD_REMAIN_FADE, 1.0)
+    ink.w = alpha
     let edge = HUD_DARK_EDGE
-    edge.w *= ink.w
-    ui.text((x + s).to_f32(), (y + s).to_f32(), size, text, edge)
-    ui.text(x.to_f32(), y.to_f32(), size, text, ink)
+    edge.w *= alpha
+    let y = px_h * HUD_REMAIN_TOP_PERCENT / 100
+    for line in hud_wrap(text, std.num.max(px_w / (scale * FONT_CELL) - 2, 1).to_u64()) {
+        let x = (px_w - ui_text_width(line, scale.to_f32()).to_i32()) / 2
+        ui.text((x + s).to_f32(), (y + s).to_f32(), scale.to_f32(), line, edge)
+        ui.text(x.to_f32(), y.to_f32(), scale.to_f32(), line, ink)
+        y += (FONT_CELL + 2) * scale
+    }
 }
 
 /// progress: of the dig or the fight, 0 to 1; it shows only with Crosshair.Digging. hunted is specters_hunted, and counted
-/// Combat.counted.
-pub fn hud_draw(mut ui: Ui, g: Game, w: World, beacons: Vec<PlacedBeacon>, hunted: Vec<V3>, counted: f32, cam: Camera,
+/// Combat.counted; said is Speech.line.
+pub fn hud_draw(mut ui: Ui, g: Game, w: World, beacons: Vec<PlacedBeacon>, hunted: Vec<V3>, counted: f32, said: Option<str>, cam: Camera,
     crosshair: Crosshair, progress: f32, px_w: i32, px_h: i32) {
     let s = std.num.max(px_h / HUD_SCREEN_FONT_PIXELS, HUD_MIN_SCALE)
 
     hud_gear_draw(mut ui, g, px_h, s)
-    hud_compass_draw(mut ui, w, beacons, hunted, cam, px_w, s)
+    hud_compass_draw(mut ui, w, beacons, hunted, cam, px_w, s, if g.stage == .Last { ENTITY_WHITE } else { HUD_MARK_SPECTER })
     hud_crosshair_draw(mut ui, crosshair, progress, px_w, px_h, s)
     if g.dark < 1.0 { hud_dark_draw(mut ui, g, px_w, px_h, s) }
-    if counted > 0.0 { hud_remain_draw(mut ui, g.remain(), counted, px_w, px_h, s) }
+    if said is .Some(line) { hud_entity_draw(mut ui, line, 1.0, px_w, px_h, s) }
+    else if counted > 0.0 { hud_remain_draw(mut ui, g.remain(), counted, px_w, px_h, s) }
     ui.end(false)
 }

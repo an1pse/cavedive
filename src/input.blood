@@ -108,7 +108,10 @@ priv fn App.debug_key(mut a: App, key: i32) needs { std.sys.Stdio } {
     } else if key == SDL_SCANCODE_C {
         a.sim.game.credits = std.i32.saturating_add(a.sim.game.credits, DEBUG_CREDITS)
     } else if key == SDL_SCANCODE_T {
+        let was = a.sim.game.stage
         a.sim.game.debug_step(block_containing(a.sim.player.position))
+        if a.sim.game.stage == .Last && was != .Last { last_begin(mut a.sim) }
+        if a.sim.game.stage == .Freed { a.sim.specters.list.clear() }
     }
 }
 

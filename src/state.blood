@@ -16,6 +16,7 @@ pub struct Sim {
     pub specters: Specters
     pub combat: Combat = Combat {}
     pub seal: Seal = Seal {}
+    pub speech: Speech = Speech {}
     pub menu: Menu = Menu {}
     pub settings: Settings = Settings {}
 }
@@ -266,6 +267,8 @@ pub const SWING_CONTACT: f32 = 0.16 // the kill
 pub const SWING_CUT_END: f32 = 0.20
 pub const SWING_TIME: f32 = 0.6
 pub const SWING_BITE: f32 = 0.08 // blade and target stand still this long after a hit, which then takes longer
+pub const LAST_BITE: f32 = 0.3 // in place of SWING_BITE, for the last specter
+pub const LAST_SHOWN: f32 = 3.0 // seconds in which she comes apart
 pub const COUNTED_TIME: f32 = 3.0 // after a kill of the hunt, how many remain shows this long
 pub const CUT_TIME: f32 = 0.33 // from the blow until the two halves burst, the bite included
 priv const GUARD_RANGE: f32 = 4.0
@@ -291,6 +294,8 @@ pub struct Specter {
     pub seed: u32 = 0 // its own look, and no other's
     pub held: bool = false // a capture's: stays just as it was put
     pub death_heard: bool = false // its death has been played, or passed over
+    pub last: bool = false // the last one (last.blood)
+    pub look: f32 = 0.0 // the last one's head: degrees from her body, as the yaw turns
     pub cut: V3 = V3 {} // the look of the player whose blade killed it; zero for any other
     // Only specter.blood uses what follows.
     pub to: Cell = Cell {} // the cell it is making for
@@ -345,6 +350,7 @@ pub struct Combat {
     pub struck: u32 = 0 // the seed of the one that the press picked, 0 for none
     pub at_seal: bool = false // the press picked the seal
     pub bit: bool = false // the blow landed on something
+    pub bite: f32 = SWING_BITE // how long it then stands still
     pub counted: f32 = 0.0 // seconds left in which the hunt's count shows
     pub streak: i32 = 0
     pub tier: i32 = 0
@@ -359,9 +365,16 @@ pub struct Seal {
     pub time: f32 = 0.0 // seconds since it began to grow, or to burst
 }
 
+/// What the last specter says: on from the moment the player has come near, until they have left.
+@derive(Copy, Eq, Show)
+pub struct Speech {
+    pub on: bool = false
+    pub time: f32 = 0.0 // seconds since then
+}
+
 /// What the blade hit in a frame.
 @derive(Copy, Eq, Show)
-pub enum Blow { Nothing, Specter, Seal }
+pub enum Blow { Nothing, Specter, Last, Seal }
 
 @derive(Copy, Eq, Show)
 pub enum Fight { Nothing, Drilling, Killed, Overheated }

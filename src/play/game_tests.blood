@@ -55,6 +55,7 @@ test "specters by the level" {
         let (turned_in, wanted, at_cache) = cases[i]
         let g = Game { turned_in, ..Game.fresh() }
         assert g.specters_wanted() == wanted && g.cache_specters() == at_cache
+        for stage in [Stage.Last, Stage.Freed] { assert Game { stage, ..g }.specters_wanted() == 0 && Game { stage, ..g }.cache_specters() == 0 }
     }
 }
 
@@ -591,7 +592,7 @@ test "the story's stages follow each other, each with a game that can be saved" 
         assert g.struck_down(at) && g.kills == k && g.remain() == 20 - k && g.valid()
         assert g.stage == (if k < 19 { Stage.Hunting } else if k == 19 { Stage.Last } else { Stage.Freed })
         assert g.last_at == (if k == 19 { at } else { Cell {} })
-        assert g.last_load()
+        assert g.last_load() == (k < 20) // freed, there is nothing more to turn in for
         g.seal()
         g.carried = 49
         assert !g.last_load() && !g.turn_in() && g.carried == 49

@@ -1,0 +1,182 @@
+namespace cave
+
+// The last specter: where she waits, and what she says. She is one of Specters.list, with `last` set, and does nothing there:
+// she doesn't move, hear, burn or strike, and only the blade ends her.
+
+priv const LAST_NEAREST: f32 = 40.0 // blocks from the machine room
+priv const LAST_FARTHEST: f32 = 80.0
+priv const LAST_WALK: f32 = 96.0 // the way to her goes no further from the room than this
+priv const LAST_GAP: f32 = 32.0 // from the player, as she comes
+priv const LAST_SIGHT: f32 = 24.0 // she faces the way that is open furthest, up to this
+priv const LAST_SPEAKS: f32 = 6.0 // blocks
+priv const LAST_LEFT: f32 = 12.0 // further away than this, the player has left
+priv const LAST_LINE_TIME: f32 = 4.0 // seconds for each line
+priv const LAST_LOOKS: f32 = 24.0 // from this far her eyes are on the player
+priv const LAST_TURN: f32 = 75.0 // degrees her head turns, each way
+priv const LAST_TURN_RATE: f32 = 2.5
+priv const LAST_AT_REST: f32 = -30.0 // where her head is turned with nobody near: to her left, as the statue's
+
+priv const LAST_LINES: [str; 3] = [
+    "THE CURSE IS ALMOST BROKEN."
+    "STRIKE US WITH THE HOLY BLADE ON YOUR HAND AND FREE US."
+    "A NEW REWARD AWAITS YOU."
+]
+
+// On rock, so that no ladder taken away leaves it without a floor.
+priv fn last_stands(w: World, c: Cell) -> bool { w.solid(c.x, c.y.wrapping_sub(1), c.z) && body_fits(w, c) }
+
+priv fn last_has_space(w: World, c: Cell) -> bool {
+    for dx in -1i32..=1 {
+        for dy in 0i32..=2 {
+            for dz in -1i32..=1 {
+                if w.get(c.x + dx, c.y + dy, c.z + dz) != AIR { return false }
+            }
+        }
+    }
+    true
+}
+
+/// The cells where the player can stand, reached on foot from the machine room: a block up or down at each step, so that every
+/// way also leads back. Digging, ladders and bridges don't count.
+priv fn last_walk(w: World) -> Vec<Cell> {
+    let out: Vec<Cell> = []
+    if !w.has_machine { return out }
+    let seen: Vec<bool> = Vec.filled(WORLD_VOLUME, false)
+    for x in w.room_min.x..=w.room_max.x {
+        for y in w.room_min.y..=w.room_max.y {
+            for z in w.room_min.z..=w.room_max.z {
+                let c = cell(x, y, z)
+                if !last_stands(w, c) || block_is_machine(w.get(x, y - 1, z)) { continue } // not up there
+                seen[cell_index(x, y, z)] = true
+                out.push(c)
+            }
+        }
+    }
+    let sides: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+    let head: u64 = 0
+    while head < out.len() {
+        let c = out[head]
+        head += 1
+        for side in sides {
+            for dy in -1i32..=1 {
+                let n = cell(c.x + side.0, c.y + dy, c.z + side.1)
+                if !last_stands(w, n) { continue } // none outside the world
+                let i = cell_index(n.x, n.y, n.z)
+                if seen[i] || specter_room_gap(w, n.to_v3()) > LAST_WALK { continue }
+                if dy > 0 && w.blocks_player(c.x, c.y + 2, c.z) { continue } // room for the head in a jump
+                if dy < 0 && w.blocks_player(n.x, n.y + 2, n.z) { continue } // and in stepping off
+                seen[i] = true
+                out.push(n)
+            }
+        }
+    }
+    out
+}
+
+/// Where she is to stand: in the dark, with space around her, neither near the room nor near the player. In a cave without such
+/// a place, the furthest from the room that can be walked to. None if nothing out of the room can.
+pub fn last_find(mut s: Sim) -> Option<Cell> {
+    let good: Vec<Cell> = []
+    let far: f32 = 0.0
+    let furthest: Option<Cell> = .None
+    for c in last_walk(s.world) {
+        let at = c.to_v3()
+        let gap = specter_room_gap(s.world, at)
+        if gap > far {
+            far = gap
+            furthest = .Some(c)
+        }
+        if gap < LAST_NEAREST || gap > LAST_FARTHEST || at.distance(s.player.position) < LAST_GAP || !last_has_space(s.world, c)
+            || specter_lit(s, c) {
+            continue
+        }
+        good.push(c)
+    }
+    if good.is_empty() { return furthest }
+    .Some(good[s.specters.rng.next().to_u64() % good.len()])
+}
+
+// Toward the longest open way, so that whoever comes to her comes from the front.
+priv fn last_facing(w: World, at: V3) -> f32 {
+    let from = at.add(v3(0.0, 1.5, 0.0))
+    let best: f32 = -1.0
+    let out: f32 = 0.0
+    for i in 0..16 {
+        let yaw = i.to_f32() * 22.5
+        let along = v3(cos(radians(yaw)), 0.0, sin(radians(yaw)))
+        let open = if w.raycast_solid(from, along, LAST_SIGHT) is .Some(h) { h.block.to_v3().distance(from) } else { LAST_SIGHT + 1.0 }
+        if open > best {
+            best = open
+            out = yaw
+        }
+    }
+    out
+}
+
+priv fn last_put(mut s: Sim) {
+    let at = specter_at_cell(s.game.last_at)
+    let i = specter_add(mut s, at, .Calm)
+    s.specters.list[i].wild = false
+    s.specters.list[i].last = true
+    s.specters.list[i].yaw = last_facing(s.world, at)
+    s.specters.list[i].look = LAST_AT_REST
+}
+
+/// At the 19th kill, with Game.last_at where it was made: all the others dissolve, and she is there. What is at an index of the
+/// list stays there.
+pub fn last_begin(mut s: Sim) {
+    for p in mut s.specters.list {
+        if p.mood != .Dying { specter_die(mut p) }
+    }
+    s.specters.returns.clear()
+    for c in mut s.caches { c.specters = 0 }
+    s.game.last_at = last_find(mut s) ?? s.game.last_at
+    last_put(mut s)
+}
+
+/// For a game loaded in Last, whose list is empty. An earlier build saved the cell where the 19th fell, which can be in the air.
+pub fn last_restore(mut s: Sim) {
+    if !last_stands(s.world, s.game.last_at) || s.world.in_room(s.game.last_at.x, s.game.last_at.y, s.game.last_at.z) {
+        s.game.last_at = last_find(mut s) ?? s.game.last_at
+    }
+    last_put(mut s)
+}
+
+/// While she lives.
+pub fn last_index(s: Specters) -> Option<u64> {
+    for i in 0..s.list.len() {
+        if s.list[i].last && s.list[i].mood != .Dying { return .Some(i) }
+    }
+    .None
+}
+
+/// What she is saying.
+pub fn Speech.line(s: Speech) -> Option<str> {
+    if !s.on { return .None }
+    .Some(LAST_LINES[std.num.min((s.time / LAST_LINE_TIME).to_u64(), LAST_LINES.len() - 1)].clone())
+}
+
+/// Once a frame of play: her head follows the player, and she speaks to one who comes near.
+pub fn last_step(mut s: Sim, dt: f32) {
+    let .Some(i) = last_index(s.specters) else {
+        s.speech = Speech {}
+        return
+    }
+    let p = s.specters.list[i]
+    let eye = s.camera.position
+    let away = specter_centre(p).distance(eye)
+    if s.speech.on {
+        s.speech.time += dt
+        if away > LAST_LEFT { s.speech = Speech {} }
+    } else if away <= LAST_SPEAKS && specter_clear_to(s.world, p.position, s.player.position) {
+        s.speech = Speech { on: true }
+    }
+    if p.held { return }
+    let want = LAST_AT_REST
+    if away <= LAST_LOOKS {
+        let aside = (specter_yaw(eye.x - p.position.x, eye.z - p.position.z) - p.yaw) % 360.0
+        if aside > 180.0 { aside -= 360.0 } else if aside < -180.0 { aside += 360.0 }
+        want = clampf(aside, -LAST_TURN, LAST_TURN)
+    }
+    s.specters.list[i].look += (want - p.look) * std.f32.min(dt * LAST_TURN_RATE, 1.0)
+}

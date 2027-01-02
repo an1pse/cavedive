@@ -1,0 +1,325 @@
+namespace cave
+
+priv const LT_DT: f32 = 1.0 / 60.0
+
+// The real cave of this seed in the hunt, with one kill to go before the last specter, and the player at the spawn point.
+priv fn last_test_cave(seed: u32) -> Sim {
+    let s = Sim.new()
+    s.world.generate(seed)
+    last_test_hunt(mut s)
+    s
+}
+
+priv fn last_test_hunt(mut s: Sim) {
+    s.light.init()
+    light_rebuild_all(mut s.light, s.world)
+    s.camera.init()
+    player_spawn(mut s.player, mut s.camera, spawn_point())
+    s.game = Game { told: true, pack_tier: 3, turned_in: 450, carried: 50, stage: .Hunting, has_blade: true, kills: 18, ..Game.fresh() }
+    s.specters.clear_all()
+    s.specters.quiet = false
+}
+
+// Rock, with the room, and a tunnel 3 wide and 3 high from its east side to x1.
+priv fn last_test_tunnel(x1: i32) -> Sim {
+    let s = Sim.new()
+    s.world.generate(WORLD_SEED)
+    let lo = s.world.room_min
+    let hi = s.world.room_max
+    for z in 1i32..WORLD_BLOCKS - 1 {
+        for y in 1i32..CHUNK_SIZE - 1 {
+            for x in 1i32..WORLD_BLOCKS - 1 {
+                if x >= lo.x - 1 && x <= hi.x + 1 && y >= lo.y - 1 && y <= hi.y + 1 && z >= lo.z - 1 && z <= hi.z + 1 { continue }
+                let tunnel = x <= x1 && x > hi.x && y >= 45 && y <= 47 && z >= 255 && z <= 257
+                let _ = s.world.write(x, y, z, if tunnel { AIR } else { STONE })
+            }
+        }
+    }
+    for side in [lo.x - 1, hi.x + 1] {
+        for y in lo.y..=hi.y {
+            for z in lo.z..=hi.z {
+                let _ = s.world.write(side, y, z, if side > hi.x && y <= 47 && z >= 255 && z <= 257 { AIR } else { STONE })
+            }
+        }
+    }
+    for side in [lo.z - 1, hi.z + 1] {
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x { let _ = s.world.write(x, y, side, STONE) }
+        }
+    }
+    last_test_hunt(mut s)
+    s
+}
+
+priv fn last_test_stand(w: World, x: i32, y: i32, z: i32) -> bool {
+    w.solid(x, y - 1, z) && !w.solid(x, y, z) && !w.solid(x, y + 1, z)
+}
+
+// Walks from there over the whole cave, by steps and jumps of one block. True if it comes into the room.
+priv fn last_test_leads_home(w: World, from: Cell) -> bool {
+    let been: Vec<u8> = Vec.filled(WORLD_VOLUME, 0)
+    let todo: Vec<Cell> = [from]
+    let at: u64 = 0
+    while at < todo.len() {
+        let c = todo[at]
+        at += 1
+        if w.in_room(c.x, c.y, c.z) { return true }
+        for step in [cell(1, 0, 0), cell(-1, 0, 0), cell(0, 0, 1), cell(0, 0, -1)] {
+            for up in [0i32, 1, -1] {
+                let x = c.x + step.x
+                let y = c.y + up
+                let z = c.z + step.z
+                if !last_test_stand(w, x, y, z) || been[cell_index(x, y, z)] != 0 { continue }
+                if up == 1 && w.solid(c.x, c.y + 2, c.z) || up == -1 && w.solid(x, y + 2, z) { continue }
+                been[cell_index(x, y, z)] = 1
+                todo.push(cell(x, y, z))
+            }
+        }
+    }
+    false
+}
+
+priv fn last_test_steps(mut s: Sim, seconds: f32, noise: f32) -> i32 {
+    let hits: i32 = 0
+    for _ in 0..std.f32.round(seconds / LT_DT).to_i32() {
+        s.game.game_time += LT_DT
+        hits += specters_update(mut s, SpecterFrame { dt: LT_DT, feet: s.player.position, noise })
+        last_step(mut s, LT_DT)
+    }
+    hits
+}
+
+// The player's feet on the floor of this cell.
+priv fn last_test_go(mut s: Sim, x: f32, y: i32, z: f32) {
+    player_spawn(mut s.player, mut s.camera, v3(x, y.to_f32() - 0.499, z))
+}
+
+// The hunt's 19th kill, by the blade.
+priv fn last_test_nineteenth(mut s: Sim) {
+    let i = specter_add(mut s, v3(270.0, 44.55, 256.0), .Hunting)
+    specter_kill(mut s, i, .Blade)
+}
+
+test "the last specter stands in the dark with space around her, where the player can walk" {
+    for seed in [WORLD_SEED, 7u32, 90210] {
+        let s = last_test_cave(seed)
+        for turn in 0..3u32 {
+            s.specters.rng = Rng { state: 11 + turn * 977 }
+            let .Some(c) = last_find(mut s) else {
+                assert false
+                return
+            }
+            assert last_test_stand(s.world, c.x, c.y, c.z) && last_test_leads_home(s.world, c)
+            assert !territory_claimed(s.light, s.world, c.x, c.y, c.z)
+            for dx in -1i32..=1 {
+                for dy in 0i32..=2 {
+                    for dz in -1i32..=1 { assert s.world.get(c.x + dx, c.y + dy, c.z + dz) == AIR }
+                }
+            }
+            let gap = specter_room_gap(s.world, c.to_v3())
+            assert gap >= 40.0 && gap <= 80.0
+        }
+        let .Some(c) = last_find(mut s) else { return }
+        s.player.position = c.to_v3()
+        for _ in 0..3 {
+            let .Some(other) = last_find(mut s) else { return }
+            assert other.to_v3().distance(s.player.position) >= 32.0
+        }
+    }
+}
+
+test "without a place like that, she stands as far off as the player can walk" {
+    let s = last_test_tunnel(290)
+    assert last_find(mut s) == .Some(cell(290, 45, 255)) || last_find(mut s) == .Some(cell(290, 45, 257))
+    for z in 255i32..=257 { // a wall 1 high doesn't stop the player, and one 2 high does
+        let _ = s.world.write(280, 45, z, STONE)
+    }
+    assert (last_find(mut s) ?? Cell {}).x == 290
+    for z in 255i32..=257 { let _ = s.world.write(280, 46, z, STONE) }
+    assert (last_find(mut s) ?? Cell {}).x == 279
+    let _ = s.world.write(270, 44, 255, AIR) // nor a hole, with a way past
+    assert (last_find(mut s) ?? Cell {}).x == 279
+    for z in 255i32..=257 { // but a ditch too deep to get out of
+        for y in 40i32..=44 { let _ = s.world.write(271, y, z, AIR) }
+    }
+    assert (last_find(mut s) ?? Cell {}).x == 270
+    for z in s.world.room_min.z..=s.world.room_max.z { // the room's floor is gone, and its rock is out of reach
+        for x in s.world.room_min.x..=s.world.room_max.x {
+            for y in 40i32..=44 { let _ = s.world.write(x, y, z, AIR) }
+        }
+    }
+    assert last_find(mut s).is_none()
+    last_test_nineteenth(mut s) // then where the 19th fell
+    assert s.game.last_at == cell(270, 45, 256) && s.game.valid() && last_index(s.specters).is_some()
+}
+
+test "a ladder's or a bridge's way doesn't count" {
+    let s = last_test_tunnel(290)
+    for z in 255i32..=257 {
+        for y in 40i32..=44 { let _ = s.world.write(271, y, z, AIR) }
+    }
+    assert (last_find(mut s) ?? Cell {}).x == 270
+    for z in 255i32..=257 { let _ = s.world.write(271, 44, z, BRIDGE_X) }
+    assert (last_find(mut s) ?? Cell {}).x == 270
+}
+
+test "at the 19th kill the others dissolve, she is there, and nobody comes any more" {
+    let s = last_test_cave(WORLD_SEED)
+    for x in [272.0f32, 275.0, 278.0] { let _ = specter_add(mut s, v3(x, 44.55, 256.0), .Hunting) }
+    s.caches.push(MineralCache { pos: cell(300, 45, 256), units: 5, specters: 5 })
+    s.specters.returns.push(0.0)
+    last_test_nineteenth(mut s)
+    assert s.game.stage == .Last && s.game.valid() && s.game.remain() == 1 && s.combat.counted == COUNTED_TIME
+    assert s.caches[0].specters == 0 && s.specters.list.len() == 5
+    for i in 0..4 { assert s.specters.list[i].mood == .Dying }
+    assert last_index(s.specters) == .Some(4)
+    let her = s.specters.list[4]
+    assert her.position == specter_at_cell(s.game.last_at) && s.game.last_at != cell(270, 45, 256)
+    let _ = last_test_steps(mut s, 1.0, 0.0)
+    assert s.specters.list.len() == 1
+    s.game.game_time += 700.0
+    s.specters.wanted = s.game.specters_wanted()
+    assert last_test_steps(mut s, 20.0, 21.0) == 0
+    assert s.specters.list.len() == 1 && last_index(s.specters) == .Some(0) && s.specters.list[0].position == her.position
+    assert specters_hunted(s.specters, s.game, s.camera.position).len() == 1
+}
+
+test "a loaded game has her where she was, on a floor" {
+    let s = last_test_cave(WORLD_SEED)
+    last_test_nineteenth(mut s)
+    let at = s.game.last_at
+    s.specters.wanted = s.game.specters_wanted()
+    specters_reset(mut s, 5, s.player.position)
+    assert s.specters.list.len() == 1 && s.specters.list[0].last && s.game.last_at == at
+    assert s.specters.list[0].position == specter_at_cell(at)
+    // As the build before this one saved it: in the air, in rock, in the room.
+    for bad in [at.add(cell(0, 1, 0)), at.sub(cell(0, 1, 0)), block_containing(spawn_point()), Cell {}] {
+        s.game.last_at = bad
+        specters_reset(mut s, 5, s.player.position)
+        assert s.game.last_at != bad && last_stands(s.world, s.game.last_at) && s.game.valid()
+        assert s.specters.list.len() == 1 && s.specters.list[0].position == specter_at_cell(s.game.last_at)
+    }
+    s.game.kills = 20
+    s.game.stage = .Freed
+    s.game.last_at = Cell {}
+    specters_reset(mut s, 5, s.player.position)
+    let _ = last_test_steps(mut s, 5.0, 21.0)
+    assert s.specters.list.is_empty() && s.specters.returns.is_empty()
+}
+
+test "nothing but the blade does anything to her, and she does nothing" {
+    let s = last_test_tunnel(290)
+    last_test_nineteenth(mut s)
+    let _ = last_test_steps(mut s, 1.0, 0.0)
+    assert s.specters.list.len() == 1
+    let her = s.specters.list[0]
+    let c = s.game.last_at
+    last_test_go(mut s, c.x.to_f32() - 1.0, c.y, c.z.to_f32())
+    let _ = s.world.edit(c.x - 1, c.y, 256, LAMP)
+    light_block_changed(mut s.light, s.world, cell(c.x - 1, c.y, 256))
+    assert specter_lit(s, c)
+    s.game.held = .Tool
+    let front = v3(1.0, 0.0, 0.0)
+    for _ in 0..600 {
+        let aimed = specter_aimed(s, s.camera.position, front, COMBAT_REACH, 0)
+        assert aimed == .Some(0) && drill_barred(s, aimed)
+        assert drill_fight(mut s, aimed, true, LT_DT) == .Nothing
+        assert last_test_steps(mut s, LT_DT, 21.0) == 0
+    }
+    s.world.room_max.x = c.x // the room comes up to her
+    let _ = last_test_steps(mut s, 1.0, 21.0)
+    let now = s.specters.list[0]
+    assert now.position == her.position && now.yaw == her.yaw && now.mood == .Calm && now.burn == 0.0 && now.anger == 0.0
+    assert s.specters.guard(c.sub(cell(0, 1, 0))) && s.game.stage == .Last
+}
+
+test "the blade frees her: a long bite, then she comes apart for 3 seconds" {
+    let s = last_test_tunnel(290)
+    last_test_nineteenth(mut s)
+    let _ = last_test_steps(mut s, 1.0, 0.0)
+    let c = s.game.last_at
+    last_test_go(mut s, c.x.to_f32() - 2.0, c.y, c.z.to_f32())
+    s.camera.yaw = 0.0
+    s.camera.turn()
+    s.combat.counted = 0.0
+    assert blade_press(mut s, specter_aimed(s, s.camera.position, s.camera.front, COMBAT_REACH, 0), false)
+    let blow: Blow = .Nothing
+    let still: i32 = 0
+    for _ in 0..200 {
+        let b = blade_step(mut s, 0.005)
+        if b != .Nothing { blow = b }
+        if s.combat.bit && s.combat.swing_clock() == SWING_CONTACT { still += 1 }
+    }
+    assert blow == .Last && still >= 58 && still <= 62 && !s.combat.swinging && s.combat.bite == SWING_BITE
+    assert s.game.stage == .Freed && s.game.valid() && s.combat.counted == 0.0
+    assert specters_hunted(s.specters, s.game, s.camera.position).is_empty()
+    let _ = last_test_steps(mut s, 0.5, 0.0)
+    assert s.specters.list[0].dissolved() == 0.0
+    let _ = last_test_steps(mut s, 2.9, 0.0)
+    assert s.specters.list.len() == 1 && s.specters.list[0].dissolved() > 0.9
+    let _ = last_test_steps(mut s, 0.3, 21.0)
+    assert s.specters.list.is_empty()
+}
+
+test "she speaks to one who comes near, until they leave" {
+    let s = last_test_tunnel(290)
+    last_test_nineteenth(mut s)
+    let c = s.game.last_at
+    let x = c.x.to_f32()
+    let z = c.z.to_f32()
+    last_test_go(mut s, x - 7.0, c.y, z)
+    let _ = last_test_steps(mut s, 1.0, 0.0)
+    assert s.speech.line().is_none()
+    last_test_go(mut s, x - 5.5, c.y, z)
+    let _ = last_test_steps(mut s, 3.9, 0.0)
+    assert s.speech.line() == .Some("THE CURSE IS ALMOST BROKEN.")
+    last_test_go(mut s, x - 11.0, c.y, z) // further off she goes on
+    let _ = last_test_steps(mut s, 3.9, 0.0)
+    assert s.speech.line() == .Some("STRIKE US WITH THE HOLY BLADE ON YOUR HAND AND FREE US.")
+    let _ = last_test_steps(mut s, 60.0, 0.0)
+    assert s.speech.line() == .Some("A NEW REWARD AWAITS YOU.")
+    last_test_go(mut s, x - 13.0, c.y, z)
+    let _ = last_test_steps(mut s, 0.1, 0.0)
+    assert s.speech.line().is_none()
+    for y in 45i32..=47 {
+        for at in 255i32..=257 { let _ = s.world.write(c.x - 3, y, at, STONE) }
+    }
+    last_test_go(mut s, x - 5.0, c.y, z) // through rock
+    let _ = last_test_steps(mut s, 1.0, 0.0)
+    assert s.speech.line().is_none()
+    last_test_go(mut s, x - 2.0, c.y, z)
+    let _ = last_test_steps(mut s, 1.0, 0.0)
+    assert s.speech.line() == .Some("THE CURSE IS ALMOST BROKEN.") // from the start
+    specter_kill(mut s, last_index(s.specters) ?? 99, .Blade)
+    let _ = last_test_steps(mut s, 0.1, 0.0)
+    assert s.speech.line().is_none() && s.game.stage == .Freed
+}
+
+test "her head follows the player as far as it turns, and she faces the way in" {
+    let s = last_test_tunnel(290)
+    last_test_nineteenth(mut s)
+    let _ = last_test_steps(mut s, 1.0, 0.0)
+    let c = s.game.last_at
+    assert std.f32.abs(s.specters.list[0].yaw - 180.0) < 0.1 // down the tunnel
+    assert std.f32.abs(s.specters.list[0].look + 30.0) < 0.1 // at rest
+    last_test_go(mut s, c.x.to_f32() - 4.0, c.y, c.z.to_f32())
+    let _ = last_test_steps(mut s, 4.0, 0.0)
+    assert std.f32.abs(s.specters.list[0].look) < 1.0
+    last_test_go(mut s, c.x.to_f32(), c.y, c.z.to_f32() - 2.0) // at 270: a right turn, by as much as her neck allows
+    let _ = last_test_steps(mut s, 4.0, 0.0)
+    assert std.f32.abs(s.specters.list[0].look - 75.0) < 1.0
+    last_test_go(mut s, c.x.to_f32(), c.y, c.z.to_f32() + 2.0)
+    let _ = last_test_steps(mut s, 4.0, 0.0)
+    assert std.f32.abs(s.specters.list[0].look + 75.0) < 1.0
+}
+
+test "after a loss in the quiet she is still there, and the pack lies alone" {
+    let s = last_test_cave(WORLD_SEED)
+    last_test_nineteenth(mut s)
+    let at = s.game.last_at
+    let _ = loss_settle(mut s, cell(270, 45, 256))
+    specters_calm(mut s.specters)
+    assert s.caches.len() == 1 && s.caches[0].specters == 0 && s.game.stage == .Last && s.game.last_at == at
+    let i = last_index(s.specters) ?? 99
+    assert s.specters.list[i].position == specter_at_cell(at)
+}
