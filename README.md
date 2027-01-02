@@ -44,11 +44,11 @@ A ring around the crosshair fills as you dig. If you let go or look away, the di
 
 You start with a drill, a small tool that cuts with a beam and digs only soft rock. The machine sells a better drill and a best drill for harder rock. Agate needs the same tool as the rock around it, and its rim shows which rock that is.
 
-The machine states your sentence the first time you use it. Turn in your agate there: each one counts toward the quota and pays 10CR. The machine's screen shows how much of the sentence you have served. It sells bigger packs, a lantern, lamps, ladders and beacons. It doesn't take the load that would complete the quota yet, because the rest of the story isn't built.
+The machine states your sentence the first time you use it. Turn in your agate there: each one counts toward the quota and pays 10CR. The machine's screen shows how much of the sentence you have served. It sells bigger packs, a lantern, lamps, ladders and beacons.
 
 From a tenth of the sentence on, something goes wrong, and it gets worse until nine tenths. Violet rises up the machine's green screen, its lines slip, its hum sinks, and the ceiling lights falter. The machine says that all systems are in order. A row also appears that it can't see, and it refuses to sell what is on it.
 
-The load that completes the quota is different: bring it into the machine's room and the room closes around you, and what you do there decides how the sentence ends. Turning it in ends the game and deletes its save, after a page that asks you to confirm.
+The load that completes the quota is different: bring it into the machine's room and the room closes around you, and what you do there decides how the sentence ends. There are two ends, and one of them is easy to miss. Either ends the game and deletes its save, after a page that asks you to confirm.
 
 Its two monitors watch you. They follow the row you are on, narrow when it refuses you, and widen when you turn in agate.
 
@@ -66,7 +66,7 @@ A few specters are always in the dark tunnels around you: four at first, and up 
 
 - **Drill.** Hold left click for a second and a half on a specter within 3 blocks. One that hasn't noticed you won't, unless it hears you or comes right beside you. One that hunts you is slowed, but keeps coming. The beam is silent, but the dying specter's cry calls the others nearby. A specter killed this way comes back.
 - **Overheating.** Kills less than 20 seconds apart are a streak. The drill overheats after one, the better drill after two, and the best drill after three. For 20 seconds it neither digs nor kills, while its emitter glows and cools. A newly bought drill comes cool.
-- **Severance Blade.** For sale only once the last load is in your pack. Right click a specter within 3 blocks to cut it down. It calls no others and never overheats.
+- **Severance Blade.** For sale only once the last load is in your pack. Right click a specter within 3 blocks to cut it down. It calls no others and never overheats. What it kills doesn't come back.
 
 ### Ladders
 
@@ -98,4 +98,4 @@ Run the tests, once `tools/bundle.sh` has built SDL3:
 blood test --release
 ```
 
-Set `CAVEDIVE_DEBUG=1` to fly with F (Space goes up, Left Ctrl goes down) and to place stone with middle click. With it, K also puts a calm specter 12 steps away (not one of the cave's own, and not saved), C gives 5000CR, and T goes on through the story: 50 agate more turned in each time up to 450, the last load in the pack (in the machine room, that seals it), the hunt with the blade, its 10th, 19th and 20th kill, and back to the start. What C and T give is saved, so use a scratch save. `CAVEDIVE_MUTE=1` starts without sound. `CAVEDIVE_SHOT=out.ppm` renders a repeatable screenshot and exits. The comment at the top of [`src/capture.blood`](src/capture.blood) lists the other variables for screenshots, and [CLAUDE.md](CLAUDE.md) has the rules for changing the code.
+Set `CAVEDIVE_DEBUG=1` to fly with F (Space goes up, Left Ctrl goes down) and to place stone with middle click. With it, K also puts a calm specter 12 steps away (not one of the cave's own, and not saved), C gives 5000CR, and T goes on through the story: 50 agate more turned in each time up to 450, the last load in the pack (in the machine room, that seals it), the hunt with the blade, its 10th, 19th and 20th kill (after the 19th one specter is left, and the compass shows where), and back to the start. What C and T give is saved, so use a scratch save. `CAVEDIVE_MUTE=1` starts without sound. `CAVEDIVE_SHOT=out.ppm` renders a repeatable screenshot and exits. The comment at the top of [`src/capture.blood`](src/capture.blood) lists the other variables for screenshots, and [CLAUDE.md](CLAUDE.md) has the rules for changing the code.
